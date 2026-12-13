@@ -71,7 +71,18 @@ export async function promptGasGwei(
   }
 
   const gf = await askNumber("Max fee per gas (gwei) — your ceiling", defaultMaxFee, { min: baseFeeGwei ?? 0 });
-  const pr = await askNumber("Priority fee / tip (gwei)", Math.min(envPriority, gf), { min: 0, max: gf });
+  // Accept any tip from 0 upward. It used to be capped at the max-fee answer,
+  // which refused a legitimate choice to pay a higher priority. If the tip
+  // exceeds the ceiling, say so — a node will reject it until max fee is raised.
+  const pr = await askNumber("Priority fee / tip (gwei)", envPriority, { min: 0 });
+  if (pr > gf) {
+    console.log(
+      chalk.yellow(
+        `  ⚠ Tip (${pr} gwei) is above the max fee ceiling (${gf} gwei). ` +
+          `Nodes will reject the transaction unless the ceiling is raised.`
+      )
+    );
+  }
 
   const defaultGasLimit = parseInt(process.env.GAS_LIMIT || "0", 10) || 250_000;
 

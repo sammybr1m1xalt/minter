@@ -1232,7 +1232,9 @@ failure, it means the sweep could not tell.
 Each of these is checked *before* anything is broadcast:
 
 - **Ceiling below the base fee** — rejected by every node. Can't be entered.
-- **Tip above the ceiling** — invalid under EIP-1559. Can't be entered.
+- **Tip** — any value from 0 upward is accepted; it is no longer capped at your
+  max-fee answer. A tip above the ceiling is warned about, since a node will
+  reject that combination until the ceiling is raised.
 - **Wallet can't cover the upfront reservation** — refuses to fire and tells you
   the ceiling you *can* afford.
 - **Firing before the stage opens** — SeaDrop reverts with `NotActive` and burns
