@@ -844,8 +844,8 @@ score is evidence, not proof; verify the candidate on-chain before minting it.
 
 ### Hot contracts (`--hot`)
 
-    minter --hot [--window 5m] [--chain ethereum] [--chain all]
-            [--top 10] [--target N] [--new hours] [--yes]
+    minter --hot [--window 5m|15m|30m|1h|4h|6h|12h] [--chain ethereum]
+            [--chain all] [--top 10] [--target N] [--new hours] [--yes]
 
 Builds its own ranking from ranged mint logs — there is no explorer endpoint
 that ranks contracts by activity. Two log shapes are scanned: ERC-721
@@ -857,10 +857,14 @@ list (most ERC-20s do not implement ERC-165, so detection is by `decimals()` +
 `balanceOf()`, not an interface query).
 
 Each chain is ranked **separately** — volumes across a mainnet and an L2 are
-not comparable, so there is no merged top-10. Windows are `5m`, `15m`, `30m`
-and `1h`; `6h` and `12h` are **refused with a reason** rather than silently
-truncated. A chain whose logs cannot be read is reported as `UNKNOWN`, never
-as "no hot contracts".
+not comparable, so there is no merged top-10. Windows are `5m`, `15m`, `30m`,
+`1h`, `4h`, `6h` and `12h`. Long windows are split into 2,000-block ranges using
+the chain's own block rate; up to 150 ranges are scanned, so a `12h` window is
+reachable even on sub-second-finality chains. If a chain needs more than the
+cap, or a page is refused, the result is `UNKNOWN` or an explicit partial-scan
+warning — never a silently truncated "no hot contracts" verdict. The Etherscan
+fallback also flags a full 1,000-result page as truncated. A chain whose logs
+cannot be read is reported as `UNKNOWN`.
 
 Cost is always labelled: `0.005 ETH`, `free`, or `unknown`. Only SeaDrop's
 `getPublicDrop` is authoritative; a name-matched price getter is printed with
@@ -869,6 +873,8 @@ Cost is always labelled: `0.005 ETH`, `free`, or `unknown`. Only SeaDrop's
     minter --hot --window 15m --chain ink
     minter --hot --window 5m --chain ethereum --target 2 --yes
     minter --hot --window 1h --chain all --new 2
+    minter --hot --window 6h --chain base
+    minter --hot --window 12h --chain robinhood --top 20
 
 `--new <hours>` filters to contracts deployed in the last N hours using
 Etherscan's `contractcreation` index. It is Ethereum-only with a free key and

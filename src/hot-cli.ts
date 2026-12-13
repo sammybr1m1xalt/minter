@@ -6,7 +6,8 @@
 // airdrop claim can produce hundreds of events from one address.
 //
 // Honesty rules that shape this file:
-//   - 6h/12h windows are REFUSED, not silently truncated.
+//   - long windows (4h/6h/12h) are chunked, and a truncated read is reported as
+//     partial/UNKNOWN, never as a complete "no hot contracts" verdict.
 //   - a refused log scan is UNKNOWN, never "no hot contracts".
 //   - a price that could not be read is `unknown`, never `0` and never `free`.
 //   - a hot contract is NOT a safety signal; the full pre-mint screen runs
@@ -27,32 +28,51 @@ const ERC721_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55
 
 // The ERC-1155 topic0 values are computed from the canonical signatures rather
 // than typed from memory: a typo in a literal would silently scan nothing.
+// `fromTopic` is the indexed topic that must be the zero address for a mint:
+// ERC-721 Transfer(from,to,tokenId) has from at topic1; ERC-1155
+// TransferSingle/Batch(operator,from,to,…) has from at topic2. `minterTopic` is
+// the recipient (to) — the account that actually received the NFT.
 const LOG_SHAPES = [
-  { sig: ERC721_TRANSFER, label: "erc721", minterTopic: 2, idTopic: 3 },
+  { sig: ERC721_TRANSFER, label: "erc721", fromTopic: 1, minterTopic: 2, idTopic: 3 },
   {
     sig: keccakId("TransferSingle(address,address,address,uint256,uint256)"),
     label: "erc1155-single",
+    fromTopic: 2,
     minterTopic: 3,
-    idTopic: 4,
+    idTopic: null, // id/value are non-indexed data; do not guess a topic
   },
   {
     sig: keccakId("TransferBatch(address,address,address,uint256[],uint256[])"),
     label: "erc1155-batch",
+    fromTopic: 2,
     minterTopic: 3,
-    idTopic: null, // ids live in the non-indexed data; do not guess them
+    idTopic: null,
   },
 ] as const;
+
+/** eth_getLogs topic filter for a mint: from = zero, at the shape's position. */
+function mintTopics(shape: (typeof LOG_SHAPES)[number]): (string | null)[] {
+  const topics: (string | null)[] = [shape.sig, null, null, null];
+  topics[shape.fromTopic] = ZERO_TOPIC;
+  return topics;
+}
 
 const WINDOW_SECONDS: Record<string, number> = {
   "5m": 300,
   "15m": 900,
   "30m": 1800,
   "1h": 3600,
+  "4h": 14400,
+  "6h": 21600,
+  "12h": 43200,
 };
-const REFUSED_WINDOWS = new Set(["6h", "12h"]);
+const WINDOW_LIST = Object.keys(WINDOW_SECONDS).join(", ");
 
 const CHUNK_BLOCKS = 2000;
-const MAX_CHUNKS = 20;
+// A 12h window on a sub-second-finality chain needs tens of chunks. Cap the
+// work, but high enough that every supported chain can cover 12h; an overrun is
+// reported as UNKNOWN rather than silently truncating the window.
+const MAX_CHUNKS = 150;
 const RPC_TIMEOUT_MS = 8000;
 const ETHERSCAN_BASE = "https://api.etherscan.io/v2/api";
 
@@ -106,14 +126,8 @@ export function parseHotArgs(argv: string[]): HotArgs {
     else throw new Error(`Unknown --hot option: ${a}`);
   }
   for (const w of out.windows) {
-    if (REFUSED_WINDOWS.has(w)) {
-      throw new Error(
-        `--window ${w} is not served: a ${w} window needs thousands of 1000-result pages ` +
-          `and would be silently truncated. Use 5m, 15m, 30m or 1h.`
-      );
-    }
     if (!(w in WINDOW_SECONDS)) {
-      throw new Error(`Unknown --window "${w}". Use 5m, 15m, 30m or 1h.`);
+      throw new Error(`Unknown --window "${w}". Use ${WINDOW_LIST}.`);
     }
   }
   return out;
@@ -288,6 +302,7 @@ export async function scanChainRpc(
   for (let start = from; start <= to; start += CHUNK_BLOCKS) {
     const end = Math.min(to, start + CHUNK_BLOCKS - 1);
     const shape = LOG_SHAPES.find((s) => s.sig === ERC721_TRANSFER)!;
+    const topics = mintTopics(shape);
     let got: any[] | null = null;
     let lastErr = "";
     for (const url of urls) {
@@ -296,7 +311,7 @@ export async function scanChainRpc(
           {
             fromBlock: `0x${start.toString(16)}`,
             toBlock: `0x${end.toString(16)}`,
-            topics: [shape.sig, null, ZERO_TOPIC],
+            topics,
           },
         ]);
         got = all;
@@ -321,6 +336,7 @@ export async function scanChainRpc(
   }
   // ERC-1155 uses a different indexed position for `from`; scan those too.
   for (const shape of LOG_SHAPES.slice(1)) {
+    const topics = mintTopics(shape);
     for (let start = from; start <= to; start += CHUNK_BLOCKS) {
       const end = Math.min(to, start + CHUNK_BLOCKS - 1);
       for (const url of urls) {
@@ -329,7 +345,7 @@ export async function scanChainRpc(
             {
               fromBlock: `0x${start.toString(16)}`,
               toBlock: `0x${end.toString(16)}`,
-              topics: [shape.sig, null, ZERO_TOPIC],
+              topics,
             },
           ]);
           for (const l of all) {
@@ -354,7 +370,9 @@ export async function scanChainRpc(
   return {
     ok: true,
     candidates: rankLogs(raw),
-    detail: errors.length ? `${errors.length} of ${chunks} pages refused` : "ok",
+    detail: errors.length
+      ? `${errors.length} of ${chunks} log pages refused (first: ${errors[0]})`
+      : "ok",
     chunks,
   };
 }
@@ -413,6 +431,7 @@ export async function scanEtherscan(chainId: number, windowSec: number): Promise
   const from = Number(fromStr);
   if (!Number.isFinite(to) || !Number.isFinite(from)) throw new Error("bad block range from Etherscan");
   const raw: RawMintLog[] = [];
+  let truncatedShape: string | null = null;
   for (const shape of LOG_SHAPES) {
     const indexedFrom = shape.label === "erc721" ? "topic1" : "topic2";
     const got: any[] = await etherscan({
@@ -424,6 +443,9 @@ export async function scanEtherscan(chainId: number, windowSec: number): Promise
       topic0: shape.sig,
       [indexedFrom]: ZERO_TOPIC,
     });
+    // Etherscan caps getLogs at 1000 results. A full page is a truncated
+    // answer, not a complete scan — say so instead of ranking a partial set.
+    if (got.length >= 1000) truncatedShape = shape.label;
     for (const l of got) {
       raw.push({
         address: l.address ?? "",
@@ -433,7 +455,14 @@ export async function scanEtherscan(chainId: number, windowSec: number): Promise
       });
     }
   }
-  return { ok: true, candidates: rankLogs(raw), detail: "etherscan", chunks: 1 };
+  return {
+    ok: true,
+    candidates: rankLogs(raw),
+    detail: truncatedShape
+      ? `Etherscan 1000-result cap reached on ${truncatedShape} — results truncated`
+      : "etherscan",
+    chunks: 1,
+  };
 }
 
 // ── Deploy-time filter (--new) ───────────────────────────────────────────────
