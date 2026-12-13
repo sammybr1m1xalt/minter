@@ -33,7 +33,9 @@ const CHAIN_ALIASES: Record<string, string> = {
   arbitrum: "arbitrum", arb: "arbitrum",
   optimism: "optimism", op: "optimism",
   zora: "zora-network", "zora-network": "zora-network",
-  bsc: "bsc", bnb: "bsc",
+  // BNB Chain's internal key is "bnb"; "bsc" is kept as an input alias so
+  // "0xabc on bsc" and "--chain bsc" resolve to the same profile.
+  bsc: "bnb", bnb: "bnb",
   avalanche: "avalanche", avax: "avalanche", "avalanche-c": "avalanche",
   bera: "bera", berachain: "bera",
   peaq: "peaq",
@@ -82,7 +84,7 @@ const SUPPORTED_CHAIN_KEYS = new Set(CHAINS.map((c) => c.key));
 
 /** True when this chain key is one the tool can serve. */
 export function isSupportedChainKey(key: string | null | undefined): boolean {
-  return !!key && SUPPORTED_CHAIN_KEYS.has(key.trim().toLowerCase());
+  return !!key && SUPPORTED_CHAIN_KEYS.has(chainSlug(key));
 }
 
 /** The supported chain keys, for error messages. */

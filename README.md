@@ -29,7 +29,7 @@ Multi-wallet: paste as many keys as you like and they all fire in parallel.
 
 - **Node.js 18 or newer** — check with `node --version`.
 - A wallet with the native token of the chain you're minting on
-  (ETH on Ethereum/Base/Robinhood/Soneium/Ink, USDC on Arc, BNB on Longyu).
+  (ETH on Ethereum/Base/Robinhood/Soneium/Ink, USDC on Arc, BNB on Longyu/BNB Chain).
 
 ---
 
@@ -86,7 +86,7 @@ nodes.
 
 | Key | What it does | Default |
 |---|---|---|
-| `RPC_URL_ETHEREUM` / `RPC_URL_BASE` / `RPC_URL_ROBINHOOD` / `RPC_URL_ARC` / `RPC_URL_SONEIUM` | Private RPC for that chain. Overrides the built-in public endpoints. | _(empty — public nodes)_ |
+| `RPC_URL_ETHEREUM` / `RPC_URL_BASE` / `RPC_URL_ROBINHOOD` / `RPC_URL_ARC` / `RPC_URL_SONEIUM` / `RPC_URL_INK` / `RPC_URL_LONGYU` / `RPC_URL_BNB` | Private RPC for that chain. Overrides the built-in public endpoints. | _(empty — public nodes)_ |
 | `RPC_URL` | A single endpoint, used when `CHAIN` matches the chain you pick. | _(empty)_ |
 | `EXTRA_RPC_URLS` | Comma-separated extra endpoints, any chain. | _(empty)_ |
 | `CHAIN` | Chain highlighted in the wizard menu, and the default for the FCFS branch. **The chain you settle on is written back here**, so a mint on one chain does not leave the next run aimed at the last one. | `base` |
@@ -160,9 +160,9 @@ neither loses your keys nor scatters logs:
 | Step | What it wants |
 |---|---|
 | **1. Private keys** | Paste one per line, hidden as you type. Blank line to finish. Each key is confirmed back to you by its wallet address, so you can check you pasted the right one. |
-| **2. Chain** | Ethereum, Base, Robinhood Chain, Arc, Soneium, Ink or Longyu. |
+| **2. Chain** | Ethereum, Base, Robinhood Chain, Arc, Soneium, Ink, Longyu or BNB Chain. |
 | **3. Quantity** | How many NFTs **per wallet**. Checked against the phase's real cap at step 11b. |
-| **4. NFT link** | An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a raw `0x` contract address. Chain aliases work too: `0xabc… on base`, `slug on arc`, `slug eth`. A contract address or item link always works with no API key. |
+| **4. NFT link** | An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a raw `0x` contract address. Chain aliases work too: `0xabc… on base`, `slug on arc`, `0xabc… on bnb`, `slug bsc`, `slug eth`. A contract address or item link always works with no API key. |
 | **5. RPC** | Paste a full URL, or just your Alchemy key and it expands automatically. Blank uses `.env`, then public nodes. Every endpoint is checked for its chain ID — any on the wrong chain is dropped, not blasted at. |
 | **6. API key + slug** | Resolves a contract address to its OpenSea slug and obtains a working API key. |
 | **7. SIWE sessions** | Warms a session for **every** wallet in parallel, so no wallet is still authenticating at T-0. |
@@ -202,7 +202,7 @@ neither loses your keys nor scatters logs:
 | `--when-open` | Poll the chain and fire the moment the stage opens |
 | `--max-price <price>` | Max total price in ETH, `"free"`, `"0.05/unit"`, `"0.05total"`, or `"any"` (no cap) |
 | `--wallets <spec>` | `all` \| `N` \| `1,3,4` — 1-based. An unknown spec, an out-of-range index, a duplicate or `0` is **refused** naming the problem, not clamped or silently narrowed. Indices are applied in wallet order however you type them |
-| `--chain <key>` | `ethereum` \| `base` \| `robinhood` \| `arc` \| `soneium` \| `ink` \| `longyu` |
+| `--chain <key>` | `ethereum` \| `base` \| `robinhood` \| `arc` \| `soneium` \| `ink` \| `longyu` \| `bnb` (`bsc` is an alias) |
 | `--quantity <n>` | NFTs per wallet (default 1) |
 | `--doctor` | Health report: config, wallets, key pool, sessions, RPC per chain (read-only, exits 1 on a blocker) |
 | `--logger [file]` | Read a run log as a digest — newest, a file, or `-` for stdin |
@@ -301,18 +301,30 @@ is exercised against a scripted chain and API.
 | Soneium | 1868 | ETH | soneium.blockscout.com |
 | Ink | 57073 | ETH | explorer.inkonchain.com |
 | Longyu | 668800 | BNB | explorer.longyu.network |
+| BNB Chain | 56 | BNB | bscscan.com |
 
 Longyu was verified live (`eth_chainId` = `0xa3480`, explorer HTTP 200). OpenSea's
 live `/api/v2/chains` does not list it, so OpenSea stage/payload flows are NOT
 available there; RPC, explorer links and generic contract probing are.
 
+BNB Chain (`bnb`, chain id 56 / `0x38`) uses `RPC_URL_BNB`, and `bsc` is accepted
+as an input alias in `--chain`, `CHAIN` and pasted targets. All three built-in
+public endpoints were verified live against `eth_chainId` (`0x38`), and the
+tool's own chain-ID check accepts them with none dropped. OpenSea chain/payload
+support is not assumed here either: if OpenSea does not list it, use the
+chain-agnostic paths (RPC, explorer links, generic mint probing, `--hot`).
+
 ---
 
 ## Adding a chain
 
-Everything chain-specific lives in [`src/chains.ts`](src/chains.ts), so a new
-network is normally one entry plus one mapping. There is no chain logic scattered
-elsewhere.
+Most chain-specific behaviour lives in [`src/chains.ts`](src/chains.ts). The
+wizard's chain picker, `--chain`, `--hot`, `--doctor`, `--fcfs`, `--eligibility`,
+`--reveal-scan` and RPC resolution all derive their chain lists from `CHAINS`,
+so a **valid** entry there is what makes a chain appear everywhere. A few static
+lists still need one line each: `RPC_URL_<KEY>` in `.env.example` (and your own
+`.env`), the masked-env list in `src/logger.ts`, and the currency sentinels in
+`src/site-scanner.ts`. The BNB Chain row in the table above is a worked example.
 
 ### 1. Add the profile to `CHAINS`
 
@@ -343,7 +355,11 @@ identity mappings and can be omitted; add one only when they differ (for example
 
 ### 3. Add `RPC_URL_<KEY>` to `.env.example`
 
-Uppercase the key: `RPC_URL_MYCHAIN=`. Add it to your own `.env` too.
+Uppercase the key: `RPC_URL_MYCHAIN=`. Add it to your own `.env` too. If the
+network has nicknames, add them to `CHAIN_KEY_ALIASES` in `src/chains.ts` (so
+`--chain`, `CHAIN` and CLI branches accept them) and to `CHAIN_ALIASES` in
+`src/target-resolver.ts` (so pasted links like `0xabc… on bsc` resolve). BNB
+Chain's `bsc` alias is the worked example.
 
 ### 4. Add currency sentinels to the site scanner (optional)
 
@@ -351,7 +367,7 @@ Uppercase the key: `RPC_URL_MYCHAIN=`. Add it to your own `.env` too.
 `NATIVE_TOKEN_SENTINELS` and `WRAPPED_NATIVE_TOKENS`, so a marketplace's own
 currency address is never mistaken for a collection contract. Add an entry if
 your chain's native token has a contract of its own (as Arc's USDC does) or if it
-has a wrapped native token.
+has a wrapped native token (BNB Chain's WBNB is in `WRAPPED_NATIVE_TOKENS`).
 
 ### 5. What the site scanner looks at
 
@@ -897,13 +913,14 @@ prints `UNKNOWN` and exits 2, never "no such event". Etherscan caps a page at
 
 ### Reveal scan (`--reveal-scan`)
 
-    minter --reveal-scan <contract> [--chain ethereum] [--rpc <url>]
+    minter --reveal-scan <contract> [--chain <key>] [--rpc <url>]
            [--blocks <n>] [--no-deep] [--ids 1,2,3] [--gateway <url>] [--opensea]
            [--ipfs <link>]
 
 Answers whether a drop's token-id → artwork mapping is actually private. It
 reads only public data and does not try to reach anything that is not already
-world-readable.
+world-readable. With no `--chain`, `CHAIN` from `.env` is the default (it used
+to ignore it and always read Ethereum).
 
 By default it also runs **deep discovery**: it fetches the verified ABI and
 calls every no-arg view getter whose name suggests a pointer — so a collection
@@ -1062,9 +1079,18 @@ to the buyer; a mined transaction missing one of the chosen ids is reported as
 Both snipe forms load the wallet exactly as the wizard does, re-read the
 token's listing, walk RPC endpoints until one answers with the right chain id,
 estimate gas with the buyer as `from`, check that the wallet covers price +
-gas, fetch the Seaport buy payload, and only then ask for confirmation. No
-wallet is loaded for a plain `--reveal-scan --rarity --listings` run — that
-path only reports prices. Only ids actually listed on OpenSea can be bought;
+gas, fetch the Seaport buy payload, and only then ask for confirmation. The
+listing states its chain: when `--chain` was not given, that chain wins and its
+RPCs are re-resolved before the balance read, so a wallet funded on Robinhood is
+not declared underfunded because `CHAIN` in `.env` says `ethereum`. An explicit
+`--chain` is honoured, and a listing on a different chain is refused by name.
+The targeted buy exits `2` when nothing was sent (`0` only on a broadcast tx).
+The same chain-from-listing rule applies to the read-only report paths
+(`--snipe <slug> --listings` and `--reveal-scan <contract> --rarity --listings`):
+the collection listing page is read before the contract scan, so the reveal
+scan talks to the chain the collection actually lives on. No wallet is loaded
+for a plain `--reveal-scan --rarity --listings` run — that path only reports
+prices. Only ids actually listed on OpenSea can be bought;
 in the picker form they must also be present in the reported rarity table.
 
 The independent reads in the reveal scan (baseURI, uri, contractURI,
@@ -1103,7 +1129,14 @@ Successful scan, IPFS-view and rarity+listings reports print their elapsed time
 at the end, e.g. `rarity + listings report completed in 10.2s`.
 
 An underfunded wallet is refused before send with
-`insufficient ETH balance: have X, need ≈ Y (price + gas) — nothing was sent`.
+`insufficient <symbol> balance on <chain>: have X, need ≈ Y (price + gas) —
+nothing was sent`, naming the wallet and the chain whose balance was read. A
+node-thrown `INSUFFICIENT_FUNDS` is reported the same way instead of as a raw
+transaction dump. Gas estimation is capped at 600,000 gas: some nodes otherwise
+simulate with a 16,777,216-gas default and check funds against it, refusing a
+wallet that can easily pay for a ~200k-gas Seaport fill. `--buy N` is shorthand
+for `--token-id N` and no longer swallows a following `--chain` flag. An unknown
+chain key is refused rather than silently falling back to Ethereum.
 
 `gas estimate failed: execution reverted` on a valid order was caused by calling
 `eth_estimateGas` without `from`. Seaport checks `msg.sender` against the

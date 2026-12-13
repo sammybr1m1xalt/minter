@@ -119,6 +119,28 @@ export const CHAINS: ChainProfile[] = [
     },
   },
   {
+    // BNB Chain (formerly Binance Smart Chain) — chain id 56 (0x38), BNB gas.
+    // The internal key is "bnb"; "bsc" remains an input alias in
+    // target-resolver.ts. OpenSea chain/payload support is not assumed: if
+    // OpenSea does not list this network, only the chain-agnostic paths
+    // (RPC, explorer links, generic mint probing, --hot) apply.
+    key: "bnb",
+    chainId: 56,
+    name: "BNB Chain",
+    explorer: "https://bscscan.com",
+    nativeSymbol: "BNB",
+    rpc: {
+      alchemyHost: "bnb-mainnet.g.alchemy.com", // docs only — public form below
+      public: [
+        "https://bsc-rpc.publicnode.com",
+        "https://bsc-dataseed.bnbchain.org",
+        // Public endpoint, not a keyed Alchemy URL — verify eth_chainId if
+        // relying on it for a contested mint.
+        "https://bnb-mainnet.g.alchemy.com/public",
+      ],
+    },
+  },
+  {
     // Soneium mainnet — verified live 2026-11-08: chain id 1868 (0x74c), ETH
     // gas, SeaDrop singleton deployed at the same address as every other chain
     // (eth_getCode returned bytecode). OpenSea lists it as "soneium" in
@@ -149,6 +171,13 @@ export const CHAINS: ChainProfile[] = [
 // a working (if possibly wrong) link rather than a broken one.
 const DEFAULT_EXPLORER = "https://basescan.org";
 
+// Input aliases that are not themselves chain keys. Normalising here (rather
+// than in each CLI branch) means --chain bsc, "0x… on bsc" and CHAIN=bsc all
+// resolve to the same BNB Chain profile.
+const CHAIN_KEY_ALIASES: Record<string, string> = {
+  bsc: "bnb",
+};
+
 // Resolve a chain by its numeric chainId (from the live network) or by its
 // string key (--chain / CHAIN). Returns undefined for unknown chains.
 export function resolveChain(
@@ -156,7 +185,8 @@ export function resolveChain(
 ): ChainProfile | undefined {
   if (idOrKey === null || idOrKey === undefined) return undefined;
   if (typeof idOrKey === "string") {
-    const key = idOrKey.trim().toLowerCase();
+    const raw = idOrKey.trim().toLowerCase();
+    const key = CHAIN_KEY_ALIASES[raw] ?? raw;
     return CHAINS.find((c) => c.key === key);
   }
   const id = Number(idOrKey);

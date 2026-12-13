@@ -5,7 +5,7 @@ import { fetchBestListing, executeListingBuy, executeBatchListingBuy, type Listi
 import { runRarity, type RarityCapture } from "./reveal-scan-cli";
 import { loadEnvKeys, promptWalletPassphrase } from "./wizard";
 import { askText, askYesNo, closePrompts } from "./prompt";
-import { resolveChain } from "./chains";
+import { resolveChain, chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { normalizeIpfsLink } from "./reveal-scan-cli";
 import { scrapeOne, scrapeMany, printTargetedScrape, resolveListingContext } from "./snipe-target";
@@ -17,6 +17,7 @@ interface SnipeArgs {
   count: number | null;
   slug: string | null;
   chainKey: string;
+  chainExplicit: boolean;
   rpcs: string[];
   gateway: string | null;
   ipfsLink: string | null;
@@ -30,20 +31,30 @@ interface SnipeArgs {
 
 export function parseArgs(args: string[]): SnipeArgs {
   const out: SnipeArgs = {
-    target: null, tokenId: null, tokenIds: [], count: null, slug: null, chainKey: "ethereum", rpcs: [],
+    target: null, tokenId: null, tokenIds: [], count: null, slug: null,
+    chainKey: "ethereum", chainExplicit: false, rpcs: [],
     gateway: null, ipfsLink: null, rarity: false, limit: 20, top: 20, yes: false, blocks: 2000, deep: true,
   };
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === "--token-id" || a === "--buy") {
+    if (a === "--token-id") {
       const raw = args[++i] ?? "";
       out.tokenIds.push(...raw.split(",").map((x) => x.trim()).filter((x) => /^\d+$/.test(x)));
+    } else if (a === "--buy") {
+      // `--buy N` is shorthand for `--token-id N`, but it must NOT consume a
+      // following flag: `--buy --chain bnb 123` used to swallow `--chain`,
+      // leaving the balance check aimed at Ethereum.
+      const next = args[i + 1];
+      if (next && /^\d+(,\d+)*$/.test(next)) {
+        out.tokenIds.push(...next.split(",").map((x) => x.trim()));
+        i++;
+      }
     } else if (a.startsWith("--token-id=")) {
       out.tokenIds.push(...a.slice(11).split(",").map((x) => x.trim()).filter((x) => /^\d+$/.test(x)));
     } else if (a === "--count") out.count = Number(args[++i] ?? 0) || null;
     else if (a === "--slug") out.slug = args[++i] ?? null;
-    else if (a === "--chain") out.chainKey = args[++i] ?? "ethereum";
+    else if (a === "--chain") { out.chainKey = args[++i] ?? "ethereum"; out.chainExplicit = true; }
     else if (a === "--rpc") out.rpcs.push(args[++i] ?? "");
     else if (a === "--gateway") out.gateway = args[++i] ?? null;
     else if (a === "--ipfs") out.ipfsLink = args[++i] ?? null;
@@ -108,6 +119,55 @@ async function pickRpc(urls: string[], chainId: number): Promise<string> {
   return "";
 }
 
+/**
+ * A chain mismatch is the usual reason a "funded" wallet looks empty: the
+ * balance was read on the chain selected by --chain (default ethereum), not the
+ * chain the listing actually lives on. Refuse before loading a wallet or
+ * estimating gas when OpenSea states a chain we recognise.
+ */
+function listingChainKey(listing: ListingSummary): string | null {
+  if (!listing.chain) return null;
+  const raw = listing.chain.trim().toLowerCase();
+  return resolveChain(raw)?.key ?? (/^\d+$/.test(raw) ? chainKeyFromId(Number(raw)) : null);
+}
+
+function listingChainMismatch(listing: ListingSummary, selectedKey: string): string | null {
+  const listed = listingChainKey(listing);
+  const selected = resolveChain(selectedKey)?.key ?? null;
+  if (!listed || !selected || listed === selected) return null;
+  return (
+    `listing is on ${resolveChain(listed)?.name ?? listed} (--chain ${listed}), but --chain ${selected} was selected. ` +
+    `Re-run with --chain ${listed} and fund that wallet there.`
+  );
+}
+
+/**
+ * When --chain was not given, the listing's own chain is authoritative. The
+ * default is only a convenience for read-only scans; using it for a spend read
+ * the balance on the wrong network (an "insufficient funds" verdict for a
+ * wallet that is well funded where the listing actually lives).
+ */
+function followListingChain(
+  listings: ListingSummary[], selectedKey: string, explicit: boolean
+): { key: string; switched: boolean } {
+  if (explicit) return { key: selectedKey, switched: false };
+  const detected = listings.map(listingChainKey).find((k): k is string => !!k);
+  if (!detected || detected === resolveChain(selectedKey)?.key) {
+    return { key: selectedKey, switched: false };
+  }
+  return { key: detected, switched: true };
+}
+
+/** Never fall back to Ethereum for an unknown key — that reads the wrong balance. */
+function chainIdOrRefuse(key: string): number | null {
+  const profile = resolveChain(key);
+  if (!profile) {
+    console.log(chalk.yellow(`\n  Unknown chain "${key}" — nothing was sent. Pass --chain <key> from --help.\n`));
+    return null;
+  }
+  return profile.chainId;
+}
+
 /** The one wallet loader every spend path uses. */
 async function loadBuyerWallet(): Promise<string | null> {
   await promptWalletPassphrase();
@@ -126,24 +186,38 @@ export async function buyListedToken(o: {
   slug: string;
   apiKey: string;
   chainKey: string;
+  chainExplicit?: boolean;
   rpcs: string[];
   yes: boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   const buyerKey = await loadBuyerWallet();
-  if (!buyerKey) return;
+  if (!buyerKey) return false;
   // Re-read the listing immediately before send; the reported order may be gone.
   const listing = await fetchBestListing(o.slug, o.tokenId, o.apiKey).catch((e: any) =>
     emptyListing(o.tokenId, e?.message ?? "fetch failed")
   );
   if (listing.error || listing.price == null) {
     console.log(chalk.yellow(`  token ${o.tokenId}: cannot buy — ${listing.error ?? "price unknown"}`));
-    return;
+    return false;
   }
-  const chainId = resolveChain(o.chainKey)?.chainId ?? 1;
-  const rpcUrl = await pickRpc(o.rpcs, chainId);
+  const { key: chainKey, switched } = followListingChain(
+    [listing], o.chainKey, Boolean(o.chainExplicit)
+  );
+  if (switched) {
+    console.log(chalk.gray(`  ↳ Chain set to ${resolveChain(chainKey)!.name} from the listing (no --chain given).`));
+  }
+  const mismatch = listingChainMismatch(listing, chainKey);
+  if (mismatch) {
+    console.log(chalk.yellow(`\n  Not sent: ${mismatch}\n`));
+    return false;
+  }
+  const chainId = chainIdOrRefuse(chainKey);
+  if (chainId === null) return false;
+  const rpcs = switched ? resolveRpcsForChain(chainKey, []).urls : o.rpcs;
+  const rpcUrl = await pickRpc(rpcs, chainId);
   if (!rpcUrl) {
     console.log(chalk.yellow("  No RPC answered eth_chainId — nothing was sent."));
-    return;
+    return false;
   }
   const out = await executeListingBuy({
     listing,
@@ -156,6 +230,7 @@ export async function buyListedToken(o: {
   });
   if (out.sent) console.log(chalk.green(`  sent: ${out.txHash}`));
   else console.log(chalk.yellow(`  not sent: ${out.reason}`));
+  return out.sent;
 }
 
 export async function runSnipeCli(args: string[]): Promise<number> {
@@ -230,10 +305,22 @@ export async function runSnipeCli(args: string[]): Promise<number> {
       console.log(chalk.yellow(`\n  ${vanished.map((r) => r.tokenId).join(", ")} no longer listed — nothing was sent.\n`));
       return 2;
     }
+    const { key: chainKey, switched } = followListingChain(
+      chosen.map((r) => r.listing), o.chainKey, o.chainExplicit
+    );
+    if (switched) {
+      console.log(chalk.gray(`  ↳ Chain set to ${resolveChain(chainKey)!.name} from the listing (no --chain given).`));
+    }
+    const mismatch = chosen.map((r) => listingChainMismatch(r.listing, chainKey)).find(Boolean);
+    if (mismatch) {
+      console.log(chalk.yellow(`\n  Not sent: ${mismatch}\n`));
+      return 2;
+    }
     const buyerKey = await loadBuyerWallet();
     if (!buyerKey) return 2;
-    const chainId = resolveChain(o.chainKey)?.chainId ?? 1;
-    const rpcUrl = await pickRpc(rpcs, chainId);
+    const chainId = chainIdOrRefuse(chainKey);
+    if (chainId === null) return 2;
+    const rpcUrl = await pickRpc(switched ? resolveRpcsForChain(chainKey, []).urls : rpcs, chainId);
     if (!rpcUrl) {
       console.log(chalk.yellow("\n  No RPC answered eth_chainId — nothing was sent.\n"));
       return 2;
@@ -270,15 +357,16 @@ export async function runSnipeCli(args: string[]): Promise<number> {
       console.log(chalk.yellow("\n  Token is not listed with a known price — nothing was sent.\n"));
       return 2;
     }
-    await buyListedToken({
+    const sent = await buyListedToken({
       tokenId: o.tokenId,
       slug: ctx.slug,
       apiKey: ctx.apiKey,
       chainKey: o.chainKey,
+      chainExplicit: o.chainExplicit,
       rpcs: o.rpcs.length > 0 ? o.rpcs : resolveRpcsForChain(o.chainKey, []).urls,
       yes: o.yes,
     });
-    return 0;
+    return sent ? 0 : 2;
   }
 
   const cid = normalizeIpfsLink(target);
@@ -298,6 +386,7 @@ export async function runSnipeCli(args: string[]): Promise<number> {
       slug: o.slug,
       contract: cid ? null : target,
       chainKey: o.chainKey,
+      chainExplicit: o.chainExplicit,
       rpcs: o.rpcs.length > 0 ? o.rpcs : resolveRpcsForChain(o.chainKey, []).urls,
       blocks: o.blocks,
       deep: o.deep,
@@ -332,13 +421,14 @@ export async function runSnipeCli(args: string[]): Promise<number> {
     console.log(chalk.yellow(`\n  token ${tokenId} was not among the listed rarity rows — nothing was sent.\n`));
     return 2;
   }
-  await buyListedToken({
+  const sent = await buyListedToken({
     tokenId,
     slug: cap.listings.slug,
     apiKey: cap.listings.apiKey,
     chainKey: cap.listings.chainKey,
+    chainExplicit: o.chainExplicit,
     rpcs: cap.listings.rpcs,
     yes: o.yes,
   });
-  return 0;
+  return sent ? 0 : 2;
 }

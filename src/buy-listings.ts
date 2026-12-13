@@ -291,10 +291,57 @@ export function printListingLine(l: ListingSummary): string {
 
 // ── Executing the buy ────────────────────────────────────────────────────────
 import { Interface, JsonRpcProvider, Wallet, formatEther } from "ethers";
-import { chainKeyFromId } from "./chains";
+import { chainKeyFromId, resolveChain } from "./chains";
 import { waitForFulfillment, type FulfillmentVerification } from "./fulfillment-verify";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+
+// Some nodes run eth_estimateGas with a 16,777,216-gas default and check funds
+// against that figure, so a wallet that can easily pay for a ~200k-gas Seaport
+// fill is told it is short. Cap the simulated allowance at a realistic ceiling.
+const ESTIMATE_GAS_CAP = 600_000n;
+
+function chainLabel(chainId: number): { key: string; name: string; symbol: string } {
+  const c = resolveChain(chainId);
+  return { key: c?.key ?? String(chainId), name: c?.name ?? `chain ${chainId}`, symbol: c?.nativeSymbol ?? "ETH" };
+}
+
+/** True when a vended order pays in the chain's native token. */
+function nativeCurrency(currency: string | null, chainId: number): boolean {
+  if (!currency) return true;
+  const c = currency.trim().toLowerCase();
+  const sym = chainLabel(chainId).symbol.toLowerCase();
+  return c === sym || c === "native";
+}
+
+/**
+ * ethers turns an RPC "insufficient funds" into a raw error whose message
+ * dumps the whole transaction. Parse it into an actionable verdict instead:
+ * the node's own have/want figures, the chain and the wallet being checked.
+ */
+async function insufficientFundsVerdict(
+  e: any,
+  o: { provider: any; buyerAddress: string; chainId: number }
+): Promise<string | null> {
+  if (e?.code !== "INSUFFICIENT_FUNDS" && !/insufficient funds/i.test(String(e?.message ?? ""))) return null;
+  const { key, name, symbol } = chainLabel(o.chainId);
+  const raw = String(e?.info?.error?.message ?? e?.message ?? "");
+  const m = raw.match(/have\s+(\d+)\D+want\s+(\d+)/i);
+  let have: bigint | null = null;
+  let want: bigint | null = null;
+  if (m) {
+    try { have = BigInt(m[1]); want = BigInt(m[2]); } catch { /* keep unknown */ }
+  }
+  if (have === null) {
+    try { have = await o.provider.getBalance(o.buyerAddress); } catch { /* keep unknown */ }
+  }
+  const haveText = have !== null ? formatEther(have) : "unknown";
+  const needText = want !== null ? formatEther(want) : "unknown";
+  return (
+    `insufficient ${symbol} balance on ${name}: have ${haveText}, need ≈ ${needText} (price + gas) — nothing was sent. ` +
+    `Wallet ${o.buyerAddress}. Fund this wallet on ${key}, or pass --chain <key> if the listing is on another network.`
+  );
+}
 
 /**
  * Validate the vended transaction BEFORE encoding or estimating gas.
@@ -458,6 +505,8 @@ async function ensureErc20Approval(o: {
       to: o.token,
       data: ERC20_IFACE.encodeFunctionData("approve", [o.spender, o.amount]),
       value: 0n,
+      // Same 16.7M-default funds check as the fill estimate — cap it too.
+      gasLimit: ESTIMATE_GAS_CAP,
     });
     const fee = await o.provider.getFeeData();
     const native = await o.provider.getBalance(o.buyer.address);
@@ -530,7 +579,7 @@ export async function executeListingBuy(o: {
   const isErc20 =
     Boolean(o.listing.paymentToken) ||
     (value === 0n &&
-      (o.listing.currency ?? "ETH") !== "ETH" &&
+      !nativeCurrency(o.listing.currency, o.chainId) &&
       BigInt(input?.parameters?.considerationAmount ?? "0") > 0n);
   const provider = new JsonRpcProvider(o.rpcUrl, o.chainId, { staticNetwork: true });
   let confirmed = o.yes;
@@ -571,6 +620,9 @@ export async function executeListingBuy(o: {
       to: tx.to,
       data: encodeBuyInput(tx),
       value,
+      // Without this some nodes simulate with a 16.7M-gas default and check
+      // funds against it, producing a false "insufficient funds" verdict.
+      gasLimit: ESTIMATE_GAS_CAP,
     });
     const fee = await provider.getFeeData();
     const gasCost = gas * (fee.maxFeePerGas ?? fee.gasPrice ?? 0n);
@@ -579,13 +631,18 @@ export async function executeListingBuy(o: {
     const needed = value + gasCost;
     if (balance < needed) {
       provider.destroy();
+      const { key, name, symbol } = chainLabel(o.chainId);
       return fail(
-        `insufficient ETH balance: have ${formatEther(balance)}, need ≈ ${formatEther(needed)} (price + gas) — nothing was sent`
+        `insufficient ${symbol} balance on ${name}: have ${formatEther(balance)}, need ≈ ${formatEther(needed)} (price + gas) — nothing was sent. ` +
+        `Wallet ${buyer.address}. Fund this wallet on ${key}, or pass --chain <key> if the listing is on another network.`
       );
     }
   } catch (e: any) {
+    const funds = await insufficientFundsVerdict(e, {
+      provider, buyerAddress: buyer.address, chainId: o.chainId,
+    });
     provider.destroy();
-    return fail(`gas estimate failed: ${e?.message ?? e}`);
+    return fail(funds ?? `gas estimate failed: ${e?.shortMessage ?? e?.message ?? e}`);
   }
 
   if (!confirmed) {
@@ -771,7 +828,7 @@ export async function executeBatchListingBuy(o: {
   // batch would need a payment-token field and an exact approval amount; that
   // surface has not been probed live, so refuse rather than send value 0 with
   // the zero-address payment token.
-  if (o.listings.some((l) => l.paymentToken || (l.currency && l.currency !== "ETH"))) {
+  if (o.listings.some((l) => l.paymentToken || (l.currency && !nativeCurrency(l.currency, o.chainId)))) {
     return fail("ERC20-priced batch snipe is not verified — buy the token individually instead; nothing was sent");
   }
   const buyer = new Wallet(o.buyerKey);
@@ -808,7 +865,10 @@ export async function executeBatchListingBuy(o: {
   const value = BigInt(tx.value ?? "0");
   const provider = new JsonRpcProvider(o.rpcUrl, o.chainId, { staticNetwork: true });
   try {
-    const gas = await provider.estimateGas({ from: buyer.address, to: tx.to, data: tx.data, value });
+    const gas = await provider.estimateGas({
+      from: buyer.address, to: tx.to, data: tx.data, value,
+      gasLimit: ESTIMATE_GAS_CAP,
+    });
     const fee = await provider.getFeeData();
     const gasCost = gas * (fee.maxFeePerGas ?? fee.gasPrice ?? 0n);
     console.log(chalk.gray(`    gas estimate: ${gas} (≈ ${gasCost} wei at current fees)`));
@@ -816,13 +876,18 @@ export async function executeBatchListingBuy(o: {
     const needed = value + gasCost;
     if (balance < needed) {
       provider.destroy();
+      const { key, name, symbol } = chainLabel(o.chainId);
       return fail(
-        `insufficient ETH balance: have ${formatEther(balance)}, need ≈ ${formatEther(needed)} (price + gas) — nothing was sent`
+        `insufficient ${symbol} balance on ${name}: have ${formatEther(balance)}, need ≈ ${formatEther(needed)} (price + gas) — nothing was sent. ` +
+        `Wallet ${buyer.address}. Fund this wallet on ${key}, or pass --chain <key> if the listing is on another network.`
       );
     }
   } catch (e: any) {
+    const funds = await insufficientFundsVerdict(e, {
+      provider, buyerAddress: buyer.address, chainId: o.chainId,
+    });
     provider.destroy();
-    return fail(`gas estimate failed: ${e?.message ?? e}`);
+    return fail(funds ?? `gas estimate failed: ${e?.shortMessage ?? e?.message ?? e}`);
   }
   if (!o.yes) {
     const askFn = o.ask;
@@ -831,7 +896,7 @@ export async function executeBatchListingBuy(o: {
       return fail("not confirmed (pass --yes to send)");
     }
     const ok = await askFn(
-      `Buy ${o.listings.length} listed tokens for ≈ ${formatEther(value)} ETH?`,
+      `Buy ${o.listings.length} listed tokens for ≈ ${formatEther(value)} ${chainLabel(o.chainId).symbol}?`,
       false
     );
     if (!ok) {

@@ -11,12 +11,13 @@ import { computeRarity, crawlTraits, crawlOnchainTraits, saveRarityCache, type C
 import { DEFAULT_GATEWAYS } from "./reveal-scan";
 import { fetchBestListing, fetchCollectionListings, printListingLine, formatRarityListing, type ListingSummary } from "./buy-listings";
 import { resolveContractToSlug } from "./slug-resolver";
-import { resolveChain } from "./chains";
+import { resolveChain, chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 
 function parseArgs(args: string[]): {
   contract: string | null;
   chainKey: string;
+  chainExplicit: boolean;
   rpcs: string[];
   blocks: number;
   deep: boolean;
@@ -35,7 +36,10 @@ function parseArgs(args: string[]): {
   slug: string | null;
 } {
   let contract: string | null = null;
-  let chainKey = "ethereum";
+  // CHAIN is a default here, not a bypass — --chain still wins. Defaulting to
+  // a literal "ethereum" ignored the operator's configured chain entirely.
+  let chainKey = (process.env.CHAIN || "ethereum").trim().toLowerCase();
+  let chainExplicit = false;
   let rpcs: string[] = [];
   let blocks = 2000;
   let ids: number[] = [];
@@ -55,7 +59,7 @@ function parseArgs(args: string[]): {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--no-deep") noDeep = true;
-    else if (a === "--chain") chainKey = args[++i] ?? chainKey;
+    else if (a === "--chain") { chainKey = args[++i] ?? chainKey; chainExplicit = true; }
     else if (a === "--rpc") rpcs.push(args[++i] ?? "");
     else if (a === "--blocks") blocks = Number(args[++i] ?? 0) || 0;
     else if (a === "--ids") {
@@ -108,7 +112,7 @@ whatever IPFS or Arweave CIDs those already point at.`);
       if (!contract) contract = a;
     }
   }
-  return { contract, chainKey, rpcs: rpcs.filter(Boolean), blocks, deep: !noDeep, ids, gateway, opensea, ipfsLink, rarity, limit, concurrency, top, pick, listings, verifyIpfs, yes, slug };
+  return { contract, chainKey, chainExplicit, rpcs: rpcs.filter(Boolean), blocks, deep: !noDeep, ids, gateway, opensea, ipfsLink, rarity, limit, concurrency, top, pick, listings, verifyIpfs, yes, slug };
 }
 
 // ── OpenSea comparison (opt-in) ─────────────────────────────────────────────
@@ -319,6 +323,7 @@ export async function runRarity(o: {
   slug: string | null;
   contract: string | null;
   chainKey: string;
+  chainExplicit?: boolean;
   rpcs: string[];
   blocks: number;
   deep: boolean;
@@ -328,17 +333,53 @@ export async function runRarity(o: {
   let cid = o.cid ? normalizeIpfsLink(o.cid) : null;
   let dir: { cid: string; gateway: string | null } | null = null;
   let onchain: RevealScanResult | null = null;
-  let rpcs: string[] = o.rpcs;
   let listingByToken = new Map<string, ListingSummary>();
   let listingsCtx: { apiKey: string; slug: string; source: string } | null = null;
 
+  // Listing prices belong IN the rarity table, not in a detached second list.
+  // Read them BEFORE the on-chain scan: a listing states its chain, and when
+  // --chain was not given that is the chain whose contract must be scanned.
+  if ((o.listings || o.opensea) && o.contract) {
+    const key = (await getValidApiKey({ timeoutMs: 8000 }).catch(() => null))?.api_key ?? "";
+    if (!key) {
+      console.log(chalk.yellow("\n  Listings: no usable OpenSea key — prices stay unknown."));
+    } else {
+      const slug =
+        o.slug ?? (await resolveContractToSlug(o.contract, key, 10000).catch(() => null));
+      if (!slug) {
+        console.log(chalk.yellow(`\n  Listings: could not resolve a slug for ${o.contract} — prices stay unknown.`));
+      } else {
+        // The collection page carries every listed id; join it against the
+        // rarity rows after those rows exist. No per-token GETs needed here.
+        const ids: string[] = [];
+        const prices = await fetchListingPrices(slug, key, ids);
+        listingByToken = prices.byToken;
+        listingsCtx = { apiKey: key, slug, source: prices.source };
+        const chainValues = [...prices.byToken.values()]
+          .map((l) => l.chain?.trim().toLowerCase())
+          .filter((c): c is string => !!c);
+        const detected = chainValues
+          .map((raw) => resolveChain(raw)?.key ?? (/^\d+$/.test(raw) ? chainKeyFromId(Number(raw)) : null))
+          .find((k): k is string => !!k);
+        if (!o.chainExplicit && detected && detected !== resolveChain(o.chainKey)?.key) {
+          console.log(chalk.gray(`\n  ↳ Chain set to ${resolveChain(detected)!.name} from the listing (no --chain given).`));
+          o = {
+            ...o,
+            chainKey: detected,
+            rpcs: o.rpcs.length > 0 ? o.rpcs : resolveRpcsForChain(detected, []).urls,
+          };
+        }
+      }
+    }
+  }
+
+  const rpcs: string[] = o.rpcs.length > 0 ? o.rpcs : resolveRpcsForChain(o.chainKey, []).urls;
   if (!cid && o.contract) {
     const profile = resolveChain(o.chainKey);
     if (!profile) {
       console.error(chalk.red(`\n❌ unknown chain: ${o.chainKey}\n`));
       return 2;
     }
-    rpcs = o.rpcs.length > 0 ? o.rpcs : resolveRpcsForChain(profile.key, []).urls;
     const r = await scanReveal({
       rpcUrls: rpcs,
       chainId: profile.chainId,
@@ -388,27 +429,6 @@ export async function runRarity(o: {
   if (!cid && !onchain) {
     console.error(chalk.red("\n❌ --rarity needs a published metadata directory: pass --ipfs <link> or a contract.\n"));
     return 2;
-  }
-
-  // Listing prices belong IN the rarity table, not in a detached second list.
-  if ((o.listings || o.opensea) && o.contract) {
-    const key = (await getValidApiKey({ timeoutMs: 8000 }).catch(() => null))?.api_key ?? "";
-    if (!key) {
-      console.log(chalk.yellow("\n  Listings: no usable OpenSea key — prices stay unknown."));
-    } else {
-      const slug =
-        o.slug ?? (await resolveContractToSlug(o.contract, key, 10000).catch(() => null));
-      if (!slug) {
-        console.log(chalk.yellow(`\n  Listings: could not resolve a slug for ${o.contract} — prices stay unknown.`));
-      } else {
-        // The collection page carries every listed id; join it against the
-        // rarity rows after those rows exist. No per-token GETs needed here.
-        const ids: string[] = [];
-        const prices = await fetchListingPrices(slug, key, ids);
-        listingByToken = prices.byToken;
-        listingsCtx = { apiKey: key, slug, source: prices.source };
-      }
-    }
   }
 
   console.log(chalk.gray(`\n  rarity: ${cid ?? "on-chain tokenURI"}\n`));
@@ -682,6 +702,7 @@ export async function runRevealScanCli(args: string[]): Promise<number> {
       slug: parsed.slug,
       contract: parsed.contract,
       chainKey: parsed.chainKey,
+      chainExplicit: parsed.chainExplicit,
       rpcs: parsed.rpcs,
       ids: parsed.ids,
       blocks: parsed.blocks,

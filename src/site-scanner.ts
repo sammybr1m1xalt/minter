@@ -372,6 +372,7 @@ export const NATIVE_TOKEN_SENTINELS: Readonly<Record<string, readonly string[]>>
   arc: [NATIVE_IDENTIFIER, AR_USDC],
   soneium: [NATIVE_IDENTIFIER],
   longyu: [NATIVE_IDENTIFIER],
+  bnb: [NATIVE_IDENTIFIER],
   // Chains the tool can target but not serve (src/chains.ts OS_CHAIN).
   polygon: [NATIVE_IDENTIFIER],
   arbitrum: [NATIVE_IDENTIFIER],
@@ -394,6 +395,7 @@ export const WRAPPED_NATIVE_TOKENS: Readonly<Record<string, readonly string[]>> 
   base: ["0x4200000000000000000000000000000000000006"],
   robinhood: ["0x0bd7d308f8e1639fab988df18a8011f41eacad73"], // L2 Weth (aeWETH)
   soneium: ["0x4200000000000000000000000000000000000006"],
+  bnb: ["0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c"], // WBNB
   polygon: ["0x7ceb23fd6bc0add59e62ac25578270cff1b9f619"],
   arbitrum: ["0x82af49447d8a07e3bd95bd0d56f35241523fbab1"],
   optimism: ["0x4200000000000000000000000000000000000006"],

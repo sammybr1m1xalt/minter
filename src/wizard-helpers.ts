@@ -129,10 +129,11 @@ function gweiToWei(gwei: number): bigint {
 // Display balances + affordability, same in both branches.
 export function displayBalances(input: SnipeReadyInput): { shortCount: number; poorerBalance: bigint | null } {
   const { wallets, balances, required } = input;
+  const symbol = input.chainProfile.nativeSymbol;
 
   wallets.forEach((w, i) => {
     const bal = balances[i];
-    const text = bal === null ? "balance unavailable" : `${Number(formatEther(bal)).toFixed(6)} ETH`;
+    const text = bal === null ? "balance unavailable" : `${Number(formatEther(bal)).toFixed(6)} ${symbol}`;
     const short = bal !== null && bal < required;
     const lineText = `  [W${i}] ${w.address}  ${text}`;
     console.log(short ? chalk.red(`${lineText}  ✗ needs ${formatEther(input.required)}`) : chalk.gray(lineText));
@@ -148,7 +149,7 @@ export function displayBalances(input: SnipeReadyInput): { shortCount: number; p
     const mintNote = input.valuePerWallet > 0n ? " + mint price" : "";
     console.log(
       chalk.gray(
-        `\n  Nodes require gasLimit × maxFee${mintNote} = ${formatEther(input.required)} ETH held per wallet.`
+        `\n  Nodes require gasLimit × maxFee${mintNote} = ${formatEther(input.required)} ${symbol} held per wallet.`
       )
     );
     poorerBalance = balances
