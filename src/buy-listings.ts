@@ -291,7 +291,7 @@ export function printListingLine(l: ListingSummary): string {
 
 // ── Executing the buy ────────────────────────────────────────────────────────
 import { Interface, JsonRpcProvider, Wallet, formatEther } from "ethers";
-import { chainKeyFromId, resolveChain } from "./chains";
+import { chainKeyFromId, resolveChain, formatNative } from "./chains";
 import { waitForFulfillment, type FulfillmentVerification } from "./fulfillment-verify";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -305,6 +305,7 @@ function chainLabel(chainId: number): { key: string; name: string; symbol: strin
   const c = resolveChain(chainId);
   return { key: c?.key ?? String(chainId), name: c?.name ?? `chain ${chainId}`, symbol: c?.nativeSymbol ?? "ETH" };
 }
+const fmt = (wei: bigint, chainId: number): string => formatNative(wei, chainId);
 
 /** True when a vended order pays in the chain's native token. */
 function nativeCurrency(currency: string | null, chainId: number): boolean {
@@ -335,8 +336,8 @@ async function insufficientFundsVerdict(
   if (have === null) {
     try { have = await o.provider.getBalance(o.buyerAddress); } catch { /* keep unknown */ }
   }
-  const haveText = have !== null ? formatEther(have) : "unknown";
-  const needText = want !== null ? formatEther(want) : "unknown";
+  const haveText = have !== null ? fmt(have, o.chainId) : "unknown";
+  const needText = want !== null ? fmt(want, o.chainId) : "unknown";
   return (
     `insufficient ${symbol} balance on ${name}: have ${haveText}, need ≈ ${needText} (price + gas) — nothing was sent. ` +
     `Wallet ${o.buyerAddress}. Fund this wallet on ${key}, or pass --chain <key> if the listing is on another network.`
@@ -633,7 +634,7 @@ export async function executeListingBuy(o: {
       provider.destroy();
       const { key, name, symbol } = chainLabel(o.chainId);
       return fail(
-        `insufficient ${symbol} balance on ${name}: have ${formatEther(balance)}, need ≈ ${formatEther(needed)} (price + gas) — nothing was sent. ` +
+        `insufficient ${symbol} balance on ${name}: have ${fmt(balance, o.chainId)}, need ≈ ${fmt(needed, o.chainId)} (price + gas) — nothing was sent. ` +
         `Wallet ${buyer.address}. Fund this wallet on ${key}, or pass --chain <key> if the listing is on another network.`
       );
     }
@@ -878,7 +879,7 @@ export async function executeBatchListingBuy(o: {
       provider.destroy();
       const { key, name, symbol } = chainLabel(o.chainId);
       return fail(
-        `insufficient ${symbol} balance on ${name}: have ${formatEther(balance)}, need ≈ ${formatEther(needed)} (price + gas) — nothing was sent. ` +
+        `insufficient ${symbol} balance on ${name}: have ${fmt(balance, o.chainId)}, need ≈ ${fmt(needed, o.chainId)} (price + gas) — nothing was sent. ` +
         `Wallet ${buyer.address}. Fund this wallet on ${key}, or pass --chain <key> if the listing is on another network.`
       );
     }
@@ -896,7 +897,7 @@ export async function executeBatchListingBuy(o: {
       return fail("not confirmed (pass --yes to send)");
     }
     const ok = await askFn(
-      `Buy ${o.listings.length} listed tokens for ≈ ${formatEther(value)} ${chainLabel(o.chainId).symbol}?`,
+      `Buy ${o.listings.length} listed tokens for ≈ ${fmt(value, o.chainId)} ${chainLabel(o.chainId).symbol}?`,
       false
     );
     if (!ok) {

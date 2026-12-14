@@ -826,6 +826,18 @@ async function targetOne(
   }
 }
 
+/** Public endpoints reject wide eth_getLogs ranges; say what fixes it. */
+function logRpcHint(chain: ChainProfile, detail: string): void {
+  if (/refused|cap|limit|403/i.test(detail)) {
+    console.log(
+      chalk.gray(
+        `  → Set RPC_URL_${chain.key.toUpperCase()} in .env to a private/keyed endpoint; ` +
+          `public nodes reject wide log scans.`
+      )
+    );
+  }
+}
+
 export async function runHotCli(args: string[]): Promise<number> {
   const opts = parseHotArgs(args);
   const chainKeys = opts.chains.length
@@ -882,6 +894,7 @@ export async function runHotCli(args: string[]): Promise<number> {
       }
       if (!result.ok) {
         console.log(chalk.yellow(`\n${chain.key} / ${window}: UNKNOWN — ${result.detail}`));
+        logRpcHint(chain, result.detail);
         continue;
       }
       if (!result.candidates.length) {
@@ -890,6 +903,7 @@ export async function runHotCli(args: string[]): Promise<number> {
       }
       if (result.detail !== "ok" && result.detail !== "etherscan") {
         console.log(chalk.yellow(`\n${chain.key} / ${window}: partial scan — ${result.detail}`));
+        logRpcHint(chain, result.detail);
       }
       let rows = await Promise.all(
         result.candidates.slice(0, opts.top).map((c) => enrich(c, chain, urls))

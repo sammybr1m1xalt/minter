@@ -427,6 +427,7 @@ async function main(): Promise<void> {
         wallets: flags.wallets,
         chain: flags.chain,
         quantity: flags.quantity,
+        rbf: flags.rbf,
       });
       log.info("Scatter branch completed successfully");
       log.end();

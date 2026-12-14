@@ -10,7 +10,7 @@
 // so the existing OpenSea-based mint flow works on it unchanged — only the RPC
 // (in .env) and the explorer links (resolved here) differ from Base.
 
-import { JsonRpcProvider } from "ethers";
+import { JsonRpcProvider, formatUnits } from "ethers";
 
 export interface ChainProfile {
   key: string;          // OpenSea id + --chain value + CHAIN env value
@@ -18,6 +18,8 @@ export interface ChainProfile {
   name: string;         // human label
   explorer: string;     // block explorer base URL, NO trailing slash
   nativeSymbol: string;
+  /** Decimals of the native gas token. Defaults to 18 when omitted. */
+  nativeDecimals?: number;
   rpc: {
     alchemyHost?: string; // Alchemy host for this network (docs/reference)
     public: string[];     // public RPC + sequencer endpoints
@@ -80,6 +82,7 @@ export const CHAINS: ChainProfile[] = [
     name: "Arc",
     explorer: "https://explorer.arc.io",
     nativeSymbol: "USDC",
+    nativeDecimals: 6,
     rpc: {
       alchemyHost: "arc-mainnet.g.alchemy.com",
       public: [
@@ -226,6 +229,16 @@ export function osChain(chainKey: string): string {
 // Build a block-explorer tx URL for whatever chain we're on. Accepts either the
 // numeric chainId (preferred — it's authoritative) or the string key. Falls back
 // to Basescan for unknown chains so links are never broken silently.
+/** Decimals of a chain's native gas token (18 unless stated otherwise). */
+export function nativeDecimalsFor(chainId: number): number {
+  return resolveChain(chainId)?.nativeDecimals ?? 18;
+}
+
+/** Format a native-token amount in whole units for display. */
+export function formatNative(wei: bigint, chainId: number): string {
+  return formatUnits(wei, nativeDecimalsFor(chainId));
+}
+
 export function explorerTx(
   idOrKey: string | number | bigint | null | undefined,
   txHash: string

@@ -11,7 +11,8 @@
     "postbuild": "chmod +x dist/index.js",
     "start": "node dist/index.js",
     "dev": "ts-node src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test tests/*.test.js"
   },
   "keywords": [
     "nft",
@@ -30,6 +31,9 @@
     "dotenv": "^16.3.1",
     "ethers": "^6.9.0",
     "ora": "^5.4.1"
+  },
+  "overrides": {
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/node": "^20.10.0",

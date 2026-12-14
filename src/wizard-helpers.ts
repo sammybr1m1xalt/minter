@@ -4,6 +4,7 @@
 
 import chalk from "chalk";
 import { formatEther, JsonRpcProvider, Wallet } from "ethers";
+import { formatNative } from "./chains";
 import { ChainProfile } from "./chains";
 import { askChoice, askNumber, askYesNo } from "./prompt";
 import { formatLocalTime } from "./time-format";
@@ -144,7 +145,9 @@ export function displayBalances(input: SnipeReadyInput): { shortCount: number; p
 
   wallets.forEach((w, i) => {
     const bal = balances[i];
-    const text = bal === null ? "balance unavailable" : `${Number(formatEther(bal)).toFixed(6)} ${symbol}`;
+    const text = bal === null
+      ? "balance unavailable"
+      : `${Number(formatNative(bal, input.chainProfile.chainId)).toFixed(6)} ${symbol}`;
     const short = bal !== null && bal < required;
     const lineText = `  [W${i}] ${w.address}  ${text}`;
     console.log(short ? chalk.red(`${lineText}  ✗ needs ${formatEther(input.required)}`) : chalk.gray(lineText));
@@ -160,7 +163,7 @@ export function displayBalances(input: SnipeReadyInput): { shortCount: number; p
     const mintNote = input.valuePerWallet > 0n ? " + mint price" : "";
     console.log(
       chalk.gray(
-        `\n  Nodes require gasLimit × maxFee${mintNote} = ${formatEther(input.required)} ${symbol} held per wallet.`
+        `\n  Nodes require gasLimit × maxFee${mintNote} = ${formatNative(input.required, input.chainProfile.chainId)} ${symbol} held per wallet.`
       )
     );
     poorerBalance = balances

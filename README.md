@@ -203,7 +203,7 @@ neither loses your keys nor scatters logs:
 | `--when-open` | Poll the chain and fire the moment the stage opens |
 | `--rbf` | Enable replace-by-fee (re-sign at a higher tip after a 2.5s receipt stall). Asked interactively when omitted. |
 | `--max-price <price>` | Max total price in ETH, `"free"`, `"0.05/unit"`, `"0.05total"`, or `"any"` (no cap) |
-| `--wallets <spec>` | `all` \| `N` \| `1,3,4` — 1-based. An unknown spec, an out-of-range index, a duplicate or `0` is **refused** naming the problem, not clamped or silently narrowed. Indices are applied in wallet order however you type them |
+| `--wallets <spec>` | `all` \| `N` \| `1,3,4` — 1-based. An unknown spec, an out-of-range index, a duplicate or `0` is **refused** naming the problem, not clamped or silently narrowed. Indices are applied in wallet order however you type them. `--snipe`/`--buy` accept the same spec to choose which loaded wallet buys |
 | `--chain <key>` | `ethereum` \| `base` \| `robinhood` \| `arc` \| `soneium` \| `ink` \| `longyu` \| `bnb` (`bsc` is an alias) |
 | `--quantity <n>` | NFTs per wallet (default 1) |
 | `--doctor` | Health report: config, wallets, key pool, sessions, RPC per chain (read-only, exits 1 on a blocker) |
@@ -309,6 +309,10 @@ is exercised against a scripted chain and API.
 Longyu was verified live (`eth_chainId` = `0xa3480`, explorer HTTP 200). OpenSea's
 live `/api/v2/chains` does not list it, so OpenSea stage/payload flows are NOT
 available there; RPC, explorer links and generic contract probing are.
+
+The native gas token's decimals are per chain (`nativeDecimals` on the profile);
+Arc's USDC is 6 decimals, every other chain here defaults to 18, so balance and
+fee displays use `formatUnits` rather than a hardcoded `formatEther`.
 
 BNB Chain (`bnb`, chain id 56 / `0x38`) uses `RPC_URL_BNB`, and `bsc` is accepted
 as an input alias in `--chain`, `CHAIN` and pasted targets. All three built-in
@@ -693,8 +697,8 @@ newTip`) as well as the mandatory 10% bump over the old cap, so a rising base
 fee is followed rather than leaving the old cap stranded. The wallet must still cover the reservation,
 and at most three rounds run per wallet. A receipt or a used nonce stops it, so
 a mint that already landed is never replaced. Works for the public wizard, the
-signed/FCFS branch (`--fcfs … --rbf`) and the universal fallback. When RBF is
-off, the universal path stays fire-and-forget as before.
+signed/FCFS branch (`--fcfs … --rbf`), the universal fallback and `--scatter`.
+When RBF is off, the universal path stays fire-and-forget as before.
 
 The T-0 payload retry is fast at first and then backs off: 250ms gaps for the
 first 3s (signer lag is a startup phenomenon), then the old 2s cadence. A flat
@@ -879,7 +883,9 @@ not comparable, so there is no merged top-10. Windows are `5m`, `15m`, `30m`,
 the chain's own block rate; up to 150 ranges are scanned, so a `12h` window is
 reachable even on sub-second-finality chains. If a chain needs more than the
 cap, or a page is refused, the result is `UNKNOWN` or an explicit partial-scan
-warning — never a silently truncated "no hot contracts" verdict. The Etherscan
+warning — never a silently truncated "no hot contracts" verdict. A refused scan
+also points at `RPC_URL_<CHAIN>` in `.env`: `--hot` already uses that private
+endpoint when set, and public nodes reject wide `eth_getLogs` ranges. The Etherscan
 fallback also flags a full 1,000-result page as truncated. A chain whose logs
 cannot be read is reported as `UNKNOWN`.
 
@@ -1275,7 +1281,15 @@ waiting for a receipt that will never exist.
 
 ## Verification scripts
 
-The harnesses are not shipped on `main`. They live on the `test` branch in
+A small committed suite covers chain resolution and the RBF fee math:
+
+    npm test          # builds, then node --test tests/*.test.js
+
+`tests/rbf.test.js` runs a mock JSON-RPC server and asserts that a replacement
+uses the same nonce, the last-ten tip average, a cap of `max(1.1×old, 2×baseFee
++ tip)`, and that no replacement is sent once the nonce is consumed.
+
+The larger latency/fire harnesses are not shipped on `main`. They live on the `test` branch in
 `scripts/verify`:
 
     git checkout test

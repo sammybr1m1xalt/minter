@@ -3,7 +3,7 @@
 import chalk from "chalk";
 import { fetchBestListing, executeListingBuy, executeBatchListingBuy, type ListingSummary } from "./buy-listings";
 import { runRarity, type RarityCapture } from "./reveal-scan-cli";
-import { loadEnvKeys, promptWalletPassphrase } from "./wizard";
+import { loadEnvKeys, promptWalletPassphrase, selectFromLoaded } from "./wizard";
 import { askText, askYesNo, closePrompts } from "./prompt";
 import { resolveChain, chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
@@ -16,6 +16,7 @@ interface SnipeArgs {
   tokenIds: string[];
   count: number | null;
   slug: string | null;
+  wallets: string | null;
   chainKey: string;
   chainExplicit: boolean;
   rpcs: string[];
@@ -31,7 +32,7 @@ interface SnipeArgs {
 
 export function parseArgs(args: string[]): SnipeArgs {
   const out: SnipeArgs = {
-    target: null, tokenId: null, tokenIds: [], count: null, slug: null,
+    target: null, tokenId: null, tokenIds: [], count: null, slug: null, wallets: null,
     chainKey: "ethereum", chainExplicit: false, rpcs: [],
     gateway: null, ipfsLink: null, rarity: false, limit: 20, top: 20, yes: false, blocks: 2000, deep: true,
   };
@@ -54,6 +55,7 @@ export function parseArgs(args: string[]): SnipeArgs {
       out.tokenIds.push(...a.slice(11).split(",").map((x) => x.trim()).filter((x) => /^\d+$/.test(x)));
     } else if (a === "--count") out.count = Number(args[++i] ?? 0) || null;
     else if (a === "--slug") out.slug = args[++i] ?? null;
+    else if (a === "--wallets" || a === "-w") out.wallets = args[++i] ?? null;
     else if (a === "--chain") { out.chainKey = args[++i] ?? "ethereum"; out.chainExplicit = true; }
     else if (a === "--rpc") out.rpcs.push(args[++i] ?? "");
     else if (a === "--gateway") out.gateway = args[++i] ?? null;
@@ -71,6 +73,7 @@ export function parseArgs(args: string[]): SnipeArgs {
   --count <n>        how many probed tokens to buy (headless batch mode)
   --rarity           accepted for --reveal-scan --rarity --snipe form
   --slug <slug>      override the OpenSea collection slug
+  --wallets <spec>   all | N | 1,3,4 — which loaded wallet to buy with (default 1)
   --chain <key>      chain key (default ethereum)
   --rpc <url>        RPC endpoint (repeatable)
   --gateway <url>    pin an IPFS gateway
@@ -169,9 +172,18 @@ function chainIdOrRefuse(key: string): number | null {
 }
 
 /** The one wallet loader every spend path uses. */
-async function loadBuyerWallet(): Promise<string | null> {
+async function loadBuyerWallet(spec?: string | null): Promise<string | null> {
   await promptWalletPassphrase();
-  const wallets = loadEnvKeys();
+  const loaded = loadEnvKeys();
+  let wallets = loaded;
+  if (spec) {
+    try {
+      wallets = selectFromLoaded(loaded, spec);
+    } catch (e: any) {
+      console.log(chalk.yellow(`  ${e?.message ?? e}`));
+      return null;
+    }
+  }
   if (!wallets.length) {
     console.log(chalk.yellow("  No usable wallet: set PRIVATE_KEY/PRIVATE_KEYS, or WALLETS_FILE with WALLETS_PASSPHRASE."));
     console.log(chalk.gray("  Nothing was sent."));
@@ -189,8 +201,9 @@ export async function buyListedToken(o: {
   chainExplicit?: boolean;
   rpcs: string[];
   yes: boolean;
+  wallets?: string | null;
 }): Promise<boolean> {
-  const buyerKey = await loadBuyerWallet();
+  const buyerKey = await loadBuyerWallet(o.wallets);
   if (!buyerKey) return false;
   // Re-read the listing immediately before send; the reported order may be gone.
   const listing = await fetchBestListing(o.slug, o.tokenId, o.apiKey).catch((e: any) =>
@@ -316,7 +329,7 @@ export async function runSnipeCli(args: string[]): Promise<number> {
       console.log(chalk.yellow(`\n  Not sent: ${mismatch}\n`));
       return 2;
     }
-    const buyerKey = await loadBuyerWallet();
+    const buyerKey = await loadBuyerWallet(o.wallets);
     if (!buyerKey) return 2;
     const chainId = chainIdOrRefuse(chainKey);
     if (chainId === null) return 2;
@@ -365,6 +378,7 @@ export async function runSnipeCli(args: string[]): Promise<number> {
       chainExplicit: o.chainExplicit,
       rpcs: o.rpcs.length > 0 ? o.rpcs : resolveRpcsForChain(o.chainKey, []).urls,
       yes: o.yes,
+      wallets: o.wallets,
     });
     return sent ? 0 : 2;
   }
@@ -429,6 +443,7 @@ export async function runSnipeCli(args: string[]): Promise<number> {
     chainExplicit: o.chainExplicit,
     rpcs: cap.listings.rpcs,
     yes: o.yes,
+    wallets: o.wallets,
   });
   return sent ? 0 : 2;
 }

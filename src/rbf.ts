@@ -16,6 +16,7 @@
 import chalk from "chalk";
 import { Wallet } from "ethers";
 import { blastToAll, prepareBlast, type RpcEndpoint } from "./rpc-blast";
+import { formatNative, resolveChain } from "./chains";
 
 export interface RbfOptions {
   /** When false the module is inert and no extra RPC calls are made. */
@@ -188,11 +189,12 @@ export function createRbfMonitor(opts: RbfOptions, ctx: RbfTxContext): RbfMonito
       currentHash = accepted.txHash;
       currentTip = newTip;
       currentMaxFee = newMaxFee;
+      const unit = resolveChain(ctx.chainId)?.nativeSymbol ?? "ETH";
       console.log(
         chalk.yellow(
-          `  ↻ [W${ctx.walletIndex}] RBF ${rounds}/${maxRounds}: tip ${Number(oldTip) / 1e9} → ${Number(newTip) / 1e9} gwei, ` +
-            `cap ${Number(oldMaxFee) / 1e9} → ${Number(newMaxFee) / 1e9} gwei ` +
-            `(base ${baseFee != null ? Number(baseFee) / 1e9 : "?"} gwei), ` +
+          `  ↻ [W${ctx.walletIndex}] RBF ${rounds}/${maxRounds}: tip ${formatNative(oldTip, ctx.chainId)} → ${formatNative(newTip, ctx.chainId)} ${unit}, ` +
+            `cap ${formatNative(oldMaxFee, ctx.chainId)} → ${formatNative(newMaxFee, ctx.chainId)} ` +
+            `(base ${baseFee != null ? formatNative(baseFee, ctx.chainId) : "?"}), ` +
             `${oldHash.slice(0, 10)}… replaced by ${newHashShort(accepted.txHash)}`
         )
       );

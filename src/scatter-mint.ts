@@ -19,9 +19,11 @@ import { planRpcs, resolveRpcsForChain } from "./rpc-resolver";
 import { RunLogger } from "./logger";
 import { parseTarget, ResolvedTarget } from "./target-resolver";
 import { promptKeys } from "./wizard";
+import { askYesNo } from "./prompt";
 import { blastToAll, parseRpcEndpoints, prepareBlast, waitForReceipt, PreparedBlast } from "./rpc-blast";
 import { rankRpcEndpoints, settleRanking, type RankedEndpoint } from "./connection-warmer";
 import { explorerTx } from "./chains";
+import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { autoGasBounded } from "./auto-gas";
 import { isIndeterminateRpcError } from "./simulate";
 import {
@@ -310,6 +312,8 @@ export interface ScatterExecArgs {
   /** Called before anything is sent; return false to skip this wallet. */
   confirm?: (plan: ScatterPlan) => boolean | Promise<boolean>;
   onMessage?: (msg: string) => void;
+  /** Opt-in replace-by-fee during the receipt wait. */
+  rbf?: RbfOptions;
 }
 
 /**
@@ -455,10 +459,32 @@ export async function executeScatterMint(args: ScatterExecArgs): Promise<Scatter
       if (ep) url = ep.url;
     }
     const ordered = [url, ...rpcUrls.filter((u) => u !== url)];
-    const receipt = await waitForReceipt(txHash, ordered, 60_000);
+    const monitor = args.rbf?.enabled
+      ? createRbfMonitor(args.rbf, {
+          walletIndex: args.walletIndex,
+          address: wallet.address,
+          wallet,
+          txHash,
+          nonce,
+          to: plan.to,
+          data: plan.data,
+          value: plan.value,
+          gasLimit,
+          maxFeePerGas: maxFeePerGas ?? 0n,
+          maxPriorityFeePerGas: maxPriorityFeePerGas ?? 0n,
+          chainId,
+          endpoints: blastEndpoints,
+          rpcUrls,
+        })
+      : null;
+    const receipt = await waitForReceipt(txHash, ordered, 60_000, {
+      onStalled: monitor ? (elapsed) => monitor.onStalled(elapsed) : undefined,
+      stallAfterMs: args.rbf?.triggerMs ?? 2500,
+    });
+    if (monitor) result.txHash = monitor.currentHash();
     if (!receipt) {
       result.status = "TIMEOUT";
-      result.error = `no receipt in 60s — check: ${explorerTx(chainId, txHash)}`;
+      result.error = `no receipt in 60s — check: ${explorerTx(chainId, result.txHash ?? txHash)}`;
       return result;
     }
     result.receipt = receipt;
@@ -498,6 +524,8 @@ export interface ScatterCliOptions {
   chain?: string | null;
   quantity?: number | null;
   affiliate?: string | null;
+  /** --rbf: opt in to replace-by-fee during the receipt wait. */
+  rbf?: boolean | null;
 }
 
 /**
@@ -601,6 +629,14 @@ export async function runScatterBranchCli(
   log.field("wallet_count", wallets.length);
   log.field("chain", resolved.chainKey);
   log.field("scatter_slug", scatter.slug);
+  const rbfEnabled = opts.rbf ?? (process.stdin.isTTY
+    ? await askYesNo("Enable replace-by-fee if the mint has no receipt after 2.5s?", false)
+    : false);
+  log.field("rbf", String(rbfEnabled));
+  if (rbfEnabled) {
+    console.log(chalk.gray("  RBF on: a pending mint will be re-signed at a higher tip after 2.5s."));
+  }
+  const rbfOpts = { enabled: rbfEnabled };
 
   console.log(chalk.bold.white(`\n${scatter.name} (Scatter)`));
   console.log(chalk.gray(`  ${scatter.numItems ?? "?"}/${scatter.maxItems ?? "?"} minted · chain ${resolved.chainKey}`));
@@ -641,6 +677,7 @@ export async function runScatterBranchCli(
       rpcUrls,
       chainId: scatter.chainId,
       onMessage: (m) => console.log(chalk.gray(`  ${m}`)),
+      rbf: rbfOpts,
     });
 
     if (result.status === "SUCCESS") {
