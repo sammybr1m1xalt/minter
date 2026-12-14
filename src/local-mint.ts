@@ -9,7 +9,7 @@
 import { formatLocalTime } from "./time-format";
 import chalk from "chalk";
 import { performance } from "perf_hooks";
-import { JsonRpcProvider, Wallet, formatEther } from "ethers";
+import { JsonRpcProvider, Wallet, Transaction, formatEther } from "ethers";
 import { blastToAll, parseRpcEndpoints, prepareBlast, waitForReceipt, PreparedBlast } from "./rpc-blast";
 import { waitForSupplyPosition, type SupplyPosition } from "./supply-position";
 import { warmConnections, rankRpcEndpoints, settleRanking, type RankedEndpoint } from "./connection-warmer";
@@ -19,6 +19,7 @@ import { LocalMintPlan, buildLocalMintPlan, buildLocalMintPlanOnAnyRpc } from ".
 import { simulateTx, classifyRevert, isIndeterminateRpcError, type SimulateResult } from "./simulate";
 import { autoGasBounded } from "./auto-gas";
 import { assertPriceProtection } from "./price-protection";
+import { createRbfMonitor, type RbfOptions } from "./rbf";
 
 /** How many of the fastest endpoints to fire at before escalating to the rest. */
 const BLAST_FIRST_WAVE = 2;
@@ -42,6 +43,8 @@ export interface LocalSnipeOpts {
   maxPriceWei?: bigint | null;
   /** Hold the fire until the minted supply lands the mint on this token id. */
   fireOnSupplyReached?: SupplyPosition;
+  /** Opt-in replace-by-fee, applied while waiting for receipts. */
+  rbf?: RbfOptions;
 }
 
 
@@ -166,7 +169,7 @@ export interface LocalSnipeResult {
 export async function localPublicSnipe(opts: LocalSnipeOpts): Promise<LocalSnipeResult[]> {
   const {
     nftContract, quantity, walletKeys, rpcUrls,
-    maxFeePerGas, maxPriorityFee, gasLimit, targetStart, plan, maxPriceWei, fireOnSupplyReached,
+    maxFeePerGas, maxPriorityFee, gasLimit, targetStart, plan, maxPriceWei, fireOnSupplyReached, rbf,
   } = opts;
 
   const provider = new JsonRpcProvider(rpcUrls[0], undefined, { staticNetwork: true });
@@ -618,6 +621,7 @@ export async function localPublicSnipe(opts: LocalSnipeOpts): Promise<LocalSnipe
     // other one — the comment used to promise a fallback to rpcUrls[0] that the
     // code never performed, so a landed mint was reported UNKNOWN whenever the
     // single polled node fell over.
+    const rbfMonitors = new Map<number, ReturnType<typeof createRbfMonitor>>();
     const receiptPolls = await Promise.all(
       accepted.map(async ({ idx, txHash }) => {
         const firing = fired[idx];
@@ -635,35 +639,60 @@ export async function localPublicSnipe(opts: LocalSnipeOpts): Promise<LocalSnipe
           }
         }
         const ordered = [url, ...rpcUrls.filter((u) => u !== url)];
-        return waitForReceipt(txHash, ordered, 60_000);
+        let monitor: ReturnType<typeof createRbfMonitor> | null = null;
+        if (rbf?.enabled && prepared[idx]) {
+          const signed = Transaction.from(prepared[idx].blast.rawTx);
+          monitor = createRbfMonitor(rbf, {
+            walletIndex: idx,
+            address: wallets[idx].address,
+            wallet: wallets[idx],
+            txHash,
+            nonce: signed.nonce,
+            to: signed.to ?? "",
+            data: signed.data,
+            value: signed.value,
+            gasLimit: Number(signed.gasLimit),
+            maxFeePerGas: signed.maxFeePerGas ?? maxFeePerGas,
+            maxPriorityFeePerGas: signed.maxPriorityFeePerGas ?? maxPriorityFee,
+            chainId: Number(signed.chainId ?? chainId),
+            endpoints: blastEndpoints,
+            rpcUrls,
+          });
+          rbfMonitors.set(idx, monitor);
+        }
+        return waitForReceipt(txHash, ordered, 60_000, {
+          onStalled: monitor ? (elapsed) => monitor!.onStalled(elapsed) : undefined,
+          stallAfterMs: rbf?.triggerMs ?? 2500,
+        });
       })
     );
 
     for (let i = 0; i < accepted.length; i++) {
       const receipt = receiptPolls[i];
       const { idx } = accepted[i];
+      const finalHash = rbfMonitors.get(idx)?.currentHash() ?? accepted[i].txHash;
       if (!receipt) {
         outcomes.push({
           walletIndex: idx,
           address: wallets[idx].address,
-          txHash: accepted[i].txHash,
+          txHash: finalHash,
           status: "TIMEOUT",
         });
-        console.log(chalk.yellow(`  [W${idx}] TIMEOUT — check: ${explorerTx(chainId, accepted[i].txHash)}`));
+        console.log(chalk.yellow(`  [W${idx}] TIMEOUT — check: ${explorerTx(chainId, finalHash)}`));
         continue;
       }
       const status = receipt.status === "SUCCESS" ? "SUCCESS" : "REVERTED";
       outcomes.push({
         walletIndex: idx,
         address: wallets[idx].address,
-        txHash: accepted[i].txHash,
+        txHash: finalHash,
         status,
       });
       const color = receipt.status === "SUCCESS" ? chalk.bold.green : chalk.bold.red;
       console.log(
         color(`  [W${idx}] Block: ${receipt.block} | Pos: ${receipt.position} | ${receipt.status} | Gas: ${receipt.gasUsed}`)
       );
-      console.log(chalk.gray(`  [W${idx}] Track: ${explorerTx(chainId, accepted[i].txHash!)}`));
+      console.log(chalk.gray(`  [W${idx}] Track: ${explorerTx(chainId, finalHash!)}`));
     }
 
     console.log(chalk.bold.white("\n===== LOCAL PUBLIC MINT COMPLETE ====="));

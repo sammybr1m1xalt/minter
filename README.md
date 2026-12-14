@@ -172,6 +172,7 @@ neither loses your keys nor scatters logs:
 | **11. Wallet + phase** | Pick which wallets and which phase to fire. Each option shows its mintable cap. |
 | **11b. Quantity check** | Compares your quantity with the selected phase's cap. Above it, you are offered the clamp; below it, you are offered the raise. Headless runs clamp silently and never raise — minting fewer than allowed is a valid choice, not an error. |
 | **12. Timing** | Wait for the stage to open, or fire now if it's already live. |
+| **12a. Replace-by-fee** | Optional. Opt in to re-sign a mint that has no receipt after 2.5s at a higher tip — same nonce, higher fee. |
 | **12b. Price protection** | Optional cap — see below. |
 | **14. Balances** | Shows each wallet's balance and refuses to fire if none can afford the upfront gas reservation. |
 | **15. Confirm** | The summary. Type `y` to proceed. |
@@ -200,6 +201,7 @@ neither loses your keys nor scatters logs:
 |---|---|
 | `--at <time>` | ISO 8601, unix seconds/ms, `"in 5m"`, `"30s"`, or `"HH:MM"` (HH:MM is read in this machine's local timezone) |
 | `--when-open` | Poll the chain and fire the moment the stage opens |
+| `--rbf` | Enable replace-by-fee (re-sign at a higher tip after a 2.5s receipt stall). Asked interactively when omitted. |
 | `--max-price <price>` | Max total price in ETH, `"free"`, `"0.05/unit"`, `"0.05total"`, or `"any"` (no cap) |
 | `--wallets <spec>` | `all` \| `N` \| `1,3,4` — 1-based. An unknown spec, an out-of-range index, a duplicate or `0` is **refused** naming the problem, not clamped or silently narrowed. Indices are applied in wallet order however you type them |
 | `--chain <key>` | `ethereum` \| `base` \| `robinhood` \| `arc` \| `soneium` \| `ink` \| `longyu` \| `bnb` (`bsc` is an alias) |
@@ -214,6 +216,7 @@ passed to `--fcfs`.
 ```bash
 npm start -- --fcfs de-bots
 npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01
+npm start -- --fcfs de-bots --chain base --quantity 2 --rbf
 npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179
 npm start -- --doctor
 npm start -- --logger
@@ -478,6 +481,7 @@ curl -X POST <your-rpc> -H 'content-type: application/json' \
 | [`src/scatter-mint.ts`](src/scatter-mint.ts) | Scatter mint execution — list selection, unit conversion, caps, ERC20 approval, `--scatter` |
 | [`src/price-protection.ts`](src/price-protection.ts) | Price-cap parsing and enforcement |
 | [`src/logger.ts`](src/logger.ts) | Per-run log files in `.minter-logs/` |
+| [`src/rbf.ts`](src/rbf.ts) | `resign-by-fee` — opt-in same-nonce fee replacement during the receipt wait |
 | [`src/doctor.ts`](src/doctor.ts) | `--doctor` — one read-only health report: config, wallets, key pool, sessions, RPC per chain |
 | [`src/confirm-cli.ts`](src/confirm-cli.ts) | `--confirm` — re-ask the chain about transactions already sent, by hash alone |
 | [`src/rpc-health.ts`](src/rpc-health.ts) | The on-chain confirmation sweep behind `--confirm` and the pre-sell re-check |
@@ -678,6 +682,17 @@ deliberately never repaired. A non-nonce rejection (a revert, a closed stage) is
 not fixed by a different nonce, and `already known` means that node already has
 the tx and it is propagating, so re-blasting it under a new nonce would create a
 second transaction for the same wallet.
+
+**Replace-by-fee (`--rbf`, opt-in).** After the blast, the receipt poll checks a
+pending tx after **2.5s** with no receipt. If the original is still pending and
+its nonce has not been consumed, the tool re-signs the *same nonce and calldata*
+with a higher tip — the average tip of the last ten transactions in the latest
+block, with a 10% floor so the node accepts the replacement — and re-blasts it.
+The fee cap is bumped with the tip, the wallet must still cover the reservation,
+and at most three rounds run per wallet. A receipt or a used nonce stops it, so
+a mint that already landed is never replaced. Works for the public wizard, the
+signed/FCFS branch (`--fcfs … --rbf`) and the universal fallback. When RBF is
+off, the universal path stays fire-and-forget as before.
 
 The T-0 payload retry is fast at first and then backs off: 250ms gaps for the
 first 3s (signer lag is a startup phenomenon), then the old 2s cadence. A flat

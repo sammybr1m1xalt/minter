@@ -73,6 +73,8 @@ export async function runFcfsBranch(
     whenOpen?: boolean;
     maxPrice?: string | null;
     tokenId?: number | null;
+    /** true from --rbf; null means ask interactively at the timing step. */
+    rbf?: boolean | null;
   },
 ): Promise<void> {
   log.info("FCFS branch: started");
@@ -644,6 +646,17 @@ export async function runFcfsBranch(
     timingLabel = prompted.timingLabel;
   }
 
+  // ── Step 11a: Replace-by-fee ─────────────────────────────────────────────
+  // Opt-in, same as the interactive wizard: --rbf sets it headlessly.
+  const rbfEnabled = target.rbf ?? (process.stdin.isTTY
+    ? await askYesNo("Enable replace-by-fee if the mint has no receipt after 2.5s?", false)
+    : false);
+  log.field("rbf", String(rbfEnabled));
+  if (rbfEnabled) {
+    console.log(chalk.gray("  RBF on: a pending mint will be re-signed at a higher tip after 2.5s."));
+  }
+  const rbfOpts = { enabled: rbfEnabled };
+
   // ── Step 12: Balances + affordability ────────────────────────────────────
   console.log(chalk.bold.white("\nWallets"));
   const provider = new (await import("ethers")).JsonRpcProvider(rpcUrls[0]);
@@ -878,6 +891,7 @@ export async function runFcfsBranch(
     // UNKNOWN ones wait for the receipt re-check below, so a late-landing mint
     // is never wrongly skipped.
     onWave: waveSell.onWave,
+    rbf: rbfOpts,
   });
 
   // The wave-1 sale runs concurrently with the straggler tail; make sure it has
@@ -1113,6 +1127,8 @@ export async function runEligibilityCheck(
 export interface FcfsCliOptions {
   at?: string | null;
   whenOpen?: boolean;
+  /** --rbf: opt in to replace-by-fee during the receipt wait. */
+  rbf?: boolean | null;
   maxPrice?: string | null;
   wallets?: string | null;
   chain?: string | null;
@@ -1259,6 +1275,7 @@ export async function runFcfsBranchCli(
     slug: resolvedTarget.slug,
     at: opts.at,
     whenOpen: opts.whenOpen,
+    rbf: opts.rbf ?? null,
     maxPrice: opts.maxPrice,
   });
 }

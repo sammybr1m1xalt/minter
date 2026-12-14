@@ -252,12 +252,24 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function waitForReceipt(
   txHash: string,
   rpcUrlOrUrls: string | string[],
-  timeoutMs: number = 60000
+  timeoutMs: number = 60000,
+  opts?: {
+    /** First stall callback after this long with no receipt. Default 2.5s. */
+    stallAfterMs?: number;
+    /**
+     * Called at most once per stallAfterMs while the tx has no receipt. A
+     * returned txHash replaces the hash being polled — the hook used by the
+     * opt-in replace-by-fee monitor (src/rbf.ts).
+     */
+    onStalled?: (elapsedMs: number) => Promise<{ txHash?: string } | void>;
+  }
 ): Promise<{ block: number | null; position: number | null; gasUsed: number | null; status: string; actualGasPrice?: bigint } | null> {
   const rpcUrls = (Array.isArray(rpcUrlOrUrls) ? rpcUrlOrUrls : [rpcUrlOrUrls]).filter(Boolean);
   if (rpcUrls.length === 0) return null;
 
   const start = Date.now();
+  let watchedHash = txHash;
+  let lastStallAt = 0;
   let lastError: string | undefined;
   // "Mined, but no node will hand us a receipt" is a real state (a node still
   // indexing its latest blocks). It is not a reason to keep polling for the
@@ -270,14 +282,14 @@ export async function waitForReceipt(
   const restMs = () => Math.max(0, timeoutMs - (Date.now() - start));
   let minedNoReceiptSince: number | null = null;
 
-  const post = (url: string, method: string) => {
+  const post = (url: string, method: string, param: string) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), perRequestMs);
     return {
       promise: fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", method, params: [txHash], id: 1 }),
+        body: JSON.stringify({ jsonrpc: "2.0", method, params: [param], id: 1 }),
         signal: controller.signal,
       }).then((r) => r.json() as any).catch(() => null),
       cancel: () => clearTimeout(timer),
@@ -285,10 +297,26 @@ export async function waitForReceipt(
   };
 
   while (Date.now() - start < timeoutMs) {
+    // Replace-by-fee hook: after a stall with no receipt, let the caller re-sign
+    // the same nonce at a higher tip and watch the replacement hash instead.
+    const elapsed = Date.now() - start;
+    if (opts?.onStalled && elapsed - lastStallAt >= (opts.stallAfterMs ?? 2500)) {
+      lastStallAt = elapsed;
+      try {
+        const replacement = await opts.onStalled(elapsed);
+        if (replacement?.txHash && /^0x[0-9a-fA-F]{64}$/.test(replacement.txHash)) {
+          watchedHash = replacement.txHash;
+          lastError = `watching replacement ${watchedHash.slice(0, 10)}…`;
+        }
+      } catch (e: any) {
+        console.log(chalk.yellow(`  [RBF] stall hook failed: ${e?.message ?? e}`));
+      }
+    }
+
     // Ask EVERY endpoint in parallel, then take the first receipt. A hung
     // endpoint cannot hold the poll: each request is bounded individually, and
     // the loop's own deadline is checked between iterations.
-    const receiptCalls = rpcUrls.map((url) => post(url, "eth_getTransactionReceipt"));
+    const receiptCalls = rpcUrls.map((url) => post(url, "eth_getTransactionReceipt", watchedHash));
     const receiptAnswers = await Promise.all(receiptCalls.map((c) => c.promise));
     for (const c of receiptCalls) c.cancel();
     const receipt = receiptAnswers.find((j) => j?.result != null)?.result;
@@ -307,7 +335,7 @@ export async function waitForReceipt(
     }
 
     // No receipt anywhere. Is the tx mined, pending, or absent?
-    const txCalls = rpcUrls.map((url) => post(url, "eth_getTransactionByHash"));
+    const txCalls = rpcUrls.map((url) => post(url, "eth_getTransactionByHash", watchedHash));
     const txAnswers = await Promise.all(txCalls.map((c) => c.promise));
     for (const c of txCalls) c.cancel();
     const tx = txAnswers.find((j) => j?.result != null)?.result;
@@ -342,7 +370,7 @@ export async function waitForReceipt(
     await sleep(Math.min(1500, restMs()));
   }
 
-  console.log(chalk.yellow(`  [${txHash.slice(0, 10)}…] TIMEOUT after ${timeoutMs/1000}s — no receipt, last error: ${lastError}`));
+  console.log(chalk.yellow(`  [${watchedHash.slice(0, 10)}…] TIMEOUT after ${timeoutMs/1000}s — no receipt, last error: ${lastError}`));
   // Return partial info: timed out but we know the txHash
   return null;
 }

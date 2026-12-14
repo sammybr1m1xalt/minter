@@ -42,6 +42,7 @@ import { isPayloadBoundToWallet, decodeMintParams, SIGNED_SELECTOR, MERKLE_SELEC
 export { isPayloadBoundToWallet } from "./seadrop-calldata";
 import { SEADROP_ADDRESS, OPENSEA_FEE_RECIPIENT } from "./seadrop-public";
 import { ConfirmedTx } from "./rpc-health";
+import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { buildOpenseaMint, OpenseaMintTx, parsePriceField, parsePriceToWei } from "./opensea-gql";
 import { noteKeyCall } from "./opensea-key";
 import { simulateTx, classifyRevert, type SimulateResult } from "./simulate";
@@ -1200,6 +1201,8 @@ export interface ExecuteSnipeOpts {
    * then proceeds at the originally planned quantity.
    */
   recheckMintable?: (walletAddress: string, quantity: number) => Promise<number | null>;
+  /** Opt-in replace-by-fee, applied while waiting for receipts. */
+  rbf?: RbfOptions;
 }
 
 export type SnipeStatus = "SUCCESS" | "REVERTED" | "UNKNOWN" | "FAILED";
@@ -2197,7 +2200,7 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
   });
 
   const collected = await Promise.all(
-    repaired.map(async ({ b, dispatchedAt, blastResults, accepted }) => {
+    repaired.map(async ({ b, dispatchedAt, blastResults, accepted, nonceRepair }) => {
       // Pick the endpoint that actually accepted this wallet's tx — poll THAT
       // endpoint for the receipt so we don't burn time on one that never saw
       // the tx. Resolve by INDEX, never by label: labelFromUrl maps every URL
@@ -2218,13 +2221,36 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
         ? [acceptingEndpoint.url, ...rpcUrls.filter((u) => u !== acceptingEndpoint.url)]
         : rpcUrls;
 
+      let monitor: ReturnType<typeof createRbfMonitor> | null = null;
+      if (opts.rbf?.enabled && accepted?.txHash) {
+        monitor = createRbfMonitor(opts.rbf, {
+          walletIndex: b.walletIndex,
+          address: b.addr,
+          wallet: new Wallet(walletKeys[b.walletIndex]),
+          txHash: accepted.txHash,
+          nonce: nonceRepair ?? b.ctx.nonce,
+          to: b.ctx.to,
+          data: b.ctx.data,
+          value: b.ctx.value,
+          gasLimit: b.ctx.gasLimit,
+          maxFeePerGas: b.ctx.maxFeePerGas,
+          maxPriorityFeePerGas: b.ctx.maxPriorityFeePerGas,
+          chainId,
+          endpoints: blastEndpoints,
+          rpcUrls,
+        });
+      }
+
       let receipt: ConfirmedTx | undefined;
       if (accepted && accepted.txHash) {
-        const receiptResult = await waitForReceipt(accepted.txHash, ordered);
+        const receiptResult = await waitForReceipt(accepted.txHash, ordered, 60_000, {
+          onStalled: monitor ? (elapsed) => monitor!.onStalled(elapsed) : undefined,
+          stallAfterMs: opts.rbf?.triggerMs ?? 2500,
+        });
         if (receiptResult) {
           receipt = {
             address: b.addr,
-            txHash: accepted.txHash,
+            txHash: monitor?.currentHash() ?? accepted.txHash,
             block: receiptResult.block,
             position: receiptResult.position,
             // waitForReceipt already normalises the hex status to SUCCESS/REVERTED
@@ -2237,11 +2263,11 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
           };
         }
       }
-      return { b, dispatchedAt, blastResults, accepted, receipt };
+      return { b, dispatchedAt, blastResults, accepted, receipt, monitor };
     })
   );
 
-  for (const { b, dispatchedAt, blastResults, accepted, receipt } of collected) {
+  for (const { b, dispatchedAt, blastResults, accepted, receipt, monitor } of collected) {
 
     // Three distinct outcomes, and they must not collapse into one boolean:
     //   REVERTED — a receipt says the mint failed
@@ -2272,7 +2298,7 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
       walletAddress: b.addr,
       success: status === "SUCCESS",
       status,
-      txHash: (accepted?.txHash as string) || undefined,
+      txHash: (monitor?.currentHash() ?? accepted?.txHash ?? undefined) as string | undefined,
       receipt,
       error,
       dispatchedAt,

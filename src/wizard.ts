@@ -27,7 +27,7 @@ import { RunLogger, say } from "./logger";
 import { loadKeysFromFile, readWalletFile, readWalletFilePath } from "./wallet-file";
 import { rememberChain } from "./env-file";
 import { JsonRpcProvider, Wallet, formatEther } from "ethers";
-import { CHAINS, ChainProfile, resolveChain } from "./chains";
+import { CHAINS, ChainProfile, resolveChain, explorerTx } from "./chains";
 import { parseNftLink } from "./nft-link";
 import { resolveSlug, resolveContractToSlug, isSlug } from "./slug-resolver";
 import {
@@ -83,7 +83,8 @@ import { getMintMechanisms } from "./seadrop-public";
 import { verifyContract } from "./contract-verify";
 import { simulateTx, classifyRevert, type SimulateResult } from "./simulate";
 import { formatRemaining, formatLocalTime } from "./time-format";
-import { blastToAll } from "./rpc-blast";
+import { blastToAll, waitForReceipt, type RpcEndpoint } from "./rpc-blast";
+import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { parsePriceToWei } from "./opensea-gql";
 import {
   fetchSignedPayload,
@@ -134,6 +135,8 @@ export interface WizardOptions {
   at?: string | null;
   /** Poll the on-chain open time and mint the instant it opens. */
   whenOpen?: boolean;
+  /** true from --rbf; null means ask interactively at the timing step. */
+  rbf?: boolean | null;
   /** Max total price in ETH, "free", or "any". */
   maxPrice?: string | null;
   /** Wallet selection: all | N | 1,3,4. */
@@ -156,6 +159,11 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   log.field("rpc_env", process.env[`RPC_URL_${(process.env.CHAIN || "base").toUpperCase()}`] || "<unset>");
   if (opts.at) log.field("scheduled_at", String(parseWhen(opts.at)));
   if (opts.maxPrice) log.field("max_price", opts.maxPrice);
+
+  // Decided once, before either execution path can broadcast. The universal
+  // branch fires before the phase timing step, so it must ask here.
+  let rbfOpts: RbfOptions = { enabled: false };
+  let rbfDecided = false;
 
   printBanner();
 
@@ -505,6 +513,17 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
 
         // A universal plan is a single-wallet, single-contract mint. Confirm and
         // execute it directly — there is no phase matrix to pick from.
+        if (!rbfDecided) {
+          const enabled = opts.rbf ?? (process.stdin.isTTY
+            ? await askYesNo("Enable replace-by-fee if the mint has no receipt after 2.5s?", false)
+            : false);
+          rbfOpts = { enabled };
+          rbfDecided = true;
+          log.field("rbf", String(enabled));
+          if (enabled) {
+            console.log(chalk.gray("  RBF on: a pending mint will be re-signed at a higher tip after 2.5s."));
+          }
+        }
         const didConfirm = await askYesNo(
           `Mint ${quantity} × ${plan.description}?`,
           true
@@ -515,7 +534,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
           return;
         }
 
-        await executeUniversalMint(plan, walletKeys, rpcUrls, chainProfile, gas, quantity);
+        await executeUniversalMint(plan, walletKeys, rpcUrls, chainProfile, gas, quantity, rbfOpts);
         closePrompts();
         return;
       }
@@ -715,6 +734,21 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         timingLabel = `at ${formatLocalTime(targetStart)}`;
       }
     }
+    // ── 12a. Replace-by-fee ─────────────────────────────────────────────────
+    // Opt-in: a stuck tx gets re-signed at the same nonce with a higher tip.
+    // --rbf sets it headlessly; without it, ask only on a TTY.
+    if (!rbfDecided) {
+      const enabled = opts.rbf ?? (process.stdin.isTTY
+        ? await askYesNo("Enable replace-by-fee if the mint has no receipt after 2.5s?", false)
+        : false);
+      rbfOpts = { enabled };
+      rbfDecided = true;
+      log.field("rbf", String(enabled));
+      if (enabled) {
+        console.log(chalk.gray("  RBF on: a pending mint will be re-signed at a higher tip after 2.5s."));
+      }
+    }
+
     // ── 12b. Price protection ───────────────────────────────────────────────
     // --max-price sets the cap; otherwise the user is
     // asked. Without it a drop that raised its price between planning and firing
@@ -872,6 +906,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         targetStart: targetStart || new Date(selectedDrop.startTime * 1000),
         plan: localPlan,
         maxPriceWei,
+        rbf: rbfOpts,
       }));
     } else {
       // Signed/allowlist phase — needs OpenSea signed payload.
@@ -1002,6 +1037,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         // confirmed SUCCESS wallets are sold here; UNKNOWN ones wait for the
         // receipt re-check.
         onWave: waveSell.onWave,
+        rbf: rbfOpts,
       });
       // The wave-1 sale runs concurrently with the straggler tail; make sure it
       // has finished before the post-run sale so the two never overlap.
@@ -1095,18 +1131,36 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
 // has no signed payload and no per-wallet variation — the calldata is identical
 // for every wallet, so it is encoded once and blasted to every endpoint.
 
+interface UniversalTxRequest {
+  to: string;
+  data: string;
+  value: bigint;
+  gasLimit: number;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+}
+
 async function executeUniversalMint(
   plan: UniversalMintPlan,
   walletKeys: string[],
   rpcUrls: string[],
   chainProfile: ChainProfile,
   gas: { defaultGasLimit: number; maxFeePerGasWei: bigint; maxPriorityFeePerGasWei: bigint },
-  quantity: number
+  quantity: number,
+  rbf?: RbfOptions
 ): Promise<void> {
   console.log(chalk.bold.white("\nBroadcasting"));
   console.log(chalk.gray(`  ${walletKeys.length} wallet(s) × ${rpcUrls.length} endpoint(s)`));
 
   const results: { wallet: string; ok: boolean; hash?: string; error?: string }[] = [];
+  const broadcasts: {
+    walletIndex: number;
+    wallet: Wallet;
+    txRequest: UniversalTxRequest;
+    nonce: number;
+    hash: string;
+    endpoints: RpcEndpoint[];
+  }[] = [];
 
   // A provider-less Wallet signs exactly what it is given (ethers v6
   // BaseWallet.signTransaction does not populate), so a missing nonce or chain id
@@ -1115,9 +1169,10 @@ async function executeUniversalMint(
   const nonceProvider = new JsonRpcProvider(rpcUrls[0], undefined, { staticNetwork: true });
 
   try {
-  for (const key of walletKeys) {
+  for (let wi = 0; wi < walletKeys.length; wi++) {
+    const key = walletKeys[wi];
     const wallet = new Wallet(key);
-    const txRequest = {
+    const txRequest: UniversalTxRequest = {
       to: plan.to,
       data: plan.data,
       value: plan.value,
@@ -1170,6 +1225,7 @@ async function executeUniversalMint(
       });
       const endpoints = parseRpcEndpoints(rpcUrls);
       const { txHash } = blastToAll(signed, endpoints);
+      broadcasts.push({ walletIndex: wi, wallet, txRequest, nonce, hash: txHash, endpoints });
       results.push({ wallet: wallet.address, ok: true, hash: txHash });
       console.log(chalk.green(`  ✓ ${short(wallet.address)} — ${short(txHash)}`));
     } catch (err: any) {
@@ -1191,6 +1247,43 @@ async function executeUniversalMint(
   console.log(chalk.bold(`\n  ${okCount}/${results.length} wallet(s) broadcast`));
   if (okCount === 0) {
     throw new Error("Every wallet failed to broadcast — nothing was sent.");
+  }
+
+  // The universal path used to return straight after broadcast, so an opt-in
+  // RBF had nothing to watch. Only wait for receipts when RBF is enabled —
+  // otherwise keep the original fire-and-forget behaviour.
+  if (rbf?.enabled) {
+    console.log(chalk.gray("\n  RBF watch: waiting for receipts..."));
+    await Promise.all(
+      broadcasts.map(async (b) => {
+        const monitor = createRbfMonitor(rbf, {
+          walletIndex: b.walletIndex,
+          address: b.wallet.address,
+          wallet: b.wallet,
+          txHash: b.hash,
+          nonce: b.nonce,
+          to: String(b.txRequest.to ?? ""),
+          data: String(b.txRequest.data ?? "0x"),
+          value: BigInt(b.txRequest.value ?? 0),
+          gasLimit: Number(b.txRequest.gasLimit),
+          maxFeePerGas: BigInt(b.txRequest.maxFeePerGas ?? 0),
+          maxPriorityFeePerGas: BigInt(b.txRequest.maxPriorityFeePerGas ?? 0),
+          chainId: chainProfile.chainId,
+          endpoints: b.endpoints,
+          rpcUrls,
+        });
+        const receipt = await waitForReceipt(b.hash, rpcUrls, 60_000, {
+          onStalled: (elapsed) => monitor.onStalled(elapsed),
+          stallAfterMs: rbf.triggerMs ?? 2500,
+        });
+        const finalHash = monitor.currentHash();
+        console.log(
+          receipt
+            ? chalk.green(`  ✓ ${short(b.wallet.address)} ${receipt.status} — ${short(finalHash)}`)
+            : chalk.yellow(`  ⚠ ${short(b.wallet.address)} no receipt — ${explorerTx(chainProfile.chainId, finalHash)}`)
+        );
+      })
+    );
   }
 }
 
