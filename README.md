@@ -688,7 +688,9 @@ pending tx after **2.5s** with no receipt. If the original is still pending and
 its nonce has not been consumed, the tool re-signs the *same nonce and calldata*
 with a higher tip — the average tip of the last ten transactions in the latest
 block, with a 10% floor so the node accepts the replacement — and re-blasts it.
-The fee cap is bumped with the tip, the wallet must still cover the reservation,
+The fee cap is recomputed from the chain's **current base fee** (`2 × baseFee +
+newTip`) as well as the mandatory 10% bump over the old cap, so a rising base
+fee is followed rather than leaving the old cap stranded. The wallet must still cover the reservation,
 and at most three rounds run per wallet. A receipt or a used nonce stops it, so
 a mint that already landed is never replaced. Works for the public wizard, the
 signed/FCFS branch (`--fcfs … --rbf`) and the universal fallback. When RBF is

@@ -83,15 +83,20 @@ function hexBig(value: unknown): bigint | null {
   }
 }
 
-/** Average tip of the last ten transactions in the latest block. */
-async function recentAverageTip(urls: string[]): Promise<bigint | null> {
+/** Live fee inputs: last-ten tip average and the chain's current base fee. */
+async function feeContext(urls: string[]): Promise<{ avgTip: bigint | null; baseFee: bigint | null }> {
   const block: any = await rpcGet(urls, "eth_getBlockByNumber", ["latest", true], 4000);
   const txs: any[] = Array.isArray(block?.transactions) ? block.transactions : [];
   const tips = txs
     .slice(-10)
     .map((t) => hexBig(t?.maxPriorityFeePerGas) ?? hexBig(t?.gasPrice) ?? 0n);
-  if (tips.length === 0) return null;
-  return tips.reduce((a, b) => a + b, 0n) / BigInt(tips.length);
+  let baseFee = hexBig(block?.baseFeePerGas);
+  // Legacy chains have no baseFeePerGas; gasPrice is the best live proxy.
+  if (baseFee == null) baseFee = hexBig(await rpcGet(urls, "eth_gasPrice", []));
+  return {
+    avgTip: tips.length > 0 ? tips.reduce((a, b) => a + b, 0n) / BigInt(tips.length) : null,
+    baseFee,
+  };
 }
 
 export function createRbfMonitor(opts: RbfOptions, ctx: RbfTxContext): RbfMonitor {
@@ -118,14 +123,21 @@ export function createRbfMonitor(opts: RbfOptions, ctx: RbfTxContext): RbfMonito
       );
       if (pendingNonce != null && pendingNonce > BigInt(ctx.nonce)) return;
 
-      const avgTip = await recentAverageTip(ctx.rpcUrls);
+      const { avgTip, baseFee } = await feeContext(ctx.rpcUrls);
       let newTip = avgTip ?? currentTip;
       // Nodes require a real bump. An average below our current tip cannot
       // replace it, so take the larger of the two floors.
       const floor = (currentTip * 11n) / 10n;
       if (newTip <= currentTip) newTip = floor > currentTip ? floor : currentTip + 1n;
-      const newMaxFee =
-        currentMaxFee * 11n / 10n > currentMaxFee ? currentMaxFee * 11n / 10n : currentMaxFee + 1n;
+      // The fee cap must cover the CURRENT base fee plus the new tip, not just
+      // beat the old cap. 2× base fee leaves the same headroom the gas prompt
+      // uses; the 10% cap bump is still required for replacement acceptance.
+      const capBump =
+        (currentMaxFee * 11n) / 10n > currentMaxFee
+          ? (currentMaxFee * 11n) / 10n
+          : currentMaxFee + 1n;
+      const baseNeed = baseFee != null ? baseFee * 2n + newTip : 0n;
+      const newMaxFee = capBump > baseNeed ? capBump : baseNeed;
 
       // A high fee cap with a thin wallet is rejected outright by every node.
       const balance = hexBig(await rpcGet(ctx.rpcUrls, "eth_getBalance", [ctx.address, "latest"]));
@@ -172,12 +184,15 @@ export function createRbfMonitor(opts: RbfOptions, ctx: RbfTxContext): RbfMonito
       rounds++;
       const oldHash = currentHash;
       const oldTip = currentTip;
+      const oldMaxFee = currentMaxFee;
       currentHash = accepted.txHash;
       currentTip = newTip;
       currentMaxFee = newMaxFee;
       console.log(
         chalk.yellow(
           `  ↻ [W${ctx.walletIndex}] RBF ${rounds}/${maxRounds}: tip ${Number(oldTip) / 1e9} → ${Number(newTip) / 1e9} gwei, ` +
+            `cap ${Number(oldMaxFee) / 1e9} → ${Number(newMaxFee) / 1e9} gwei ` +
+            `(base ${baseFee != null ? Number(baseFee) / 1e9 : "?"} gwei), ` +
             `${oldHash.slice(0, 10)}… replaced by ${newHashShort(accepted.txHash)}`
         )
       );
