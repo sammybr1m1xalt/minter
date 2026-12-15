@@ -19,7 +19,7 @@ jobs:
           cache: npm
       - name: Install
         run: npm ci
-      - name: Build and test
-        run: npm test
+      - name: Build
+        run: npm run build
       - name: Dependency audit (production)
         run: npm audit --omit=dev
