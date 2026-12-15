@@ -865,8 +865,9 @@ score is evidence, not proof; verify the candidate on-chain before minting it.
 
 ### Hot contracts (`--hot`)
 
-    minter --hot [--window 5m|15m|30m|1h|4h|6h|12h] [--chain ethereum]
-            [--chain all] [--top 10] [--target N|N,M|N-M|all] [--new hours] [--yes]
+    minter --hot [--window 5m|15m|30m|1h|4h|6h|12h]
+            [--chain bnb,ethereum | --chain all] [--top 10]
+            [--target N|N,M|N-M|all] [--new hours] [--yes]
 
 Builds its own ranking from ranged mint logs — there is no explorer endpoint
 that ranks contracts by activity. Two log shapes are scanned: ERC-721
@@ -876,6 +877,13 @@ not event count: a batch minter or an airdrop claim can produce hundreds of
 events from one address. Definite ERC-20 mints are excluded from the target
 list (most ERC-20s do not implement ERC-165, so detection is by `decimals()` +
 `balanceOf()`, not an interface query).
+
+`--chain` takes **several keys**, not just one: `--chain bnb,ethereum`,
+`--chain bnb ethereum`, or repeated `--chain bnb --chain ethereum` all work,
+as does `all`. Keys are deduplicated after alias resolution (`bsc` and `bnb`
+scan once), then each chain is scanned and printed as its own table. When
+several chains (or windows) are printed, `--target` ranks refer to the combined
+numbered order across those tables.
 
 Each chain is ranked **separately** — volumes across a mainnet and an L2 are
 not comparable, so there is no merged top-10. Windows are `5m`, `15m`, `30m`,
@@ -894,6 +902,8 @@ Cost is always labelled: `0.005 ETH`, `free`, or `unknown`. Only SeaDrop's
 `guess: <getter>` attached. A failed probe never becomes `0`.
 
     minter --hot --window 15m --chain ink
+    minter --hot --window 15m --chain bnb,ethereum
+    minter --hot --window 15m --chain bnb ethereum --target 1,2
     minter --hot --window 5m --chain ethereum --target 2 --yes
     minter --hot --window 5m --chain ethereum --target 1,3,5
     minter --hot --window 15m --chain base --target 1-3 --yes

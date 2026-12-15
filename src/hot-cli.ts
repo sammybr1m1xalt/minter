@@ -110,7 +110,17 @@ export function parseHotArgs(argv: string[]): HotArgs {
     };
     if (a === "--window") out.windows = value(a).split(",").map((s) => s.trim().toLowerCase());
     else if (a === "--chain" || a === "--chains") {
-      out.chains = value(a).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+      // Accept every natural multi-chain form: `--chain bnb,ethereum`,
+      // `--chain bnb ethereum`, and repeated `--chain bnb --chain ethereum`.
+      // Values run until the next flag; this parser has no positional args.
+      if (i + 1 >= argv.length || argv[i + 1].startsWith("-")) throw new Error(`${a} requires a value.`);
+      const picked: string[] = [];
+      while (i + 1 < argv.length && !argv[i + 1].startsWith("-")) {
+        picked.push(...argv[++i].split(","));
+      }
+      const keys = picked.map((s) => s.trim().toLowerCase()).filter(Boolean);
+      if (!keys.length) throw new Error(`${a} requires at least one chain key.`);
+      out.chains.push(...keys);
     } else if (a === "--rpc") out.rpc.push(value(a));
     else if (a === "--top") {
       const n = Number(value(a));
@@ -174,6 +184,36 @@ export function parseTargetRanks(spec: string, count: number): number[] {
     }
   }
   return [...ranks].sort((a, b) => a - b);
+}
+
+/**
+ * Resolve --chain keys to unique profiles. `all` expands to every chain;
+ * aliases (e.g. bsc→bnb) and repeated keys collapse to one scan each.
+ */
+export function resolveHotChains(keys: string[]): {
+  chains: ChainProfile[];
+  unknown: string | null;
+} {
+  const chains: ChainProfile[] = [];
+  const seen = new Set<number>();
+  for (const key of keys) {
+    if (key === "all") {
+      for (const c of CHAINS) {
+        if (!seen.has(c.chainId)) {
+          seen.add(c.chainId);
+          chains.push(c);
+        }
+      }
+      continue;
+    }
+    const c = resolveChain(key);
+    if (!c) return { chains, unknown: key };
+    if (!seen.has(c.chainId)) {
+      seen.add(c.chainId);
+      chains.push(c);
+    }
+  }
+  return { chains, unknown: null };
 }
 
 // ── JSON-RPC transport (bounded) ────────────────────────────────────────────
@@ -915,18 +955,13 @@ export async function runHotCli(args: string[]): Promise<number> {
   const chainKeys = opts.chains.length
     ? opts.chains
     : [process.env.CHAIN?.trim().toLowerCase() || "ethereum"];
-  const resolved: ChainProfile[] = [];
-  for (const key of chainKeys) {
-    if (key === "all") {
-      resolved.push(...CHAINS);
-      continue;
-    }
-    const c = resolveChain(key);
-    if (!c) {
-      console.error(chalk.red(`❌ Unknown chain "${key}". Known: ${CHAINS.map((x) => x.key).join(", ")}`));
-      return 2;
-    }
-    resolved.push(c);
+  const { chains: resolved, unknown } = resolveHotChains(chainKeys);
+  if (unknown) {
+    console.error(chalk.red(`❌ Unknown chain "${unknown}". Known: ${CHAINS.map((x) => x.key).join(", ")}`));
+    return 2;
+  }
+  if (resolved.length > 1) {
+    console.log(chalk.gray(`scanning ${resolved.length} chains: ${resolved.map((c) => c.key).join(", ")}`));
   }
 
   if (opts.newHours !== null && resolved.some((c) => c.chainId !== 1)) {
