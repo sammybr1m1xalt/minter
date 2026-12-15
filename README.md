@@ -1127,9 +1127,14 @@ table collects those rows. No OpenSea key means prices stay unknown — never
 
 Multiple ids enter BATCH mode: `--token-id` is repeatable, comma-separated, or
 just a row of numeric positionals. One reveal scan and one collection listing
-page probe them all, the report shows each token's traits and price, and the
-user is asked how many to proceed with (`--count N` for headless). The chosen
-orders are re-read, then bought in ONE transaction via
+page probe them all; any requested id **missing from that 200-result page** is
+probed individually through the same `/nfts/{id}/best` endpoint (four at a
+time), so a listed token beyond the first page is no longer reported
+"not listed" and dropped from the batch. The report shows each token's traits
+and price, the user is asked how many to proceed with (`--count N` for headless,
+default `0` = cancel), and the exact ids selected for the single transaction
+are printed before confirmation. The chosen orders are re-read, then bought in
+ONE transaction via
 `POST /api/v2/listings/cross_chain_fulfillment_data` with the exact listing
 hashes and same-chain native payment. Verified live with two orders: one tx to
 Seaport using `fulfillAvailableAdvancedOrders` (`0x87201b41`). A response with

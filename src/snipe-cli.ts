@@ -289,7 +289,12 @@ export async function runSnipeCli(args: string[]): Promise<number> {
         console.log(chalk.yellow("\n  Batch snipe needs --count <n> in a headless run.\n"));
         return 2;
       }
-      const answer = (await askText(`How many of the ${listed.length} listed tokens to buy? (0 to cancel)`, "0")).trim();
+      const answer = (
+        await askText(
+          `How many of these listed tokens to buy? (${listed.map((r) => r.tokenId).join(", ")}; 0 to cancel)`,
+          "0"
+        )
+      ).trim();
       if (!/^\\d+$/.test(answer)) {
         console.log(chalk.yellow("\n  Invalid count — nothing was sent.\n"));
         return 2;
@@ -328,6 +333,13 @@ export async function runSnipeCli(args: string[]): Promise<number> {
     if (mismatch) {
       console.log(chalk.yellow(`\n  Not sent: ${mismatch}\n`));
       return 2;
+    }
+    // Say exactly which ids are in the single transaction before asking.
+    console.log(chalk.bold.white(`\n  selected ${chosen.length} listing(s) for ONE transaction:`));
+    for (const r of chosen) {
+      const price =
+        r.listing.price != null ? `${r.listing.price} ${r.listing.currency ?? "ETH"}` : "unknown price";
+      console.log(chalk.gray(`    token ${r.tokenId} — ${price} on ${r.listing.chain ?? chainKey}`));
     }
     const buyerKey = await loadBuyerWallet(o.wallets);
     if (!buyerKey) return 2;

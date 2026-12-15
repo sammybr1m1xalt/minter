@@ -199,9 +199,38 @@ export async function scrapeMany(o: {
     })
   );
 
+  // One 200-result page is a fast path, not the whole truth: a listed token
+  // beyond that page looked "not listed" and was silently dropped from a batch.
+  // Probe every requested id that the page missed via the same /best endpoint
+  // used for the pre-send re-read, with bounded concurrency.
   const orders = await fetchCollectionListings(o.slug, o.apiKey, { limit: 200, timeoutMs: 15_000 }).catch(() => []);
   const byToken = new Map<string, ListingSummary>();
   for (const l of orders) if (!byToken.has(l.tokenId)) byToken.set(l.tokenId, l);
+
+  const missed = ids.filter((id) => !byToken.has(id));
+  const probed = new Map<string, ListingSummary>();
+  if (missed.length) {
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(4, missed.length) }, async () => {
+        for (;;) {
+          const i = next++;
+          if (i >= missed.length) return;
+          const id = missed[i];
+          probed.set(
+            id,
+            await fetchBestListing(o.slug, id, o.apiKey, { timeoutMs: 8000 }).catch((e: any) =>
+              emptyListing(id, e?.message ?? "could not read")
+            )
+          );
+        }
+      })
+    );
+    const found = [...probed.values()].filter((l) => l.orderHash != null).length;
+    console.log(
+      chalk.gray(`  listing page missed ${missed.length} id(s); probed individually: ${found} listed.`)
+    );
+  }
 
   return ids.map((id) => {
     const found = docs.get(id);
@@ -210,7 +239,7 @@ export async function scrapeMany(o: {
       source: found?.source ?? "unreadable",
       traits: found ? parseTraits(found.doc).traits.map((t) => ({ type: t.type, value: t.value })) : [],
       metadataOk: found != null,
-      listing: byToken.get(id) ?? emptyListing(id, "not listed"),
+      listing: byToken.get(id) ?? probed.get(id) ?? emptyListing(id, "not listed"),
     };
   });
 }
