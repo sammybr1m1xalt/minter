@@ -1,4 +1,5 @@
-// `--hot` — find contracts with recent mint activity, then optionally target one.
+// `--hot` — find contracts with recent mint activity, then optionally target one
+// or several of the numbered results (serially).
 //
 // Read-only scanner first, targeting second. The scanner builds its own ranking
 // from ranged logs: there is no explorer endpoint that ranks contracts by mint
@@ -17,7 +18,7 @@ import chalk from "chalk";
 import { JsonRpcProvider, Wallet, formatEther, id as keccakId, Interface } from "ethers";
 import { CHAINS, explorerTx, resolveChain, type ChainProfile } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
-import { askChoice, askYesNo } from "./prompt";
+import { askText, askYesNo } from "./prompt";
 import { screenMintContract, detectPrice, buildGenericMintTx, isPlanBroadcastable } from "./mint-generic";
 import { fetchPublicDrop } from "./seadrop-public";
 import { fetchAbi, deriveMintCandidates } from "./abi-mint";
@@ -79,7 +80,8 @@ const ETHERSCAN_BASE = "https://api.etherscan.io/v2/api";
 export interface HotArgs {
   windows: string[];
   chains: string[];
-  target: number | null;
+  /** Raw --target spec: N, N,M, N-M or all. Ranks resolve after the scan. */
+  target: string | null;
   top: number;
   newHours: number | null;
   yes: boolean;
@@ -114,10 +116,12 @@ export function parseHotArgs(argv: string[]): HotArgs {
       const n = Number(value(a));
       if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error(`--top must be 1..100 (got "${argv[i]}").`);
       out.top = n;
-    } else if (a === "--target") {
-      const n = Number(value(a));
-      if (!Number.isInteger(n) || n < 1) throw new Error(`--target must be a positive rank (got "${argv[i]}").`);
-      out.target = n;
+    } else if (a === "--target" || a === "--targets") {
+      const spec = value(a).trim();
+      if (!/^(?:all|\*|\d[\d,\s-]*)$/i.test(spec)) {
+        throw new Error(`--target must be a rank, list (1,3), range (1-3) or all (got "${spec}").`);
+      }
+      out.target = spec;
     } else if (a === "--new") {
       const h = Number(value(a));
       if (!Number.isFinite(h) || h <= 0) throw new Error(`--new must be a positive number of hours.`);
@@ -131,6 +135,45 @@ export function parseHotArgs(argv: string[]): HotArgs {
     }
   }
   return out;
+}
+
+/**
+ * Resolve a --target spec into the 1-based ranks printed by the scanner.
+ * Accepts `N`, `N,M,...`, `N-M` (combinable) and `all`/`*`. Duplicates collapse
+ * and ranks come back ascending, so sends follow the order of the printed
+ * table. Bounds are checked here because the row count is known only after
+ * the scan, not while parsing flags.
+ */
+export function parseTargetRanks(spec: string, count: number): number[] {
+  const raw = String(spec ?? "").trim().toLowerCase();
+  const bad = (msg: string): never => {
+    throw new Error(`invalid --target "${spec}": ${msg}`);
+  };
+  if (raw === "all" || raw === "*") {
+    return Array.from({ length: count }, (_, i) => i + 1);
+  }
+  if (!raw) bad("empty spec");
+  const ranks = new Set<number>();
+  for (const part of raw.split(",")) {
+    const p = part.trim();
+    if (!p) bad("empty entry");
+    if (/^\d+$/.test(p)) {
+      const n = Number(p);
+      if (!Number.isSafeInteger(n) || n < 1) bad(`rank "${p}" must be ≥ 1`);
+      if (n > count) bad(`rank ${n} is outside 1..${count}`);
+      ranks.add(n);
+    } else if (/^\d+\s*-\s*\d+$/.test(p)) {
+      const [a, b] = p.split("-").map((s) => Number(s.trim()));
+      if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b < a) {
+        bad(`invalid range "${p}"`);
+      }
+      if (b > count) bad(`range ${a}-${b} is outside 1..${count}`);
+      for (let n = a; n <= b; n++) ranks.add(n);
+    } else {
+      bad(`unrecognised entry "${p}" — use N, N-M, a comma list or all`);
+    }
+  }
+  return [...ranks].sort((a, b) => a - b);
 }
 
 // ── JSON-RPC transport (bounded) ────────────────────────────────────────────
@@ -741,18 +784,22 @@ export async function loadFirstWalletKey(): Promise<{ key: string; address: stri
   return { key: first.privateKey, address: first.address };
 }
 
+type TargetOutcome =
+  | { status: "sent"; txHash: string }
+  | { status: "cancelled" }
+  | { status: "failed"; reason: string };
+
 async function targetOne(
   row: Enriched,
   chain: ChainProfile,
   rpcUrls: string[],
-  args: HotArgs
-): Promise<number> {
-  const wallet = await loadFirstWalletKey();
-  if (!wallet) return 2;
+  args: HotArgs,
+  wallet: { key: string; address: string }
+): Promise<TargetOutcome> {
   const rpc = await pickReadableRpc(rpcUrls, chain.chainId);
   if (!rpc) {
     console.error(chalk.red(`\n❌ No RPC served ${chain.name} — cannot screen or send. Nothing was sent.\n`));
-    return 2;
+    return { status: "failed", reason: `No RPC served ${chain.name}` };
   }
   const provider = new JsonRpcProvider(rpc, chain.chainId, { staticNetwork: true });
 
@@ -765,7 +812,7 @@ async function targetOne(
     const reason = await explainUnbuildable(chain, row.address);
     console.error(chalk.yellow(`   ${reason}`));
     console.error("");
-    return 2;
+    return { status: "failed", reason: `No buildable mint found on ${row.address}` };
   }
   if (!isPlanBroadcastable(plan)) {
     console.error(chalk.red(`\n❌ Pre-mint screen blocked ${row.address}: nothing was sent.`));
@@ -780,7 +827,7 @@ async function targetOne(
       console.error(chalk.yellow(`   could not determine a safe mint plan: ${plan.simulationError}`));
     }
     console.error("");
-    return 2;
+    return { status: "failed", reason: `Pre-mint screen blocked ${row.address}` };
   }
 
   console.log(chalk.bold.white("\nReady to send"));
@@ -796,7 +843,7 @@ async function targetOne(
   const ok = args.yes || (process.stdin.isTTY && (await askYesNo("Broadcast this transaction?", false)));
   if (!ok) {
     console.log(chalk.gray("\nCancelled — nothing was sent."));
-    return 0;
+    return { status: "cancelled" };
   }
 
   const sendProvider = new JsonRpcProvider(rpc, chain.chainId, { staticNetwork: true });
@@ -817,10 +864,13 @@ async function targetOne(
     console.log(`  ${explorerTx(chain.chainId, tx.hash)}`);
     const receipt = await tx.wait();
     console.log(`  receipt status: ${receipt?.status === 1 ? "success" : "unknown"}`);
-    return receipt?.status === 1 ? 0 : 2;
+    return receipt?.status === 1
+      ? { status: "sent", txHash: tx.hash }
+      : { status: "failed", reason: `receipt status ${receipt?.status ?? "unknown"}` };
   } catch (e: any) {
-    console.error(chalk.red(`\n❌ send failed: ${e?.shortMessage ?? e?.message ?? e}\n`));
-    return 2;
+    const reason = e?.shortMessage ?? e?.message ?? String(e);
+    console.error(chalk.red(`\n❌ send failed: ${reason}\n`));
+    return { status: "failed", reason };
   } finally {
     sendProvider.destroy();
   }
@@ -835,6 +885,28 @@ function logRpcHint(chain: ChainProfile, detail: string): void {
           `public nodes reject wide log scans.`
       )
     );
+  }
+}
+
+/** Interactive multi-select over the numbered rows the scan already printed. */
+async function askTargetRanks(
+  targets: Array<{ row: Enriched; chain: ChainProfile; rpc: string[] }>
+): Promise<number[]> {
+  console.log(chalk.bold.white("\nTarget which contracts? (numbered above; NOT a safety signal)"));
+  targets.forEach((x, i) => {
+    console.log(
+      `    ${chalk.bold.cyan(`${i + 1})`)} ${x.row.address} ${x.row.name} — ` +
+        `${x.row.minters} minters, ${x.row.cost}`
+    );
+  });
+  for (;;) {
+    const raw = (await askText("  › ranks (e.g. 1,3,5 / 1-3 / all), blank = none: ", "")).trim();
+    if (!raw || raw.toLowerCase() === "none") return [];
+    try {
+      return parseTargetRanks(raw, targets.length);
+    } catch (e: any) {
+      console.log(chalk.red(`  ✗ ${e?.message ?? e}`));
+    }
   }
 }
 
@@ -944,34 +1016,60 @@ export async function runHotCli(args: string[]): Promise<number> {
   }
   if (!opts.target && !process.stdin.isTTY) {
     console.error(
-      chalk.red("\n❌ No TTY: pass --target <rank> to target a contract headlessly. Nothing was sent.")
+      chalk.red("\n❌ No TTY: pass --target <rank> (or 1,3 / 1-3 / all) to target contracts headlessly. Nothing was sent.")
     );
     return 2;
   }
   const flat = allRows.flatMap((g) => g.rows.map((r) => ({ row: r, chain: g.chain, rpc: g.rpc })));
-  if (opts.target && (opts.target < 1 || opts.target > flat.length)) {
-    console.error(chalk.red(`\n❌ --target ${opts.target} is outside 1..${flat.length}. Nothing was sent.`));
-    return 2;
+
+  let ranks: number[];
+  if (opts.target) {
+    try {
+      ranks = parseTargetRanks(opts.target, flat.length);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ ${e?.message ?? e} Nothing was sent.`));
+      return 2;
+    }
+  } else {
+    ranks = await askTargetRanks(flat);
+  }
+  if (!ranks.length) {
+    console.log(chalk.gray("\nNo target selected. Nothing was sent."));
+    return 0;
   }
 
-  let chosen = opts.target ? flat[opts.target - 1] : null;
-  if (!chosen) {
-    const picked = await askChoice<number>(
-      "Target a contract? (the list is NOT a safety signal — the full screen runs before sending)",
-      [
-        ...flat.map((x, i) => ({
-          label: `${i + 1}) ${x.row.address} ${x.row.name} — ${x.row.minters} minters, ${x.row.cost}`,
-          value: i + 1,
-        })),
-        { label: "none — do not send", value: 0 },
-      ],
-      0
-    );
-    if (!picked) {
-      console.log(chalk.gray("\nNo target selected. Nothing was sent."));
-      return 0;
+  // All chosen ranks share one wallet. Each target is screened, confirmed and
+  // reported in full before the next begins; one failure never aborts the rest.
+  const wallet = await loadFirstWalletKey();
+  if (!wallet) return 2;
+
+  let sent = 0;
+  let cancelled = 0;
+  let failed = 0;
+  for (let i = 0; i < ranks.length; i++) {
+    const rank = ranks[i];
+    const t = flat[rank - 1];
+    if (ranks.length > 1) {
+      console.log(
+        chalk.bold.white(`\n── target ${i + 1}/${ranks.length}: rank ${rank} · ${t.row.address} (${t.chain.key}) ──`)
+      );
     }
-    chosen = flat[picked - 1];
+    const outcome = await targetOne(t.row, t.chain, t.rpc, opts, wallet);
+    if (outcome.status === "sent") {
+      sent++;
+      console.log(chalk.green(`  ✓ target ${rank} sent — ${outcome.txHash}`));
+    } else if (outcome.status === "cancelled") {
+      cancelled++;
+      console.log(chalk.gray(`  – target ${rank} cancelled — moving on.`));
+    } else {
+      failed++;
+      console.log(chalk.yellow(`  ⚠ target ${rank} failed: ${outcome.reason} — moving on.`));
+    }
   }
-  return targetOne(chosen.row, chosen.chain, chosen.rpc, opts);
+  if (ranks.length > 1) {
+    console.log(
+      chalk.bold.white(`\n${sent} sent, ${cancelled} cancelled, ${failed} failed of ${ranks.length} targets.`)
+    );
+  }
+  return failed > 0 ? 2 : 0;
 }

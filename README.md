@@ -866,7 +866,7 @@ score is evidence, not proof; verify the candidate on-chain before minting it.
 ### Hot contracts (`--hot`)
 
     minter --hot [--window 5m|15m|30m|1h|4h|6h|12h] [--chain ethereum]
-            [--chain all] [--top 10] [--target N] [--new hours] [--yes]
+            [--chain all] [--top 10] [--target N|N,M|N-M|all] [--new hours] [--yes]
 
 Builds its own ranking from ranged mint logs — there is no explorer endpoint
 that ranks contracts by activity. Two log shapes are scanned: ERC-721
@@ -895,23 +895,36 @@ Cost is always labelled: `0.005 ETH`, `free`, or `unknown`. Only SeaDrop's
 
     minter --hot --window 15m --chain ink
     minter --hot --window 5m --chain ethereum --target 2 --yes
+    minter --hot --window 5m --chain ethereum --target 1,3,5
+    minter --hot --window 15m --chain base --target 1-3 --yes
+    minter --hot --window 15m --chain base --target all
     minter --hot --window 1h --chain all --new 2
     minter --hot --window 6h --chain base
     minter --hot --window 12h --chain robinhood --top 20
+
+`--target` (alias `--targets`) accepts a single rank or a **list of ranks**:
+`2`, `1,3,5`, `1-3` (ranges combine with lists, e.g. `1-2,5`), or `all`/`*`
+for every numbered row the scan printed. Ranks are the numbers in the printed
+table, deduplicated and processed in ascending order. All selected contracts
+share the one loaded wallet, but each is handled **serially**: the mint is
+built, screened and its result reported before the next target begins. A
+failure, a refused screen or a cancellation on one target never stops the rest.
+The run ends `0` if no target failed, `2` if any did.
 
 `--new <hours>` filters to contracts deployed in the last N hours using
 Etherscan's `contractcreation` index. It is Ethereum-only with a free key and
 refuses on other chains; an unreadable deploy time is excluded, never guessed
 as "old".
 
-With a TTY the command offers a picker. Headless runs must pass `--target N`
-or they refuse — a picker that blocks a cron job is a bug. Targeting loads the
-same wallet file as the wizard (encrypted files work via
-`WALLETS_PASSPHRASE`), **re-runs the full pre-mint screen** on the chosen
+With a TTY the command re-lists the numbered rows and asks for a rank spec
+(`1,3,5` / `1-3` / `all`, blank = none), re-prompting on a bad entry. Headless
+runs must pass `--target` or they refuse — a picker that blocks a cron job is a
+bug. Targeting loads the same wallet file as the wizard (encrypted files work
+via `WALLETS_PASSPHRASE`), **re-runs the full pre-mint screen** on each chosen
 contract, prints recipient/value/calldata source, and waits for confirmation
-unless `--yes`. The scanner's output is not a safety signal: a hot contract is
-where rugs live. Nothing is broadcast when the screen refuses or simulation
-reverts.
+**per contract** unless `--yes`. The scanner's output is not a safety signal: a
+hot contract is where rugs live. Nothing is broadcast when the screen refuses
+or simulation reverts, and the next target still runs.
 
 SeaDrop collections are planned through the SeaDrop singleton's `mintPublic`:
 calling the collection's `mintSeaDrop(minter, quantity)` from an EOA reverts
