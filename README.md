@@ -697,8 +697,8 @@ newTip`) as well as the mandatory 10% bump over the old cap, so a rising base
 fee is followed rather than leaving the old cap stranded. The wallet must still cover the reservation,
 and at most three rounds run per wallet. A receipt or a used nonce stops it, so
 a mint that already landed is never replaced. Works for the public wizard, the
-signed/FCFS branch (`--fcfs … --rbf`), the universal fallback and `--scatter`.
-When RBF is off, the universal path stays fire-and-forget as before.
+signed/FCFS branch (`--fcfs … --rbf`), the universal fallback, `--scatter` and
+`--hot`. When RBF is off, the universal path stays fire-and-forget as before.
 
 The T-0 payload retry is fast at first and then backs off: 250ms gaps for the
 first 3s (signer lag is a startup phenomenon), then the old 2s cadence. A flat
@@ -867,7 +867,8 @@ score is evidence, not proof; verify the candidate on-chain before minting it.
 
     minter --hot [--window 5m|15m|30m|1h|4h|6h|12h]
             [--chain bnb,ethereum | --chain all] [--top 10]
-            [--target N|N,M|N-M|all] [--new hours] [--yes]
+            [--target N|N,M|N-M|all] [--wallets all|N|1,3] [--rbf]
+            [--new hours] [--yes]
 
 Builds its own ranking from ranged mint logs — there is no explorer endpoint
 that ranks contracts by activity. Two log shapes are scanned: ERC-721
@@ -908,6 +909,7 @@ Cost is always labelled: `0.005 ETH`, `free`, or `unknown`. Only SeaDrop's
     minter --hot --window 5m --chain ethereum --target 1,3,5
     minter --hot --window 15m --chain base --target 1-3 --yes
     minter --hot --window 15m --chain base --target all
+    minter --hot --window 15m --chain bnb,ethereum --target 1,2 --wallets 1,2 --rbf
     minter --hot --window 1h --chain all --new 2
     minter --hot --window 6h --chain base
     minter --hot --window 12h --chain robinhood --top 20
@@ -915,11 +917,22 @@ Cost is always labelled: `0.005 ETH`, `free`, or `unknown`. Only SeaDrop's
 `--target` (alias `--targets`) accepts a single rank or a **list of ranks**:
 `2`, `1,3,5`, `1-3` (ranges combine with lists, e.g. `1-2,5`), or `all`/`*`
 for every numbered row the scan printed. Ranks are the numbers in the printed
-table, deduplicated and processed in ascending order. All selected contracts
-share the one loaded wallet, but each is handled **serially**: the mint is
-built, screened and its result reported before the next target begins. A
-failure, a refused screen or a cancellation on one target never stops the rest.
-The run ends `0` if no target failed, `2` if any did.
+table, deduplicated and processed in ascending order. Each target is handled
+**serially**: the mint is built, screened and its result reported before the
+next target begins. A failure, a refused screen or a cancellation on one target
+never stops the rest. The run ends `0` if no target failed, `2` if any did.
+
+`--wallets` (alias `-w`) uses the wizard's selector: `all`, `N` or `1,3,4`.
+With no spec the **first** wallet sends every target, as before. With several
+selected wallets they are assigned **round-robin** to targets in order, so a
+funded wallet at index 1+ is no longer ignored here.
+
+`--rbf` opts in to replace-by-fee during the receipt wait (or accept the TTY
+prompt). A pending mint with no receipt after 2.5s is re-signed at the same
+nonce with a higher tip and broadcast again, up to three rounds, using the same
+fee policy as every other spend path. Plans that use legacy gas pricing are
+left alone rather than re-signed with a bogus cap. A receipt or a consumed nonce
+stops replacement, so a mint that already landed is never replaced.
 
 `--new <hours>` filters to contracts deployed in the last N hours using
 Etherscan's `contractcreation` index. It is Ethereum-only with a free key and
@@ -1304,13 +1317,19 @@ waiting for a receipt that will never exist.
 
 ## Verification scripts
 
-A small committed suite covers chain resolution and the RBF fee math:
+A small committed suite covers chain resolution, the RBF fee math and the
+`--hot` option specs:
 
     npm test          # builds, then node --test tests/*.test.js
 
 `tests/rbf.test.js` runs a mock JSON-RPC server and asserts that a replacement
 uses the same nonce, the last-ten tip average, a cap of `max(1.1×old, 2×baseFee
-+ tip)`, and that no replacement is sent once the nonce is consumed.
++ tip)`, and that no replacement is sent once the nonce is consumed. The hot
+tests cover multi-chain keys and multi-target rank specs.
+
+`.github/workflows/ci.yml` runs `npm ci`, `npm test` and
+`npm audit --omit=dev` on every push to `main` and every pull request, on Node
+20 and 22, so a regression or a reintroduced vulnerable dependency fails CI.
 
 The larger latency/fire harnesses are not shipped on `main`. They live on the `test` branch in
 `scripts/verify`:

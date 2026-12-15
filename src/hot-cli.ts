@@ -19,10 +19,12 @@ import { JsonRpcProvider, Wallet, formatEther, id as keccakId, Interface } from 
 import { CHAINS, explorerTx, resolveChain, type ChainProfile } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { askText, askYesNo } from "./prompt";
+import { createRbfMonitor, type RbfOptions } from "./rbf";
+import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
 import { screenMintContract, detectPrice, buildGenericMintTx, isPlanBroadcastable } from "./mint-generic";
 import { fetchPublicDrop } from "./seadrop-public";
 import { fetchAbi, deriveMintCandidates } from "./abi-mint";
-import { loadEnvKeys, promptWalletPassphrase, walletFilePath } from "./wizard";
+import { loadEnvKeys, promptWalletPassphrase, selectFromLoaded, walletFilePath, type LoadedWallet } from "./wizard";
 
 const ZERO_TOPIC = "0x" + "0".repeat(64);
 const ERC721_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -85,7 +87,18 @@ export interface HotArgs {
   top: number;
   newHours: number | null;
   yes: boolean;
+  /** Which loaded wallets may send; multiple ones are used round-robin. */
+  wallets: string | null;
+  /** Opt-in replace-by-fee during the receipt wait. */
+  rbf: boolean | null;
   rpc: string[];
+}
+
+/** A loaded wallet plus its index in the full wallet file (for RBF logs). */
+interface HotWallet {
+  key: string;
+  address: string;
+  index: number;
 }
 
 /** Parse --hot flags. Throws on a malformed numeric value, never coerce to 0. */
@@ -97,6 +110,8 @@ export function parseHotArgs(argv: string[]): HotArgs {
     top: 10,
     newHours: null,
     yes: false,
+    wallets: null,
+    rbf: null,
     rpc: [],
   };
   for (let i = 0; i < argv.length; i++) {
@@ -137,6 +152,8 @@ export function parseHotArgs(argv: string[]): HotArgs {
       if (!Number.isFinite(h) || h <= 0) throw new Error(`--new must be a positive number of hours.`);
       out.newHours = h;
     } else if (a === "--yes" || a === "-y") out.yes = true;
+    else if (a === "--wallets" || a === "-w") out.wallets = value(a);
+    else if (a === "--rbf") out.rbf = true;
     else throw new Error(`Unknown --hot option: ${a}`);
   }
   for (const w of out.windows) {
@@ -805,7 +822,12 @@ async function explainUnbuildable(chain: ChainProfile, address: string): Promise
   return describeUnbuildable(got.abi);
 }
 
-export async function loadFirstWalletKey(): Promise<{ key: string; address: string } | null> {
+/**
+ * Load the wallets allowed to send. With no --wallets, only the first wallet
+ * is used, preserving the old single-sender behaviour. With a spec, the shared
+ * wizard selector applies (all/N/1,3,4) and several wallets are used in turn.
+ */
+export async function loadHotWallets(spec?: string | null): Promise<HotWallet[] | null> {
   // Use the wizard's loader, not a parallel copy of it. promptWalletPassphrase
   // stores the typed passphrase in the wizard's session state; passing only
   // process.env.WALLETS_PASSPHRASE here made every interactive entry fail.
@@ -820,8 +842,29 @@ export async function loadFirstWalletKey(): Promise<{ key: string; address: stri
     );
     return null;
   }
-  const first = loaded[0]; // one wallet at a time, in the wizard's file order
-  return { key: first.privateKey, address: first.address };
+  let picked: LoadedWallet[];
+  if (spec) {
+    try {
+      picked = selectFromLoaded(loaded, spec);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ ${e?.message ?? e} Nothing was sent.`));
+      return null;
+    }
+    if (!picked.length) {
+      console.error(chalk.red(`\n❌ --wallets "${spec}" selected no wallet. Nothing was sent.`));
+      return null;
+    }
+  } else {
+    picked = loaded.slice(0, 1);
+  }
+  // indexOf works on object identity: the selector returns the same objects.
+  return picked.map((w) => ({ key: w.privateKey, address: w.address, index: loaded.indexOf(w) }));
+}
+
+/** Back-compat wrapper for callers that only need the first wallet. */
+export async function loadFirstWalletKey(): Promise<{ key: string; address: string } | null> {
+  const wallets = await loadHotWallets(null);
+  return wallets ? { key: wallets[0].key, address: wallets[0].address } : null;
 }
 
 type TargetOutcome =
@@ -834,7 +877,8 @@ async function targetOne(
   chain: ChainProfile,
   rpcUrls: string[],
   args: HotArgs,
-  wallet: { key: string; address: string }
+  wallet: HotWallet,
+  rbfOpts: RbfOptions
 ): Promise<TargetOutcome> {
   const rpc = await pickReadableRpc(rpcUrls, chain.chainId);
   if (!rpc) {
@@ -902,11 +946,55 @@ async function targetOne(
     });
     console.log(chalk.green(`\n✓ sent ${tx.hash}`));
     console.log(`  ${explorerTx(chain.chainId, tx.hash)}`);
-    const receipt = await tx.wait();
-    console.log(`  receipt status: ${receipt?.status === 1 ? "success" : "unknown"}`);
-    return receipt?.status === 1
-      ? { status: "sent", txHash: tx.hash }
-      : { status: "failed", reason: `receipt status ${receipt?.status ?? "unknown"}` };
+
+    // RBF needs EIP-1559 fee fields to re-sign at a higher tip. Legacy-priced
+    // plans are left alone rather than re-signed with a bogus zero cap.
+    const canRbf =
+      rbfOpts.enabled &&
+      plan.gas.maxFeePerGas !== undefined &&
+      plan.gas.maxPriorityFeePerGas !== undefined;
+    if (rbfOpts.enabled && !canRbf) {
+      console.log(chalk.gray("  RBF unavailable: this plan uses legacy gas pricing."));
+    }
+    const monitor = canRbf
+      ? createRbfMonitor(rbfOpts, {
+          walletIndex: wallet.index,
+          address: wallet.address,
+          wallet: new Wallet(wallet.key),
+          txHash: tx.hash,
+          nonce: tx.nonce,
+          to: plan.to,
+          data: plan.data,
+          value: plan.value,
+          gasLimit: Number(plan.gas.gasLimit),
+          maxFeePerGas: plan.gas.maxFeePerGas!,
+          maxPriorityFeePerGas: plan.gas.maxPriorityFeePerGas!,
+          chainId: chain.chainId,
+          endpoints: parseRpcEndpoints(rpcUrls),
+          rpcUrls,
+        })
+      : null;
+
+    // Poll every endpoint, not just the one that accepted the send. The stall
+    // hook lets the monitor re-sign and switches the watched hash to the
+    // replacement — the same pattern as the other spend paths.
+    const ordered = [rpc, ...rpcUrls.filter((u) => u !== rpc)];
+    const receipt = await waitForReceipt(tx.hash, ordered, 60_000, {
+      onStalled: monitor ? (elapsed) => monitor.onStalled(elapsed) : undefined,
+      stallAfterMs: rbfOpts.triggerMs ?? 2500,
+    });
+    const finalHash = monitor?.currentHash() ?? tx.hash;
+    if (monitor && monitor.rounds() > 0) {
+      console.log(chalk.yellow(`  RBF: ${monitor.rounds()} replacement(s), final tx ${finalHash}`));
+      console.log(`  ${explorerTx(chain.chainId, finalHash)}`);
+    }
+    if (!receipt) {
+      return { status: "failed", reason: `no receipt in 60s — check: ${explorerTx(chain.chainId, finalHash)}` };
+    }
+    console.log(`  receipt status: ${receipt.status === "REVERTED" ? "reverted" : "success"}`);
+    return receipt.status === "REVERTED"
+      ? { status: "failed", reason: "mint reverted" }
+      : { status: "sent", txHash: finalHash };
   } catch (e: any) {
     const reason = e?.shortMessage ?? e?.message ?? String(e);
     console.error(chalk.red(`\n❌ send failed: ${reason}\n`));
@@ -1073,10 +1161,25 @@ export async function runHotCli(args: string[]): Promise<number> {
     return 0;
   }
 
-  // All chosen ranks share one wallet. Each target is screened, confirmed and
-  // reported in full before the next begins; one failure never aborts the rest.
-  const wallet = await loadFirstWalletKey();
-  if (!wallet) return 2;
+  const rbfEnabled =
+    opts.rbf ??
+    (process.stdin.isTTY
+      ? await askYesNo("Enable replace-by-fee if a mint has no receipt after 2.5s?", false)
+      : false);
+  const rbfOpts: RbfOptions = { enabled: rbfEnabled };
+  if (rbfEnabled) {
+    console.log(chalk.gray("  RBF on: a pending mint will be re-signed at a higher tip after 2.5s."));
+  }
+
+  // With no --wallets the first wallet sends every target (old behaviour);
+  // with a multi-wallet spec they are assigned round-robin. Each target is
+  // screened, confirmed and reported in full before the next begins; one
+  // failure never aborts the rest.
+  const wallets = await loadHotWallets(opts.wallets);
+  if (!wallets) return 2;
+  if (wallets.length > 1) {
+    console.log(chalk.gray(`  ${wallets.length} wallets selected — assigned round-robin to targets.`));
+  }
 
   let sent = 0;
   let cancelled = 0;
@@ -1089,7 +1192,8 @@ export async function runHotCli(args: string[]): Promise<number> {
         chalk.bold.white(`\n── target ${i + 1}/${ranks.length}: rank ${rank} · ${t.row.address} (${t.chain.key}) ──`)
       );
     }
-    const outcome = await targetOne(t.row, t.chain, t.rpc, opts, wallet);
+    const wallet = wallets[i % wallets.length];
+    const outcome = await targetOne(t.row, t.chain, t.rpc, opts, wallet, rbfOpts);
     if (outcome.status === "sent") {
       sent++;
       console.log(chalk.green(`  ✓ target ${rank} sent — ${outcome.txHash}`));
