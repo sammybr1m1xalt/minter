@@ -30,6 +30,44 @@ interface SnipeArgs {
   deep: boolean;
 }
 
+/** What an interactive batch prompt answer means. Pure so it can be tested. */
+export type BatchPromptSelection =
+  | { kind: "cancel" }
+  | { kind: "all" }
+  | { kind: "count"; n: number }
+  | { kind: "ids"; ids: string[] }
+  | { kind: "error"; message: string };
+
+export function parseBatchPromptAnswer(answer: string, listedIds: string[]): BatchPromptSelection {
+  const a = String(answer ?? "").trim();
+  if (!a || /^0+$/.test(a)) return { kind: "cancel" };
+  if (/^(?:all|\*)$/i.test(a)) return { kind: "all" };
+  const example = listedIds.slice(0, 2).join(",");
+  if (/^\d+$/.test(a)) {
+    const n = Number(a);
+    // A small integer is the historic "how many" answer; a larger one that
+    // matches a probed id is that id. The prompt prints ids, so both are sane.
+    if (n >= 1 && n <= listedIds.length) return { kind: "count", n };
+    if (listedIds.includes(a)) return { kind: "ids", ids: [a] };
+    return {
+      kind: "error",
+      message: `Enter 1-${listedIds.length} for a count, a listed id, "all", or 0 to cancel.`,
+    };
+  }
+  if (/^\d+(?:\s*,\s*\d+)*$/.test(a)) {
+    const ids = [...new Set(a.split(",").map((s) => s.trim()))];
+    const unknown = ids.filter((id) => !listedIds.includes(id));
+    if (unknown.length) {
+      return { kind: "error", message: `Not listed or not probed: ${unknown.join(", ")}` };
+    }
+    return { kind: "ids", ids };
+  }
+  return {
+    kind: "error",
+    message: `Enter a count (1-${listedIds.length}), ids like ${example}, "all", or 0 to cancel.`,
+  };
+}
+
 export function parseArgs(args: string[]): SnipeArgs {
   const out: SnipeArgs = {
     target: null, tokenId: null, tokenIds: [], count: null, slug: null, wallets: null,
@@ -283,35 +321,52 @@ export async function runSnipeCli(args: string[]): Promise<number> {
       console.log(chalk.yellow("\n  None of the probed tokens is listed — nothing was sent.\n"));
       return 2;
     }
-    let count = o.count;
-    if (count == null) {
+    const listedIds = listed.map((r) => r.tokenId);
+    let pick: typeof listed;
+    if (o.count != null) {
+      const count = o.count;
+      if (!Number.isInteger(count) || count < 0 || count > listed.length) {
+        console.log(chalk.yellow(`\n  Count must be 0..${listed.length} — nothing was sent.\n`));
+        return 2;
+      }
+      if (count === 0) {
+        console.log(chalk.gray("\n  Cancelled — nothing was sent.\n"));
+        return 2;
+      }
+      pick = listed.slice(0, count);
+    } else {
       if (!process.stdin.isTTY) {
         console.log(chalk.yellow("\n  Batch snipe needs --count <n> in a headless run.\n"));
         return 2;
       }
-      const answer = (
-        await askText(
-          `How many of these listed tokens to buy? (${listed.map((r) => r.tokenId).join(", ")}; 0 to cancel)`,
-          "0"
-        )
-      ).trim();
-      if (!/^\\d+$/.test(answer)) {
-        console.log(chalk.yellow("\n  Invalid count — nothing was sent.\n"));
-        return 2;
+      // The prompt prints the ids, so accept the ids (or "all") as well as a
+      // count. Re-prompt on a bad entry instead of losing the whole scan.
+      const example = listedIds.slice(0, 2).join(",");
+      for (;;) {
+        const answer = (
+          await askText(
+            `Buy which listed tokens? count (e.g. 2), ids (e.g. ${example}), all, or 0 to cancel`,
+            "0"
+          )
+        ).trim();
+        const selected = parseBatchPromptAnswer(answer, listedIds);
+        if (selected.kind === "cancel") {
+          console.log(chalk.gray("\n  Cancelled — nothing was sent.\n"));
+          return 2;
+        }
+        if (selected.kind === "error") {
+          console.log(chalk.yellow(`  ${selected.message} — try again.`));
+          continue;
+        }
+        if (selected.kind === "all") pick = listed;
+        else if (selected.kind === "count") pick = listed.slice(0, selected.n);
+        else pick = selected.ids.map((id) => listed.find((r) => r.tokenId === id)!);
+        break;
       }
-      count = Number(answer);
-    }
-    if (!Number.isInteger(count) || count < 0 || count > listed.length) {
-      console.log(chalk.yellow(`\n  Count must be 0..${listed.length} — nothing was sent.\n`));
-      return 2;
-    }
-    if (count === 0) {
-      console.log(chalk.gray("\n  Cancelled — nothing was sent.\n"));
-      return 2;
     }
     // Re-read the chosen orders immediately before vending the batch payload.
     const chosen = await Promise.all(
-      listed.slice(0, count).map(async (r) => {
+      pick.map(async (r) => {
         const fresh = await fetchBestListing(ctx.slug, r.tokenId, ctx.apiKey).catch((e: any) =>
           emptyListing(r.tokenId, e?.message ?? "fetch failed")
         );

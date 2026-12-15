@@ -1131,9 +1131,11 @@ page probe them all; any requested id **missing from that 200-result page** is
 probed individually through the same `/nfts/{id}/best` endpoint (four at a
 time), so a listed token beyond the first page is no longer reported
 "not listed" and dropped from the batch. The report shows each token's traits
-and price, the user is asked how many to proceed with (`--count N` for headless,
-default `0` = cancel), and the exact ids selected for the single transaction
-are printed before confirmation. The chosen orders are re-read, then bought in
+and price, then asks which ones to buy: a **count** (`2` = first two listed), the
+**printed ids** (`2253, 2255`), the word `all`, or `0`/blank to cancel. A bad
+entry is re-prompted rather than aborting the scan (`--count N` is the headless
+form). The exact ids selected for the single transaction are printed before
+confirmation. The chosen orders are re-read, then bought in
 ONE transaction via
 `POST /api/v2/listings/cross_chain_fulfillment_data` with the exact listing
 hashes and same-chain native payment. Verified live with two orders: one tx to
