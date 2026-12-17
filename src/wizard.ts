@@ -73,6 +73,7 @@ import {
   inspectMintSelectors, printSelectorTable, selectSelectorRanks, runSelectedMints,
 } from "./mint-inspect";
 import { adjustQuantities } from "./mints-cli";
+import { probeSiteAuth, loginAndDiscover } from "./site-auth";
 import { parseWhen } from "./schedule";
 import { parsePriceSpec } from "./price-protection";
 import { findUniversalMint, findAllUniversalMints, explainFailure, UniversalMintPlan } from "./universal-mint";
@@ -153,6 +154,8 @@ export interface WizardOptions {
   tokenId?: number | null;
   /** Pre-filled mint target, skipping the prompt. */
   target?: string | null;
+  /** Probe a custom site's login / allowlist proof without asking. */
+  siteAuth?: boolean;
 }
 
 export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promise<void> {
@@ -266,6 +269,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
     ? await promptTarget(log, chainKey, opts.target, apiKey)
     : await promptTarget(log, chainKey, null, apiKey);
   const nftInput = target.contract;
+  const siteUrl = target.siteUrl;
   chainKey = target.chainKey;
   // The target can name a different chain than the one prompted for (a
   // chain-bearing link, or a slug that lives on another network). The profile
@@ -299,6 +303,41 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   if (target.resolved?.slug) log.field("nft_slug", target.resolved.slug);
   log.field("label", target.label);
   log.field("platform", target.resolved?.platform ?? "unknown");
+
+  // ── 4b. Custom-site wallet login / allowlist proof (opt-in) ────────────
+  // A custom site can gate its allowlist behind a logged-in session. When the
+  // user consents, probe how it logs in and, for SIWE sites, sign in with the
+  // first wallet and ask its own proof endpoints. Nothing is signed unless the
+  // user opted in, and anything a browser-only site needs is reported honestly.
+  let siteProof: string[] | undefined;
+  let siteSignature: string | undefined;
+  if (siteUrl) {
+    console.log(chalk.gray(`\n  Custom site: ${siteUrl}`));
+    const consent =
+      opts.siteAuth === true ||
+      (opts.siteAuth !== false && process.stdin.isTTY &&
+        (await askYesNo("Probe this site for a wallet login / allowlist proof?", false)));
+    if (consent) {
+      const profile = await probeSiteAuth(siteUrl, 12_000);
+      if (!profile) {
+        console.log(chalk.yellow("    ⚠ Could not read the site — no login was simulated."));
+      } else {
+        console.log(chalk.gray(`    Auth mechanism: ${profile.kind} — ${profile.evidence.join(" · ")}`));
+        if (profile.kind === "siwe") {
+          const result = await loginAndDiscover(siteUrl, wallets[0], profile, {
+            chainId: chainProfile.chainId,
+          });
+          console.log(chalk.gray(`    ${result.note}`));
+          siteProof = result.proof;
+          siteSignature = result.signature;
+        } else {
+          console.log(
+            chalk.yellow(`    ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated.`)
+          );
+        }
+      }
+    }
+  }
 
   // ── 5. RPC endpoints ──────────────────────────────────────────────────
   const manualRpcs = await promptRpc(chainProfile);
@@ -448,7 +487,10 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
     try {
       const selectorReports = await inspectMintSelectors(
         nftInput, chainProfile, wallets[0].address,
-        { apiKey: apiKey || undefined, rpc: rpcUrls }
+        {
+          apiKey: apiKey || undefined, rpc: rpcUrls,
+          proof: siteProof, signature: siteSignature,
+        }
       );
       if (selectorReports.length) {
         printSelectorTable(selectorReports, chainProfile);
@@ -485,6 +527,8 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
           const code = await runSelectedMints(selectorReports, ranks, nftInput, chainProfile, {
             amount: quantities.defaultAmount,
             amounts: quantities.perRank,
+            proof: siteProof,
+            signature: siteSignature,
             yes: false,
             rbf: rbfOpts.enabled ? rbfOpts : undefined,
             rpc: rpcUrls,
@@ -2223,7 +2267,7 @@ async function promptTarget(
   chainKey: string,
   prefill?: string | null,
   apiKey?: string,
-): Promise<{ contract: string; label: string; chainKey: string; resolved: ResolvedTarget | null }> {
+): Promise<{ contract: string; label: string; chainKey: string; siteUrl?: string; resolved: ResolvedTarget | null }> {
   console.log(chalk.bold.white("\nNFT target"));
   console.log(
     chalk.gray(
@@ -2323,7 +2367,10 @@ async function promptTarget(
       console.log(chalk.gray("    (resolved via fallback — verify the contract before minting)"));
     }
 
-    return { contract: resolved.contract, label, chainKey: resolved.chainKey, resolved };
+    return {
+      contract: resolved.contract, label, chainKey: resolved.chainKey, resolved,
+      siteUrl: parsed.platform === "site" ? parsed.url : undefined,
+    };
   }
 }
 

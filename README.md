@@ -949,6 +949,43 @@ the shared selector; multiple wallets are assigned round-robin. `--rbf` opts in
 to the same replace-by-fee monitor used elsewhere. The wizard also shows this
 selector table after the gas step; a blank selection continues its normal flow.
 
+### Allowlist data and custom-site login
+
+`--mints` (and the wizard's selector table) accepts off-chain mint data that the
+contract cannot supply on-chain:
+
+```
+minter --mints <contract> --select 2 --proof 0xab…,0xcd… --quantity 1
+minter --mints <contract> --select 3 --signature 0x… --yes
+```
+
+`--proof` takes comma-separated `bytes32` values; `--signature` takes 64 or 65
+bytes of hex. These are the **primary** path: deterministic, and the data is
+always re-simulated on-chain before a transaction is built. Nothing is ever
+fabricated. Selectors that need this data are reported and skipped until you
+supply it — see `LIVE (needs your proof/signature)` in the table.
+
+For a custom mint site, `--site-auth` (or the interactive prompt) tries to get
+that data automatically. It is opt-in because it signs a login message:
+
+1. **Probe** — the site's HTML and JS bundles are read for auth mechanisms and
+   endpoint paths. The report says which was found: `siwe`, `walletconnect`,
+   `injected-only`, or `unknown`.
+2. **SIWE login** — for a site using EIP-4361, a nonce is fetched, the standard
+   message is signed with the wallet key, and the returned session cookies are
+   cached per (site, wallet) in `.minter-session/site_sessions.json` (owner-only,
+   mode 600). A cached session is reused until near expiry.
+3. **Proof discovery** — the site's own eligibility/proof endpoints are called
+   with that session and the wallet address; any `proof` / `signature` they
+   return is fed into the mint path above and verified on-chain.
+
+This covers sites whose login is a standard SIWE handshake with discoverable
+JSON endpoints. **WalletConnect and injected-provider-only sites are detected
+but not emulated** — they need a browser wallet relay, so the tool says so and
+falls back to the manual `--proof` / `--signature` path. A site behind a bot
+wall, or one that generates its proof entirely client-side, is likewise
+reported rather than guessed at.
+
 ### Hot contracts (`--hot`)
 
     minter --hot [--window 5m|15m|30m|1h|4h|6h|12h]

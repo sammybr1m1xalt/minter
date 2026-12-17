@@ -2,7 +2,9 @@
 // contract, classify what each needs and whether it is open now, then target
 // several of them serially.
 import chalk from "chalk";
+import { Wallet } from "ethers";
 import { resolveChain } from "./chains";
+import { probeSiteAuth, loginAndDiscover } from "./site-auth";
 import { parseTarget, resolveTarget } from "./target-resolver";
 import { loadHotWallets } from "./hot-cli";
 import { askText, askYesNo } from "./prompt";
@@ -154,6 +156,7 @@ interface MintsArgs {
   rpc: string[];
   rbf: boolean;
   yes: boolean;
+  siteAuth: boolean;
 }
 
 function parseMintsArgs(args: string[]): MintsArgs {
@@ -161,7 +164,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     target: null, chain: null, select: null, quantity: null,
     proof: null, signature: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
-    wallets: null, rpc: [], rbf: false, yes: false,
+    wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -191,6 +194,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
       out.watchTimeoutMs = ms;
     } else if (a === "--wallets" || a === "-w") out.wallets = value(a);
     else if (a === "--rbf") out.rbf = true;
+    else if (a === "--site-auth") out.siteAuth = true;
     else if (a === "--yes" || a === "-y") out.yes = true;
     else if (a.startsWith("-")) throw new Error(`Unknown --mints option: ${a}`);
     else if (!out.target) out.target = a;
@@ -216,10 +220,12 @@ export async function runMintsCli(args: string[]): Promise<number> {
   }
 
   let contract: string;
+  let siteUrl: string | undefined;
   let chainKey = opts.chain ?? process.env.CHAIN?.trim().toLowerCase() ?? "ethereum";
   try {
     const parsed = parseTarget(opts.target);
     if (parsed.chain) chainKey = parsed.chain;
+    if (parsed.platform === "site") siteUrl = parsed.url;
     const resolved = await resolveTarget(parsed, process.env.OPENSEA_API_KEY || "", chainKey);
     if (!resolved) {
       console.error(chalk.red(`\n❌ Could not resolve "${opts.target}" to a contract. Nothing was inspected.\n`));
@@ -241,6 +247,32 @@ export async function runMintsCli(args: string[]): Promise<number> {
   const wallets = await loadHotWallets(opts.wallets);
   if (!wallets) return 2;
   const from = wallets[0].address;
+
+  // Custom-site auth is opt-in: --site-auth forces the probe, otherwise an
+  // interactive run is asked. Nothing is signed without that consent.
+  if (siteUrl && (opts.siteAuth ||
+      (process.stdin.isTTY &&
+        (await askYesNo("Probe this site for a wallet login / allowlist proof?", false))))) {
+    console.log(chalk.gray(`  Probing ${siteUrl} for a wallet-login mechanism…`));
+    const profile = await probeSiteAuth(siteUrl, 12_000);
+    if (!profile) {
+      console.log(chalk.yellow("  ⚠ Could not read the site — no login was simulated."));
+    } else {
+      console.log(chalk.gray(`  Site auth: ${profile.kind} — ${profile.evidence.join(" · ")}`));
+      if (profile.kind === "siwe") {
+        const result = await loginAndDiscover(siteUrl, new Wallet(wallets[0].key), profile, {
+          chainId: chain.chainId,
+        });
+        console.log(chalk.gray(`  ${result.note}`));
+        if (result.proof?.length) proof = result.proof;
+        if (result.signature) signature = result.signature;
+      } else {
+        console.log(
+          chalk.yellow(`  ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated.`)
+        );
+      }
+    }
+  }
 
   console.log(chalk.gray(`\nInspecting ${contract} on ${chain.name} as ${from}…`));
   const numericQty =

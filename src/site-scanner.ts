@@ -1233,7 +1233,7 @@ export function extractWebpackChunkUrls(js: string, baseUrl: string): string[] {
  * Returns the concatenated bundle text, or "" when nothing could be read. A
  * bundle that fails is skipped, not fatal: the next one may carry the data.
  */
-async function fetchBundlesBfs(
+export async function fetchBundlesBfs(
   entryUrls: string[],
   deadline: number,
   maxBundles: number,
