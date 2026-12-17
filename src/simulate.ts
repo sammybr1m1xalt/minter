@@ -181,6 +181,19 @@ export interface RevertPattern {
 }
 
 export const REVERT_PATTERNS: RevertPattern[] = [
+  // Named custom errors decoded from revert data (selector → name by ethers).
+  // These must come BEFORE the human-readable string patterns: a decoded
+  // "MintQuantityExceedsMaxSupply(100,101)" and a string "exceeds max supply"
+  // mean the same thing, but only the former has the exact figures.
+  { pattern: /MintQuantityExceedsMaxSupply|CannotExceedMaxSupply|ExceededMaxSupply|MaxSupplyExceeded|MaxSupplyReached|SoldOut/i, label: "max supply exceeded", retryable: false },
+  { pattern: /MintQuantityExceedsMaxTokenSupplyForStage|MaxTokenSupplyForStage|StageSupply/i, label: "stage supply exceeded", retryable: false },
+  { pattern: /MintQuantityExceedsMaxMintedPerWallet|MaxMintedPerWallet|ExceedsWalletLimit|WalletLimitExceeded/i, label: "quantity exceeds the per-wallet cap", retryable: false },
+  { pattern: /MintERC2309QuantityExceedsLimit|MintZeroQuantity|MintQuantityCannotBeZero|QuantityIsZero/i, label: "invalid mint quantity", retryable: false },
+  { pattern: /InvalidProof|NotOnAllowlist|InvalidMerkleProof|NotEligible|NotAllowlisted/i, label: "wallet not eligible", retryable: false },
+  { pattern: /IncorrectPayment|WrongPrice|InvalidPayment|IncorrectPrice/i, label: "price changed since the payload was built", retryable: false },
+  { pattern: /SignatureAlreadyUsed|InvalidSignature|SignatureExpired/i, label: "signature invalid or expired", retryable: false },
+  { pattern: /Paused|ContractPaused|OnlyOwner|Unauthorized|NotOwner/i, label: "mint not authorised", retryable: false },
+
   // Order matters: the more specific patterns must come FIRST, or a broader
   // pattern shadows them. "insufficient funds" would otherwise swallow
   // "insufficient funds for gas" and mislabel a gas problem as a balance one.

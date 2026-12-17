@@ -472,6 +472,10 @@ export async function inspectMintSelectors(
     const order: Record<string, number> = {
       ACTIVE: 0, "SALE NOT ACTIVE": 1, "SALE HAS NOT STARTED": 1,
       "LIMIT EXCEEDED": 2, "SALE HAS ENDED": 3, "WALLET NOT ELIGIBLE": 3,
+      "MAX SUPPLY EXCEEDED": 3, "STAGE SUPPLY EXCEEDED": 3,
+      "QUANTITY EXCEEDS THE PER-WALLET CAP": 3, "INVALID MINT QUANTITY": 3,
+      "PRICE CHANGED SINCE THE PAYLOAD WAS BUILT": 3,
+      "SIGNATURE INVALID OR EXPIRED": 3, "MINT NOT AUTHORISED": 3,
       GATED: 4, UNKNOWN: 5,
     };
     reports.sort((a, b) => (order[a.status] ?? 6) - (order[b.status] ?? 6));

@@ -879,7 +879,11 @@ Reports **every** mint-looking function on the contract instead of collapsing
 to one: selector, signature, what it needs (`public-shaped`, `needs merkle
 proof`, `needs signature / third-party`, `structured / unclassifiable`), its
 current **status** from a read-only simulation (`ACTIVE`, `sale not active`,
-`wallet not eligible`, …), and a separate **stage** column. For proof/signature
+`wallet not eligible`, `max supply exceeded`, `quantity exceeds the per-wallet
+cap`, `stage supply exceeded`, `signature invalid or expired`, …), and a separate
+**stage** column. Named custom errors are decoded from revert data, so the note
+keeps the exact figures (e.g. `MintQuantityExceedsMaxSupply(100,101)`) while the
+status gives a plain-language cause. For proof/signature
 selectors the tool probes with a dummy value: "LIVE (needs your proof/signature)"
 means the stage is open and only your proof is missing, while "NOT ACTIVE (opens
 later)" means it is gated by time. This is a read-only probe — no proof is ever
