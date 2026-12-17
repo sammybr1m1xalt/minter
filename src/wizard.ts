@@ -71,6 +71,7 @@ import { getSessionCookies } from "./opensea-session";
 import { parseTarget, resolveTarget, chainSlug, ResolvedTarget } from "./target-resolver";
 import {
   inspectMintSelectors, printSelectorTable, selectSelectorRanks, runSelectedMints,
+  proofRequirementError,
 } from "./mint-inspect";
 import { adjustQuantities } from "./mints-cli";
 import { probeSiteAuth, loginAndDiscover } from "./site-auth";
@@ -156,6 +157,8 @@ export interface WizardOptions {
   target?: string | null;
   /** Probe a custom site's login / allowlist proof without asking. */
   siteAuth?: boolean;
+  /** Explicit site URL when the mint target is a bare contract. */
+  site?: string;
 }
 
 export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promise<void> {
@@ -311,30 +314,40 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   // user opted in, and anything a browser-only site needs is reported honestly.
   let siteProof: string[] | undefined;
   let siteSignature: string | undefined;
-  if (siteUrl) {
-    console.log(chalk.gray(`\n  Custom site: ${siteUrl}`));
-    const consent =
-      opts.siteAuth === true ||
-      (opts.siteAuth !== false && process.stdin.isTTY &&
-        (await askYesNo("Probe this site for a wallet login / allowlist proof?", false)));
-    if (consent) {
-      const profile = await probeSiteAuth(siteUrl, 12_000);
-      if (!profile) {
-        console.log(chalk.yellow("    ⚠ Could not read the site — no login was simulated."));
-      } else {
-        console.log(chalk.gray(`    Auth mechanism: ${profile.kind} — ${profile.evidence.join(" · ")}`));
-        if (profile.kind === "siwe") {
-          const result = await loginAndDiscover(siteUrl, wallets[0], profile, {
+  // Site auth belongs to custom-site targets. A bare contract is probed on-chain
+  // only; its proof must already be available (from --proof or a previous site
+  // resolution) before a gated selector can be scheduled.
+  const authUrl = siteUrl ?? opts.site ?? undefined;
+  if (authUrl) {
+    console.log(chalk.gray(`\n  Custom site: ${authUrl}`));
+    // Probing is read-only and always reported. Signing stays opt-in.
+    const profile = await probeSiteAuth(authUrl, 12_000);
+    if (!profile) {
+      console.log(chalk.yellow("    ⚠ Could not read the site — no login was simulated."));
+    } else {
+      console.log(chalk.gray(`    Auth mechanism: ${profile.kind} — ${profile.evidence.join(" · ")}`));
+      if (profile.kind === "siwe") {
+        const consent =
+          opts.siteAuth === true ||
+          (opts.siteAuth !== false && process.stdin.isTTY &&
+            (await askYesNo("Simulate SIWE login with this wallet to fetch allowlist data?", false)));
+        if (consent) {
+          const result = await loginAndDiscover(authUrl, wallets[0], profile, {
             chainId: chainProfile.chainId,
           });
           console.log(chalk.gray(`    ${result.note}`));
           siteProof = result.proof;
           siteSignature = result.signature;
         } else {
-          console.log(
-            chalk.yellow(`    ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated.`)
-          );
+          console.log(chalk.yellow("    ⚠ Login not authorised — pass --site-auth to enable it."));
         }
+      } else {
+        console.log(
+          chalk.yellow(
+            `    ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated. ` +
+              `Supply the proof manually if you have it.`
+          )
+        );
       }
     }
   }
@@ -496,6 +509,15 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         printSelectorTable(selectorReports, chainProfile);
         const ranks = await selectSelectorRanks(selectorReports, null);
         if (ranks.length) {
+          // Proof/signature-gated selectors are only sendable with data we
+          // actually have (from --proof or a custom-site login). Never wait on
+          // a schedule that can only be skipped.
+          const proofErr = proofRequirementError(selectorReports, ranks, siteProof, siteSignature);
+          if (proofErr) {
+            console.error(chalk.red(`\n  ❌ ${proofErr}\n  Nothing was scheduled or sent.\n`));
+            closePrompts();
+            return;
+          }
           // Settle quantity against on-chain limits here too — the wizard asks
           // for a number once up front, but that is not reconciled with the
           // contract's walletLimit/allowlistLimit/mintedBy until now.

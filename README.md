@@ -962,8 +962,14 @@ minter --mints <contract> --select 3 --signature 0x… --yes
 `--proof` takes comma-separated `bytes32` values; `--signature` takes 64 or 65
 bytes of hex. These are the **primary** path: deterministic, and the data is
 always re-simulated on-chain before a transaction is built. Nothing is ever
-fabricated. Selectors that need this data are reported and skipped until you
-supply it — see `LIVE (needs your proof/signature)` in the table.
+fabricated.
+
+When the target is a **bare contract**, the flow is: report the selectors, then
+if you pick one that needs proof/signature, check whether that data is already
+available (from `--proof` / `--signature`). If it is, scheduling proceeds; if
+not, the tool tells you exactly what is missing and cancels **before** any wait
+or transaction. No site is assumed for a bare contract — use `--site <url>` if
+you want to attach one explicitly.
 
 For a custom mint site, `--site-auth` (or the interactive prompt) tries to get
 that data automatically. It is opt-in because it signs a login message:

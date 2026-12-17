@@ -50,6 +50,31 @@ export interface SelectorReport {
   mintSelector: MintSelector | null;
 }
 
+/**
+ * Fail-fast check before any scheduling: a proof/signature-gated selector can
+ * only be targeted when that off-chain data is already available. The tool
+ * never fabricates it, so asking the user to wait for a schedule that can only
+ * be skipped is worse than refusing up front.
+ */
+export function proofRequirementError(
+  reports: SelectorReport[],
+  ranks: number[],
+  proof?: string[],
+  signature?: string
+): string | null {
+  for (const rank of ranks) {
+    const r = reports[rank - 1];
+    if (!r) continue;
+    if (r.cls === "needs merkle proof" && !(proof?.length)) {
+      return `#${rank} ${r.selector} (${r.signature}) needs a merkle proof — none available (--proof).`;
+    }
+    if (r.cls === "needs signature / third-party" && !signature) {
+      return `#${rank} ${r.selector} (${r.signature}) needs a mint signature — none available (--signature).`;
+    }
+  }
+  return null;
+}
+
 /** Turn an ABI candidate into a synthesizable MintSelector when possible. */
 function toMintSelector(c: AbiMintCandidate): MintSelector | null {
   const args: MintSelector["args"] = [];

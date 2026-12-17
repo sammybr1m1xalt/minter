@@ -12,6 +12,7 @@ import { parseWhen, isValidWhen } from "./schedule";
 import { waitForMintTime } from "./timer";
 import {
   inspectMintSelectors, printSelectorTable, selectSelectorRanks, runSelectedMints, waitForPhase,
+  proofRequirementError,
 } from "./mint-inspect";
 import type { RbfOptions } from "./rbf";
 
@@ -148,6 +149,7 @@ interface MintsArgs {
   quantity: string | null;
   proof: string | null;
   signature: string | null;
+  site: string | null;
   at: string | null;
   atGraceMs: number;
   watchPhase: number | null;
@@ -162,7 +164,7 @@ interface MintsArgs {
 function parseMintsArgs(args: string[]): MintsArgs {
   const out: MintsArgs = {
     target: null, chain: null, select: null, quantity: null,
-    proof: null, signature: null, at: null, atGraceMs: 120_000,
+    proof: null, signature: null, site: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
     wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false,
   };
@@ -179,6 +181,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     else if (a === "--quantity" || a === "-q" || a === "--amount") out.quantity = value(a);
     else if (a === "--proof") out.proof = value(a);
     else if (a === "--signature") out.signature = value(a);
+    else if (a === "--site") out.site = value(a);
     else if (a === "--at") out.at = value(a);
     else if (a === "--at-grace") {
       const ms = Number(value(a));
@@ -226,6 +229,7 @@ export async function runMintsCli(args: string[]): Promise<number> {
     const parsed = parseTarget(opts.target);
     if (parsed.chain) chainKey = parsed.chain;
     if (parsed.platform === "site") siteUrl = parsed.url;
+    if (opts.site) siteUrl = opts.site; // explicit site even when target is a contract
     const resolved = await resolveTarget(parsed, process.env.OPENSEA_API_KEY || "", chainKey);
     if (!resolved) {
       console.error(chalk.red(`\n❌ Could not resolve "${opts.target}" to a contract. Nothing was inspected.\n`));
@@ -248,27 +252,36 @@ export async function runMintsCli(args: string[]): Promise<number> {
   if (!wallets) return 2;
   const from = wallets[0].address;
 
-  // Custom-site auth is opt-in: --site-auth forces the probe, otherwise an
-  // interactive run is asked. Nothing is signed without that consent.
-  if (siteUrl && (opts.siteAuth ||
-      (process.stdin.isTTY &&
-        (await askYesNo("Probe this site for a wallet login / allowlist proof?", false))))) {
-    console.log(chalk.gray(`  Probing ${siteUrl} for a wallet-login mechanism…`));
+  // Always report what a custom site can do — even with no --site-auth and no
+  // TTY, so the user is never left wondering why nothing was asked. Signing is
+  // still opt-in: a TTY is asked, headless needs --site-auth.
+  if (siteUrl) {
+    console.log(chalk.gray(`\n  Custom site: ${siteUrl}`));
     const profile = await probeSiteAuth(siteUrl, 12_000);
     if (!profile) {
-      console.log(chalk.yellow("  ⚠ Could not read the site — no login was simulated."));
+      console.log(chalk.yellow("    ⚠ Could not read the site — no login was simulated."));
     } else {
-      console.log(chalk.gray(`  Site auth: ${profile.kind} — ${profile.evidence.join(" · ")}`));
+      console.log(chalk.gray(`    Auth mechanism: ${profile.kind} — ${profile.evidence.join(" · ")}`));
       if (profile.kind === "siwe") {
-        const result = await loginAndDiscover(siteUrl, new Wallet(wallets[0].key), profile, {
-          chainId: chain.chainId,
-        });
-        console.log(chalk.gray(`  ${result.note}`));
-        if (result.proof?.length) proof = result.proof;
-        if (result.signature) signature = result.signature;
+        const consent = opts.siteAuth ||
+          (process.stdin.isTTY &&
+            (await askYesNo("Simulate SIWE login with this wallet to fetch allowlist data?", false)));
+        if (consent) {
+          const result = await loginAndDiscover(siteUrl, new Wallet(wallets[0].key), profile, {
+            chainId: chain.chainId,
+          });
+          console.log(chalk.gray(`    ${result.note}`));
+          if (result.proof?.length) proof = result.proof;
+          if (result.signature) signature = result.signature;
+        } else {
+          console.log(chalk.yellow("    ⚠ Login not authorised — pass --site-auth to enable it."));
+        }
       } else {
         console.log(
-          chalk.yellow(`  ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated.`)
+          chalk.yellow(
+            `    ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated. ` +
+              `Supply --proof manually if you have it.`
+          )
         );
       }
     }
@@ -300,6 +313,13 @@ export async function runMintsCli(args: string[]): Promise<number> {
   if (!ranks.length) {
     console.log(chalk.gray("\nNo selectors selected. Nothing was sent."));
     return 0;
+  }
+
+  // A gated selector needs its proof/signature BEFORE any scheduling wait.
+  const proofErr = proofRequirementError(reports, ranks, proof, signature);
+  if (proofErr) {
+    console.error(chalk.red(`\n❌ ${proofErr}\nNothing was scheduled or sent.\n`));
+    return 2;
   }
 
   // Quantity is settled BEFORE any scheduled wait. With no flag, ask now so
