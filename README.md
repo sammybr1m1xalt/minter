@@ -899,9 +899,24 @@ schedules the chosen selectors against an **operator-supplied** timestamp. All
 the usual time forms work, including `6:00` (local wall clock), `6h`, `in 6h`,
 ISO 8601, unix seconds/ms, and the compact full date `26:12:18:18:30` (or
 `2026:12:18:18:30:05`) in local time. Because the time is not chain-verified,
-each selector is re-probed immediately before firing; if it is still closed the
-tool retries for `--at-grace` ms (default 120s) and then reports that selector
-as failed and moves on. `--watch-phase` and `--at` can be combined.
+each selector is re-simulated immediately before firing; if it is still closed
+the tool retries for `--at-grace` ms (default 120s) and then reports that
+selector as failed and moves on. `--watch-phase` and `--at` can be combined.
+
+A currently-gated selector is **not auto-cancelled**. Timing/phase reverts such
+as `WrongPhase()` (decoded from the raw selector `0xe2586bcc` rather than shown
+as "unknown custom error") are classified as retryable, so the report shows
+`SALE NOT ACTIVE / WrongPhase` and the send path waits for the gate instead of
+skipping it:
+
+- with `--at`, it keeps re-simulating within the grace window;
+- in an interactive run with no flag, selecting a gated selector offers inline
+  scheduling: `[1] watch phase() until N` (Public is `2` for
+  `Phase{Closed,Allowlist,Public,Ended}`), `[2] fire at time`, or `[3] skip`;
+- headless with no flag, it prints the exact reason and the hint to re-run with
+  `--watch-phase N` or `--at <time>` instead of silently "moving on".
+
+Any other simulation revert (proof, price, supply, …) is still a hard stop.
 
 A `Limits:` line reads `walletLimit()` / `allowlistLimit()` / `mintedBy(address)`
 when the contract exposes them and compares them with the requested quantity.

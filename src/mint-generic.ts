@@ -1032,22 +1032,38 @@ const MINT_REVERT_SIGNATURES = [
   "error MintZeroQuantity()",
   "error OnlyAllowedSeaDrop()",
   "error OnlyOwner()",
+  // Owner-controlled phase/timing gates. These are the reverts a *scheduled*
+  // mint hits before its phase opens; decoding them as retryable is what lets
+  // the caller wait instead of auto-cancelling. Verified selectors:
+  // WrongPhase()=0xe2586bcc, InvalidPhase()=0x9a36fd9c, NotOpen()=0xddafad98.
+  "error WrongPhase()",
+  "error InvalidPhase()",
+  "error NotOpen()",
+  "error SaleNotActive()",
+  "error SaleHasNotStarted()",
+  "error MintNotActive()",
 ];
 const REVERT_IFACE = new Interface(MINT_REVERT_SIGNATURES);
+
+/** Decode raw revert data to a name; undefined when it is not a known error. */
+export function decodeRevertData(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw.startsWith("0x") || raw.length < 10) return undefined;
+  try {
+    const parsed = REVERT_IFACE.parseError(raw);
+    if (!parsed) return undefined;
+    const args = parsed.args.map((a: any) => (typeof a === "bigint" ? a.toString() : String(a)));
+    return args.length ? `${parsed.name}(${args.join(",")})` : parsed.name;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Name a custom revert from its raw data; fall back to the selector. */
 export function decodeMintRevert(e: any): string {
   const raw = e?.data ?? e?.info?.error?.data ?? e?.error?.data;
   if (typeof raw === "string" && raw.startsWith("0x") && raw.length >= 10) {
-    try {
-      const parsed = REVERT_IFACE.parseError(raw);
-      if (parsed) {
-        const args = parsed.args.map((a: any) => (typeof a === "bigint" ? a.toString() : String(a)));
-        return args.length ? `${parsed.name}(${args.join(",")})` : parsed.name;
-      }
-    } catch {
-      // not a known mint error — report the selector rather than "unknown"
-    }
+    const named = decodeRevertData(raw);
+    if (named) return named;
     return `execution reverted (custom error ${raw.slice(0, 10)})`;
   }
   return e?.shortMessage ?? e?.reason ?? e?.info?.error?.message ?? e?.message ?? "unknown revert";

@@ -19,6 +19,7 @@
 import { Interface, JsonRpcProvider } from "ethers";
 import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import { isIndeterminateRpcError } from "./simulate";
+import { decodeRevertData } from "./mint-generic";
 
 // ── ABI sources ─────────────────────────────────────────────────────────────
 
@@ -409,7 +410,13 @@ export async function probeAbiCandidate(
     // as "selector absent".
     const errData = e?.data ?? e?.info?.error?.data ?? e?.error?.data;
     if (errData && errData !== "0x") {
-      return { candidate, exists: true, wouldSucceed: false, error: e?.reason ?? e?.shortMessage };
+      // Decode named custom errors (e.g. WrongPhase()) instead of emitting
+      // ethers' "execution reverted (unknown custom error)". The status and
+      // scheduling logic both key off this string.
+      return {
+        candidate, exists: true, wouldSucceed: false,
+        error: decodeRevertData(errData) ?? e?.reason ?? e?.shortMessage ?? "reverted",
+      };
     }
     // No revert data: the selector may be absent OR the call may have reverted
     // on state (a bare require(false)). Flag the ambiguity rather than

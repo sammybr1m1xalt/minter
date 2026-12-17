@@ -186,7 +186,10 @@ export const REVERT_PATTERNS: RevertPattern[] = [
   // "insufficient funds for gas" and mislabel a gas problem as a balance one.
   { pattern: /insufficient funds for gas/i, label: "insufficient funds for gas", retryable: false },
   { pattern: /insufficient (funds|balance)/i, label: "insufficient funds", retryable: false },
-  { pattern: /not active|notactive|not started|notstarted|notenabled|not enabled/i, label: "sale not active", retryable: true },
+  // Includes named custom errors (WrongPhase(), SaleNotActive(), NotOpen(), …)
+  // so a scheduled mint that is simply waiting for its phase is retried, not
+  // cancelled. Kept as one label so report status stays "SALE NOT ACTIVE".
+  { pattern: /not active|notactive|not started|notstarted|notenabled|not enabled|wrongphase|wrong phase|invalidphase|invalid phase|salenotactive|salehasnotstarted|notopen|not open|mintnotactive/i, label: "sale not active", retryable: true },
   { pattern: /before start|too early|not yet/i, label: "sale has not started", retryable: true },
   { pattern: /ended|expired|after end|sale over/i, label: "sale has ended", retryable: false },
   { pattern: /invalid merkle|invalidmerkleproof|not on (the )?allowlist|not eligible/i, label: "wallet not eligible", retryable: false },

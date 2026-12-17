@@ -15,6 +15,8 @@ import {
   type MintSelector,
 } from "./mint-generic";
 import { classifyRevert } from "./simulate";
+import { isValidWhen, parseWhen } from "./schedule";
+import { waitForMintTime } from "./timer";
 import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { askText, askYesNo } from "./prompt";
@@ -554,44 +556,98 @@ export async function runSelectedMints(
         continue;
       }
     }
-    if (opts.atMs != null) {
-      // The time came from the operator (website/announcement), not the chain.
-      // Re-read the selector before firing and give it a bounded grace so a
-      // slightly early time does not waste the attempt.
-      let check = await selectorIsLive(address, chain, wallet.address, report, {
-        rpc: opts.rpc,
-        amount,
+    // A gated selector (owner-controlled phase, future timestamp) is NOT a
+    // hard cancel when the operator asked to schedule. Build + simulate once
+    // per attempt and retry only while the revert is a timing/phase gate.
+    // --at uses its bounded grace; interactive runs can schedule inline.
+    const graceDeadline = opts.atMs != null ? Date.now() + (opts.atGraceMs ?? 120_000) : 0;
+    let plan: Awaited<ReturnType<typeof buildGenericMintTx>> | null = null;
+    for (;;) {
+      const buildProvider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+      plan = await buildGenericMintTx(address, buildProvider, wallet.address, amount, {
+        forceSelector: report.selector,
+        extraSelectors,
       });
-      const deadline = Date.now() + (opts.atGraceMs ?? 120_000);
-      while (!check.live && Date.now() < deadline) {
-        console.log(chalk.gray(`  … ${report.selector} not open yet (${check.reason}); retrying…`));
-        await new Promise((r) => setTimeout(r, 2000));
-        check = await selectorIsLive(address, chain, wallet.address, report, {
-          rpc: opts.rpc,
-          amount,
-        });
-      }
-      if (!check.live) {
+      buildProvider.destroy();
+      if (plan && isPlanBroadcastable(plan)) break;
+      const why =
+        plan?.simulationError ?? plan?.screen.findings.map((f) => f.code).join(", ") ?? "no plan";
+      const retryable = !!classifyRevert(why)?.retryable;
+
+      if (!retryable) {
         failed++;
-        console.log(
-          chalk.yellow(`  ⚠ ${report.selector} still not open (${check.reason}) — moving on.`)
-        );
+        console.log(chalk.yellow(`  ⚠ pre-mint screen blocked ${report.selector}: ${why} — moving on.`));
+        plan = null;
+        break;
+      }
+
+      if (opts.atMs != null) {
+        if (Date.now() >= graceDeadline) {
+          failed++;
+          console.log(chalk.yellow(`  ⚠ ${report.selector} still not open (${why}) — moving on.`));
+          plan = null;
+          break;
+        }
+        console.log(chalk.gray(`  … ${report.selector} not open yet (${why}); retrying…`));
+        await new Promise((r) => setTimeout(r, 2000));
         continue;
       }
-      console.log(chalk.green(`  ✓ ${report.selector} is live at the scheduled time.`));
-    }
-    const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
-    const plan = await buildGenericMintTx(address, provider, wallet.address, amount, {
-      forceSelector: report.selector,
-      extraSelectors,
-    });
-    provider.destroy();
-    if (!plan || !isPlanBroadcastable(plan)) {
+
+      if (process.stdin.isTTY) {
+        console.log(chalk.yellow(`  ⚠ ${report.selector} not open yet (${why}).`));
+        const choice = (
+          await askText("  Schedule it? [1] watch phase() until N  [2] fire at time  [3] skip: ", "3")
+        ).trim();
+        if (choice === "1") {
+          const raw = (
+            await askText("  phase() target (Public = 2 for Phase{Closed,Allowlist,Public,Ended}): ", "2")
+          ).trim();
+          const target = Number(raw);
+          if (!Number.isSafeInteger(target) || target < 0) {
+            failed++;
+            console.log(chalk.yellow("  ⚠ invalid phase — moving on."));
+            plan = null;
+            break;
+          }
+          const ready = await waitForPhase(address, chain, target, {
+            rpc: opts.rpc,
+            timeoutMs: 3_600_000,
+          });
+          if (!ready) {
+            failed++;
+            plan = null;
+            break;
+          }
+          continue;
+        }
+        if (choice === "2") {
+          const when = (await askText("  fire time (ISO, 6:00, 6h, 26:12:18:18:30): ", "")).trim();
+          if (!when || !isValidWhen(when)) {
+            failed++;
+            console.log(chalk.yellow("  ⚠ invalid fire time — moving on."));
+            plan = null;
+            break;
+          }
+          await waitForMintTime(new Date(parseWhen(when) * 1000), 0);
+          continue;
+        }
+        failed++;
+        console.log(chalk.gray("  – skipped — moving on."));
+        plan = null;
+        break;
+      }
+
       failed++;
-      const why = plan?.simulationError ?? plan?.screen.findings.map((f) => f.code).join(", ") ?? "no plan";
-      console.log(chalk.yellow(`  ⚠ pre-mint screen blocked ${report.selector}: ${why} — moving on.`));
-      continue;
+      console.log(
+        chalk.yellow(
+          `  ⚠ ${report.selector} not open yet (${why}) — re-run with --watch-phase <N> or ` +
+            `--at <time> to schedule; moving on.`
+        )
+      );
+      plan = null;
+      break;
     }
+    if (!plan) continue;
     console.log(`  recipient : ${plan.to}`);
     console.log(`  from      : ${wallet.address}`);
     console.log(`  value     : ${formatNative(plan.value, chain.chainId)} ${chain.nativeSymbol}`);
