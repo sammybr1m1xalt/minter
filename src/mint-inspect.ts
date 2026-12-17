@@ -398,7 +398,9 @@ export async function runSelectedMints(
   address: string,
   chain: ChainProfile,
   opts: {
+    /** NFTs per selector (default 1) and per-rank overrides. */
     amount?: bigint;
+    amounts?: Map<number, bigint>;
     wallets?: string | null;
     yes?: boolean;
     rbf?: RbfOptions;
@@ -408,7 +410,7 @@ export async function runSelectedMints(
     atGraceMs?: number;
   } = {}
 ): Promise<number> {
-  const amount = opts.amount ?? 1n;
+  const defaultAmount = opts.amount ?? 1n;
   const wallets = await loadHotWallets(opts.wallets);
   if (!wallets) return 2;
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
@@ -422,11 +424,13 @@ export async function runSelectedMints(
   let failed = 0;
 
   for (let i = 0; i < ranks.length; i++) {
-    const report = reports[ranks[i] - 1];
+    const rank = ranks[i];
+    const report = reports[rank - 1];
+    const amount = opts.amounts?.get(rank) ?? defaultAmount;
     const wallet = wallets[i % wallets.length];
     console.log(
       chalk.bold.white(
-        `\n── selector ${i + 1}/${ranks.length}: ${report.selector} ${report.signature} ──`
+        `\n── selector ${i + 1}/${ranks.length}: ${report.selector} ${report.signature} · ${amount} NFT(s) ──`
       )
     );
     if (!report.buildable) {
@@ -475,6 +479,7 @@ export async function runSelectedMints(
     console.log(`  recipient : ${plan.to}`);
     console.log(`  from      : ${wallet.address}`);
     console.log(`  value     : ${formatNative(plan.value, chain.chainId)} ${chain.nativeSymbol}`);
+    console.log(`  quantity  : ${amount}`);
     console.log(`  selector  : ${plan.selector}`);
     console.log(`  gasLimit  : ${plan.gas.gasLimit.toString()}`);
     const ok =

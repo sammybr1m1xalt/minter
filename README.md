@@ -872,8 +872,8 @@ candidate and its evidence rather than have one chosen for you.
 ### All mint selectors (`--mints`)
 
     minter --mints <contract|link|site-url> [--chain key] [--select N,M|N-M|all]
-            [--at <time> [--at-grace ms]] [--watch-phase N [--watch-timeout ms]]
-            [--wallets all|N|1,3] [--rbf] [--yes]
+            [--quantity N|1:2,3:4] [--at <time> [--at-grace ms]]
+            [--watch-phase N [--watch-timeout ms]] [--wallets all|N|1,3] [--rbf] [--yes]
 
 Reports **every** mint-looking function on the contract instead of collapsing
 to one: selector, signature, what it needs (`public-shaped`, `needs merkle
@@ -902,6 +902,14 @@ ISO 8601, unix seconds/ms, and the compact full date `26:12:18:18:30` (or
 each selector is re-probed immediately before firing; if it is still closed the
 tool retries for `--at-grace` ms (default 120s) and then reports that selector
 as failed and moves on. `--watch-phase` and `--at` can be combined.
+
+`--quantity` (aliases `-q`, `--amount`) controls how many NFTs each selected
+selector requests: `3` applies to all of them, while `1:2,3:4` sets a quantity
+per **rank number** from the table (unlisted ranks stay at 1). Invalid ranks and
+non-positive/oversized quantities are refused before anything is sent. The
+price column is probed with the global number, so a per-rank override does not
+change the displayed price — the broadcast uses the override. The wizard passes
+its own quantity to this selector path.
 
 Pick ranks with `--select 1,3` / `1-3` / `all`, or at the TTY prompt. Each chosen
 selector is screened and built as its own plan, then broadcast **serially** with

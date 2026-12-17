@@ -462,6 +462,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
             log.field("rbf", String(enabled));
           }
           const code = await runSelectedMints(selectorReports, ranks, nftInput, chainProfile, {
+            amount: BigInt(quantity),
             yes: false,
             rbf: rbfOpts.enabled ? rbfOpts : undefined,
             rpc: rpcUrls,

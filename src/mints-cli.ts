@@ -13,10 +13,42 @@ import {
 } from "./mint-inspect";
 import type { RbfOptions } from "./rbf";
 
+/**
+ * `--quantity` is either one number for every selected selector, or
+ * `rank:qty` pairs keyed by the ranks printed in the selector table.
+ */
+export function parseQuantitySpec(
+  spec: string | null,
+  ranks: number[]
+): { defaultAmount: bigint; perRank: Map<number, bigint> } {
+  const perRank = new Map<number, bigint>();
+  if (!spec || !spec.trim()) return { defaultAmount: 1n, perRank };
+  const s = spec.trim();
+  const validQty = (n: number): boolean => Number.isSafeInteger(n) && n >= 1 && n <= 10_000;
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    if (!validQty(n)) throw new Error(`invalid --quantity "${spec}": use 1..10000 or 1:2,3:4`);
+    return { defaultAmount: BigInt(n), perRank };
+  }
+  for (const part of s.split(",")) {
+    const m = part.trim().match(/^(\d+):(\d+)$/);
+    if (!m) throw new Error(`invalid --quantity "${spec}": use N or 1:2,3:4`);
+    const rank = Number(m[1]);
+    const qty = Number(m[2]);
+    if (!ranks.includes(rank)) {
+      throw new Error(`--quantity rank ${rank} is not among selected selectors (${ranks.join(",")})`);
+    }
+    if (!validQty(qty)) throw new Error(`--quantity for rank ${rank} must be 1..10000`);
+    perRank.set(rank, BigInt(qty));
+  }
+  return { defaultAmount: 1n, perRank };
+}
+
 interface MintsArgs {
   target: string | null;
   chain: string | null;
   select: string | null;
+  quantity: string | null;
   at: string | null;
   atGraceMs: number;
   watchPhase: number | null;
@@ -29,7 +61,7 @@ interface MintsArgs {
 
 function parseMintsArgs(args: string[]): MintsArgs {
   const out: MintsArgs = {
-    target: null, chain: null, select: null, at: null, atGraceMs: 120_000,
+    target: null, chain: null, select: null, quantity: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
     wallets: null, rpc: [], rbf: false, yes: false,
   };
@@ -43,6 +75,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     if (a === "--chain") out.chain = value(a).toLowerCase();
     else if (a === "--rpc") out.rpc.push(value(a));
     else if (a === "--select") out.select = value(a);
+    else if (a === "--quantity" || a === "-q" || a === "--amount") out.quantity = value(a);
     else if (a === "--at") out.at = value(a);
     else if (a === "--at-grace") {
       const ms = Number(value(a));
@@ -101,9 +134,12 @@ export async function runMintsCli(args: string[]): Promise<number> {
   const from = wallets[0].address;
 
   console.log(chalk.gray(`\nInspecting ${contract} on ${chain.name} as ${from}…`));
+  const numericQty =
+    opts.quantity && /^\d+$/.test(opts.quantity.trim()) ? BigInt(opts.quantity.trim()) : 1n;
   const reports = await inspectMintSelectors(contract, chain, from, {
     apiKey: process.env.ETHERSCAN_API_KEY,
     rpc: opts.rpc,
+    amount: numericQty,
   });
   if (!reports.length) {
     console.log(chalk.yellow("\nNo mint-looking selectors found (no verified ABI and no known selector answered). Nothing was sent."));
@@ -121,6 +157,22 @@ export async function runMintsCli(args: string[]): Promise<number> {
   if (!ranks.length) {
     console.log(chalk.gray("\nNo selectors selected. Nothing was sent."));
     return 0;
+  }
+
+  let quantities: { defaultAmount: bigint; perRank: Map<number, bigint> };
+  try {
+    quantities = parseQuantitySpec(opts.quantity, ranks);
+  } catch (e: any) {
+    console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`));
+    return 2;
+  }
+  if (quantities.perRank.size) {
+    console.log(
+      chalk.gray(
+        `  quantities: ${[...quantities.perRank].map(([r, q]) => `#${r}=${q}`).join(", ")}` +
+          ` (others ${quantities.defaultAmount})`
+      )
+    );
   }
 
   let atMs: number | undefined;
@@ -166,6 +218,8 @@ export async function runMintsCli(args: string[]): Promise<number> {
     yes: opts.yes,
     rbf,
     rpc: opts.rpc,
+    amount: quantities.defaultAmount,
+    amounts: quantities.perRank,
     atMs,
     atGraceMs: opts.atGraceMs,
   });
