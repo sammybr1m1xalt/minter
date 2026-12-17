@@ -320,7 +320,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   // Site auth belongs to custom-site targets. A bare contract is probed on-chain
   // only; its proof must already be available (from --proof or a previous site
   // resolution) before a gated selector can be scheduled.
-  const authUrl = siteUrl ?? opts.site ?? undefined;
+  let authUrl = siteUrl ?? opts.site ?? undefined;
   let authProfile: SiteAuthProfile | null = null;
   if (authUrl) {
     console.log(chalk.gray(`\n  Custom site: ${authUrl}`));
@@ -500,6 +500,29 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
           // point where we know a gated selector was chosen, so the browser
           // fallback is automatic rather than dependent on an earlier answer.
           let proofErr = proofRequirementError(selectorReports, ranks, siteProof, siteSignature);
+          // A raw contract target has no site attached. Ask for it right here —
+          // only when a gated selector was actually chosen — then probe it for
+          // proof just like a site entered at the top of the wizard.
+          if (proofErr && !authUrl && process.stdin.isTTY) {
+            console.log(chalk.gray(`\n  ${proofErr}`));
+            const typed = (
+              await askText("Mint site URL for proof? (blank = cancel): ", "")
+            ).trim();
+            if (typed) {
+              authUrl = typed;
+              console.log(chalk.gray(`  Probing ${authUrl}…`));
+              authProfile = await probeSiteAuth(authUrl, 12_000);
+              if (authProfile) {
+                console.log(
+                  chalk.gray(
+                    `  Auth mechanism: ${authProfile.kind} — ${authProfile.evidence.join(" · ")}`
+                  )
+                );
+              } else {
+                console.log(chalk.yellow("  ⚠ Could not read the site over HTTP."));
+              }
+            }
+          }
           if (proofErr && authUrl) {
             console.log(chalk.gray(`\n  ${proofErr}`));
             console.log(chalk.gray(`  Fetching proof from the attached site (${authUrl})…`));

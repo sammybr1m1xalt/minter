@@ -303,6 +303,26 @@ export async function runMintsCli(args: string[]): Promise<number> {
   // A gated selector needs its proof/signature BEFORE any scheduling wait. If
   // a site is attached, acquire it now that we know a gated selector was picked.
   let proofErr = proofRequirementError(reports, ranks, proof, signature);
+  // A bare contract has no site attached — ask for one NOW, only because a
+  // gated selector was picked, then probe it the same way as a site target.
+  if (proofErr && !siteUrl && process.stdin.isTTY) {
+    console.log(chalk.gray(`\n  ${proofErr}`));
+    const typed = (await askText("Mint site URL for proof? (blank = cancel): ", "")).trim();
+    if (typed) {
+      siteUrl = typed;
+      console.log(chalk.gray(`  Probing ${siteUrl}…`));
+      siteProfile = await probeSiteAuth(siteUrl, 12_000);
+      if (siteProfile) {
+        console.log(
+          chalk.gray(
+            `  Auth mechanism: ${siteProfile.kind} — ${siteProfile.evidence.join(" · ")}`
+          )
+        );
+      } else {
+        console.log(chalk.yellow("  ⚠ Could not read the site over HTTP."));
+      }
+    }
+  }
   if (proofErr && siteUrl) {
     console.log(chalk.gray(`\n  ${proofErr}`));
     console.log(chalk.gray(`  Fetching proof from the attached site (${siteUrl})…`));

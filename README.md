@@ -1010,8 +1010,11 @@ In both the wizard and `--mints`, the site probe at target time is **read-only**
 you select a gated selector, the tool acquires proof automatically: SIWE login
 for SIWE sites (with a confirmation), or the headless-browser shim for
 injected-only sites. If that yields no proof, the run is cancelled before any
-scheduling wait. A bare contract target still cannot be auto-matched to a site:
-pass the site URL as the target (or via `--site`), or supply `--proof` yourself.
+scheduling wait. A bare contract target still cannot be auto-matched to a site,
+but an interactive run is now asked **at that moment** for the mint site URL
+(blank cancels). Entering it there runs the exact same probe → SIWE/browser →
+proof flow as if the site had been the target from the start. Headless runs can
+use `--site <url>` or `--proof` instead of the prompt.
 
 ### Hot contracts (`--hot`)
 
