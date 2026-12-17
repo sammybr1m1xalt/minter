@@ -872,7 +872,7 @@ candidate and its evidence rather than have one chosen for you.
 ### All mint selectors (`--mints`)
 
     minter --mints <contract|link|site-url> [--chain key] [--select N,M|N-M|all]
-            [--wallets all|N|1,3] [--rbf] [--yes]
+            [--watch-phase N [--watch-timeout ms]] [--wallets all|N|1,3] [--rbf] [--yes]
 
 Reports **every** mint-looking function on the contract instead of collapsing
 to one: selector, signature, what it needs (`public-shaped`, `needs merkle
@@ -883,6 +883,15 @@ selectors the tool probes with a dummy value: "LIVE (needs your proof/signature)
 means the stage is open and only your proof is missing, while "NOT ACTIVE (opens
 later)" means it is gated by time. This is a read-only probe — no proof is ever
 fabricated and nothing is broadcast.
+
+An `Opens:` line reads whatever timing the contract actually exposes: timestamp
+getters (`startTime`, `publicSaleStart`, `mintEndedAt`, …) are decoded to dates,
+and a `phase()`/`stage()` getter is read as its current value. Many contracts
+have **no start timestamp at all** — the owner flips a phase enum — in which
+case the line says so rather than inventing a time. For those,
+`--watch-phase N` polls `phase()` (read-only, 2s interval, 1h default timeout)
+and continues only once it reaches N, so you can schedule on a condition
+instead of a clock. `--watch-timeout <ms>` overrides the budget.
 
 Pick ranks with `--select 1,3` / `1-3` / `all`, or at the TTY prompt. Each chosen
 selector is screened and built as its own plan, then broadcast **serially** with

@@ -31,6 +31,8 @@ export interface SelectorReport {
   status: string;
   /** Stage liveness, including for selectors whose proof we cannot supply. */
   stage: string;
+  /** On-chain start times / phase value, or why none exists. */
+  opens: string;
   detail: string;
   price: string;
   exists: boolean;
@@ -81,6 +83,99 @@ function classifyCandidate(c: AbiMintCandidate): string {
 }
 
 /**
+ * Read whatever timing the contract actually exposes. Many contracts have no
+ * start timestamp at all — an owner flips a phase enum — so the honest answer
+ * may be "owner-controlled, no on-chain time".
+ */
+async function readOpensInfo(
+  address: string,
+  provider: JsonRpcProvider,
+  abi: any[]
+): Promise<string> {
+  if (!abi.length) return "no verified ABI — timing unknown";
+  const iface = new Interface(abi);
+  const parts: string[] = [];
+  const viewFns = iface.fragments.filter(
+    (f) =>
+      f.type === "function" &&
+      ((f as any).stateMutability === "view" || (f as any).stateMutability === "pure") &&
+      f.inputs.length === 0
+  ) as any[];
+
+  for (const g of viewFns.filter((f) =>
+    /^uint/.test(f.outputs?.[0]?.type ?? "") &&
+    /start|open|begin|sale|time|at$/i.test(f.name) &&
+    !/ended|reveal|firstrequest|owner|callback|cooldown|delay/i.test(f.name)
+  ).slice(0, 8)) {
+    try {
+      const raw = await provider.call({ to: address, data: iface.encodeFunctionData(g.name, []) });
+      const v = iface.decodeFunctionResult(g.name, raw)[0];
+      if (typeof v !== "bigint") continue;
+      const n = Number(v);
+      parts.push(
+        n === 0
+          ? `${g.name}: not set`
+          : n > 1_000_000_000 && n < 10_000_000_000
+            ? `${g.name}: ${new Date(n * 1000).toISOString()}`
+            : `${g.name}: ${n}`
+      );
+    } catch {
+      // A getter that exists but reverts says nothing about timing.
+    }
+  }
+  for (const g of viewFns.filter((f) =>
+    /^(phase|currentPhase|stage|currentStage|salePhase|saleState|state)$/i.test(f.name)
+  ).slice(0, 2)) {
+    try {
+      const raw = await provider.call({ to: address, data: iface.encodeFunctionData(g.name, []) });
+      const v = iface.decodeFunctionResult(g.name, raw)[0];
+      parts.push(`${g.name}: ${typeof v === "bigint" ? v.toString() : v}`);
+    } catch {
+      // Ignore unreadable phase getters.
+    }
+  }
+  return parts.length ? parts.join(" · ") : "no on-chain start time (phase may be owner-controlled)";
+}
+
+/** Poll a `phase()`-style getter until it reaches `target`. Read-only. */
+export async function waitForPhase(
+  address: string,
+  chain: ChainProfile,
+  target: number,
+  opts: { rpc?: string[]; timeoutMs?: number; intervalMs?: number } = {}
+): Promise<boolean> {
+  const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
+  if (!urls.length) throw new Error("no RPC configured for the watch");
+  const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  const iface = new Interface(["function phase() view returns (uint8)"]);
+  const data = iface.encodeFunctionData("phase", []);
+  const deadline = Date.now() + (opts.timeoutMs ?? 3_600_000);
+  const interval = opts.intervalMs ?? 2000;
+  try {
+    for (;;) {
+      try {
+        const raw = await provider.call({ to: address, data });
+        const value = Number(iface.decodeFunctionResult("phase", raw)[0]);
+        if (value === target) {
+          console.log(chalk.green(`  ✓ phase() is now ${target} — proceeding.`));
+          return true;
+        }
+        console.log(chalk.gray(`  … waiting: phase() = ${value}, want ${target}`));
+      } catch (e: any) {
+        console.log(chalk.gray(`  … phase() unreadable (${e?.shortMessage ?? e?.message ?? e})`));
+      }
+      if (Date.now() >= deadline) {
+        console.log(chalk.yellow("  ⚠ phase watch timed out — nothing was sent."));
+        return false;
+      }
+      await new Promise((r) => setTimeout(r, interval));
+    }
+  } finally {
+    provider.destroy();
+  }
+}
+
+/**
  * Enumerate and probe all mint-looking selectors. `from` is the wallet used
  * for the read-only eth_call simulation; nothing is broadcast here.
  */
@@ -117,6 +212,7 @@ export async function inspectMintSelectors(
       ? await readPriceFromAbi(address, provider, abi, amount)
       : await detectPrice(address, provider, amount).catch(() => null);
     const price = priceInfo?.price ?? 0n;
+    const opens = await readOpensInfo(address, provider, abi);
 
     const reports: SelectorReport[] = [];
     for (const { candidate, ms } of entries.slice(0, MAX_SELECTORS)) {
@@ -136,26 +232,49 @@ export async function inspectMintSelectors(
           signature: "0x" + "00".repeat(65),
         });
         if (dummy.ok) {
-          const probe = await probeAbiCandidate(
-            address, provider, candidate, dummy.args ?? [], from, price
-          );
-          if (probe.wouldSucceed) stage = "LIVE (dummy proof passed — verify)";
-          else if (probe.exists) {
-            const pattern = classifyRevert(probe.error);
-            stage =
-              pattern?.label === "wallet not eligible" ||
-              pattern?.label === "signature invalid or expired"
-                ? "LIVE (needs your proof/signature)"
-                : pattern?.label === "sale not active" || pattern?.label === "sale has not started"
-                  ? "NOT ACTIVE (opens later)"
-                  : pattern?.label === "sale has ended"
-                    ? "ENDED"
-                    : "GATED";
+          // Decode the custom error from the ABI, not just ethers' generic
+          // "unknown custom error" text — NotOnAllowlist() means the stage is
+          // live and only the proof is missing, WrongPhase() means it is not.
+          const iface = new Interface([
+            ...(abi.length ? abi : []),
+            `function ${candidate.signature}${candidate.payable ? " payable" : ""}`,
+          ]);
+          const callData = iface.encodeFunctionData(candidate.signature, dummy.args ?? []);
+          try {
+            await provider.call({ to: address, from, data: callData, value: price });
+            stage = "LIVE (dummy proof passed — verify)";
+          } catch (e: any) {
+            const raw = e?.data ?? e?.info?.error?.data ?? e?.error?.data;
+            let errorName = "";
+            try {
+              errorName = iface.parseError(raw)?.name ?? "";
+            } catch {
+              // Older ABI or an error the interface does not know.
+            }
+            const text = `${errorName} ${e?.reason ?? e?.shortMessage ?? ""}`;
+            if (/notonallowlist|invalidmerkle|noteligible|invalidproof/i.test(text)) {
+              stage = "LIVE (needs your proof/signature)";
+            } else if (/wrongphase|notactive|notstarted|closed/i.test(text)) {
+              stage = "NOT ACTIVE (wrong phase)";
+            } else {
+              const pattern = classifyRevert(text);
+              stage =
+                pattern?.label === "wallet not eligible" ||
+                pattern?.label === "signature invalid or expired"
+                  ? "LIVE (needs your proof/signature)"
+                  : pattern?.label === "sale not active" || pattern?.label === "sale has not started"
+                    ? "NOT ACTIVE (opens later)"
+                    : pattern?.label === "sale has ended"
+                      ? "ENDED"
+                      : errorName
+                        ? `GATED (${errorName})`
+                        : "GATED";
+            }
           }
         }
         reports.push({
           rank: 0, selector: candidate.selector, signature: candidate.signature, cls,
-          status: "GATED", stage, detail: synth.reason ?? "cannot build calldata",
+          status: "GATED", stage, opens, detail: synth.reason ?? "cannot build calldata",
           price: formatNative(price, chain.chainId), exists: true, buildable: false,
           candidate, mintSelector: ms,
         });
@@ -179,6 +298,7 @@ export async function inspectMintSelectors(
         rank: 0, selector: candidate.selector, signature: candidate.signature, cls,
         status,
         stage: status === "ACTIVE" ? "LIVE (simulated)" : status,
+        opens,
         detail, price: formatNative(price, chain.chainId),
         exists: probe.exists || abi.length > 0,
         buildable: ms != null,
@@ -210,6 +330,7 @@ export function printSelectorTable(reports: SelectorReport[], chain: ChainProfil
         `${clip(r.stage, 32).padEnd(32)} | ${r.price} | ${clip(r.detail, 50)}`
     );
   }
+  console.log(chalk.gray(`  Opens: ${reports[0]?.opens ?? "unknown"}`));
   console.log(
     chalk.gray(
       "  Status is a READ-ONLY simulation from this wallet, not a promise: 'not active' can open later; " +

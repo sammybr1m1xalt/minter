@@ -7,7 +7,7 @@ import { parseTarget, resolveTarget } from "./target-resolver";
 import { loadHotWallets } from "./hot-cli";
 import { askYesNo } from "./prompt";
 import {
-  inspectMintSelectors, printSelectorTable, selectSelectorRanks, runSelectedMints,
+  inspectMintSelectors, printSelectorTable, selectSelectorRanks, runSelectedMints, waitForPhase,
 } from "./mint-inspect";
 import type { RbfOptions } from "./rbf";
 
@@ -15,6 +15,8 @@ interface MintsArgs {
   target: string | null;
   chain: string | null;
   select: string | null;
+  watchPhase: number | null;
+  watchTimeoutMs: number;
   wallets: string | null;
   rpc: string[];
   rbf: boolean;
@@ -23,7 +25,8 @@ interface MintsArgs {
 
 function parseMintsArgs(args: string[]): MintsArgs {
   const out: MintsArgs = {
-    target: null, chain: null, select: null, wallets: null, rpc: [], rbf: false, yes: false,
+    target: null, chain: null, select: null, watchPhase: null, watchTimeoutMs: 3_600_000,
+    wallets: null, rpc: [], rbf: false, yes: false,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -35,7 +38,15 @@ function parseMintsArgs(args: string[]): MintsArgs {
     if (a === "--chain") out.chain = value(a).toLowerCase();
     else if (a === "--rpc") out.rpc.push(value(a));
     else if (a === "--select") out.select = value(a);
-    else if (a === "--wallets" || a === "-w") out.wallets = value(a);
+    else if (a === "--watch-phase") {
+      const n = Number(value(a));
+      if (!Number.isInteger(n) || n < 0) throw new Error("--watch-phase must be a non-negative integer.");
+      out.watchPhase = n;
+    } else if (a === "--watch-timeout") {
+      const ms = Number(value(a));
+      if (!Number.isFinite(ms) || ms < 1000) throw new Error("--watch-timeout must be at least 1000 ms.");
+      out.watchTimeoutMs = ms;
+    } else if (a === "--wallets" || a === "-w") out.wallets = value(a);
     else if (a === "--rbf") out.rbf = true;
     else if (a === "--yes" || a === "-y") out.yes = true;
     else if (a.startsWith("-")) throw new Error(`Unknown --mints option: ${a}`);
@@ -100,6 +111,17 @@ export async function runMintsCli(args: string[]): Promise<number> {
   if (!ranks.length) {
     console.log(chalk.gray("\nNo selectors selected. Nothing was sent."));
     return 0;
+  }
+
+  // A contract with an owner-controlled phase has no start timestamp to
+  // schedule against: watch the getter and fire when it reaches the chosen
+  // phase instead.
+  if (opts.watchPhase !== null) {
+    const ready = await waitForPhase(contract, chain, opts.watchPhase, {
+      rpc: opts.rpc,
+      timeoutMs: opts.watchTimeoutMs,
+    });
+    if (!ready) return 2;
   }
 
   const rbfEnabled =
