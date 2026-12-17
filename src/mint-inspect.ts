@@ -266,7 +266,7 @@ export async function selectorIsLive(
   chain: ChainProfile,
   from: string,
   report: SelectorReport,
-  opts: { rpc?: string[]; amount?: bigint } = {}
+  opts: { rpc?: string[]; amount?: bigint; proof?: string[]; signature?: string } = {}
 ): Promise<{ live: boolean; reason: string }> {
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
   if (!urls.length) return { live: false, reason: "no RPC" };
@@ -276,6 +276,8 @@ export async function selectorIsLive(
       to: from,
       amount: opts.amount ?? 1n,
       tokenId: 0n,
+      proof: opts.proof,
+      signature: opts.signature,
     });
     if (!synth.ok) return { live: false, reason: synth.reason ?? "cannot build calldata" };
     const probe = await probeAbiCandidate(
@@ -297,7 +299,10 @@ export async function inspectMintSelectors(
   address: string,
   chain: ChainProfile,
   from: string,
-  opts: { apiKey?: string; rpc?: string[]; amount?: bigint; timeoutMs?: number } = {}
+  opts: {
+    apiKey?: string; rpc?: string[]; amount?: bigint; timeoutMs?: number;
+    proof?: string[]; signature?: string;
+  } = {}
 ): Promise<SelectorReport[]> {
   const amount = opts.amount ?? 1n;
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
@@ -332,7 +337,9 @@ export async function inspectMintSelectors(
     const reports: SelectorReport[] = [];
     for (const { candidate, ms } of entries.slice(0, MAX_SELECTORS)) {
       const cls = classifyCandidate(candidate);
-      const synth = synthFromAbi(candidate, { to: from, amount, tokenId: 0n });
+      const synth = synthFromAbi(candidate, {
+        to: from, amount, tokenId: 0n, proof: opts.proof, signature: opts.signature,
+      });
       if (!synth.ok) {
         // The ABI says the function exists; we cannot supply its real proof.
         // A READ-ONLY probe with a dummy proof tells us whether the stage is
@@ -343,8 +350,8 @@ export async function inspectMintSelectors(
           to: from,
           amount,
           tokenId: 0n,
-          proof: ["0x" + "00".repeat(32)],
-          signature: "0x" + "00".repeat(65),
+          proof: opts.proof ?? ["0x" + "00".repeat(32)],
+          signature: opts.signature ?? "0x" + "00".repeat(65),
         });
         if (dummy.ok) {
           // Decode the custom error from the ABI, not just ethers' generic
@@ -504,6 +511,9 @@ export async function runSelectedMints(
     /** NFTs per selector (default 1) and per-rank overrides. */
     amount?: bigint;
     amounts?: Map<number, bigint>;
+    /** Off-chain mint data, supplied by the operator or discovered from a site. */
+    proof?: string[];
+    signature?: string;
     wallets?: string | null;
     yes?: boolean;
     rbf?: RbfOptions;
@@ -567,6 +577,8 @@ export async function runSelectedMints(
       plan = await buildGenericMintTx(address, buildProvider, wallet.address, amount, {
         forceSelector: report.selector,
         extraSelectors,
+        proof: opts.proof,
+        signature: opts.signature,
       });
       buildProvider.destroy();
       if (plan && isPlanBroadcastable(plan)) break;

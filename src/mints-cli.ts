@@ -117,11 +117,35 @@ export async function adjustQuantities(
   return out;
 }
 
+/** Off-chain mint data. Never fabricated — only what the operator supplies. */
+export function parseProof(spec: string | null): string[] | undefined {
+  if (!spec || !spec.trim()) return undefined;
+  const parts = spec.split(",").map((p) => p.trim()).filter(Boolean);
+  if (!parts.length) return undefined;
+  for (const p of parts) {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(p)) {
+      throw new Error(`--proof expects comma-separated bytes32 values (0x + 64 hex), got "${p}"`);
+    }
+  }
+  return parts;
+}
+
+export function parseSignature(spec: string | null): string | undefined {
+  if (!spec || !spec.trim()) return undefined;
+  const s = spec.trim();
+  if (!/^0x[0-9a-fA-F]{128}$|^0x[0-9a-fA-F]{130}$/.test(s)) {
+    throw new Error("--signature expects 0x + 64 or 65 bytes of hex");
+  }
+  return s;
+}
+
 interface MintsArgs {
   target: string | null;
   chain: string | null;
   select: string | null;
   quantity: string | null;
+  proof: string | null;
+  signature: string | null;
   at: string | null;
   atGraceMs: number;
   watchPhase: number | null;
@@ -134,7 +158,8 @@ interface MintsArgs {
 
 function parseMintsArgs(args: string[]): MintsArgs {
   const out: MintsArgs = {
-    target: null, chain: null, select: null, quantity: null, at: null, atGraceMs: 120_000,
+    target: null, chain: null, select: null, quantity: null,
+    proof: null, signature: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
     wallets: null, rpc: [], rbf: false, yes: false,
   };
@@ -149,6 +174,8 @@ function parseMintsArgs(args: string[]): MintsArgs {
     else if (a === "--rpc") out.rpc.push(value(a));
     else if (a === "--select") out.select = value(a);
     else if (a === "--quantity" || a === "-q" || a === "--amount") out.quantity = value(a);
+    else if (a === "--proof") out.proof = value(a);
+    else if (a === "--signature") out.signature = value(a);
     else if (a === "--at") out.at = value(a);
     else if (a === "--at-grace") {
       const ms = Number(value(a));
@@ -174,6 +201,15 @@ function parseMintsArgs(args: string[]): MintsArgs {
 
 export async function runMintsCli(args: string[]): Promise<number> {
   const opts = parseMintsArgs(args);
+  let proof: string[] | undefined;
+  let signature: string | undefined;
+  try {
+    proof = parseProof(opts.proof);
+    signature = parseSignature(opts.signature);
+  } catch (e: any) {
+    console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`));
+    return 2;
+  }
   if (!opts.target) {
     console.error(chalk.red("\n❌ Pass a contract address, a known-platform link, or a custom mint site URL.\n"));
     return 2;
@@ -213,6 +249,8 @@ export async function runMintsCli(args: string[]): Promise<number> {
     apiKey: process.env.ETHERSCAN_API_KEY,
     rpc: opts.rpc,
     amount: numericQty,
+    proof,
+    signature,
   });
   if (!reports.length) {
     console.log(chalk.yellow("\nNo mint-looking selectors found (no verified ABI and no known selector answered). Nothing was sent."));
@@ -300,6 +338,8 @@ export async function runMintsCli(args: string[]): Promise<number> {
     rpc: opts.rpc,
     amount: quantities.defaultAmount,
     amounts: quantities.perRank,
+    proof,
+    signature,
     atMs,
     atGraceMs: opts.atGraceMs,
   });
