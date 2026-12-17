@@ -7,6 +7,7 @@ import { resolveChain } from "./chains";
 import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { makeSiteProofRetry, type ProofRetry } from "./site-proof-retry";
+import { formatProofFailure, type ProofTraceEntry } from "./proof-diagnostics";
 import { parseTarget, resolveTarget } from "./target-resolver";
 import { loadHotWallets } from "./hot-cli";
 import { askText, askYesNo } from "./prompt";
@@ -212,6 +213,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
 
 export async function runMintsCli(args: string[]): Promise<number> {
   const opts = parseMintsArgs(args);
+  const proofTrace: ProofTraceEntry[] = [];
   let proof: string[] | undefined;
   let signature: string | undefined;
   try {
@@ -241,6 +243,12 @@ export async function runMintsCli(args: string[]): Promise<number> {
     }
     contract = resolved.contract;
     chainKey = resolved.chainKey;
+    proofTrace.push({
+      label: "Target",
+      detail: siteUrl
+        ? `custom site ${siteUrl} → contract ${contract}`
+        : `bare contract ${contract} — no site URL attached`,
+    });
   } catch (e: any) {
     console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`));
     return 2;
@@ -265,10 +273,15 @@ export async function runMintsCli(args: string[]): Promise<number> {
     siteProfile = await probeSiteAuth(siteUrl, 12_000);
     if (!siteProfile) {
       console.log(chalk.yellow("    ⚠ Could not read the site over HTTP."));
+      proofTrace.push({ label: "Site probe", detail: "could not read the page or bundles over HTTP" });
     } else {
       console.log(
         chalk.gray(`    Auth mechanism: ${siteProfile.kind} — ${siteProfile.evidence.join(" · ")}`)
       );
+      proofTrace.push({
+        label: "Site probe",
+        detail: `${siteProfile.kind} — ${siteProfile.evidence.join(" · ")}`,
+      });
     }
     console.log(chalk.gray("    Proof will be fetched automatically if you select a gated selector."));
   }
@@ -337,16 +350,30 @@ export async function runMintsCli(args: string[]): Promise<number> {
           chainId: chain.chainId,
         });
         console.log(chalk.gray(`  ${r.note}`));
+        proofTrace.push({
+          label: "SIWE login",
+          detail: `${r.note}${r.proof?.length ? ` · ${r.proof.length} proof value(s)` : ""}`,
+        });
         proof = r.proof;
         signature = r.signature;
+      } else {
+        proofTrace.push({ label: "SIWE login", detail: "not authorised — no signature was made" });
       }
     } else if (!findBrowserExecutable()) {
       console.log(chalk.yellow(`  ⚠ ${browserInstallHint()}`));
+      proofTrace.push({ label: "Browser simulation", detail: browserInstallHint() });
     } else {
       const r = await probeInjectedSite(siteUrl, new Wallet(wallets[0].key), {
         chainId: chain.chainId,
       });
       if (r) console.log(chalk.gray(`  ${r.note}`));
+      proofTrace.push({
+        label: "Browser simulation",
+        detail: r
+          ? `${r.note}${r.clickAttempted ? " · connect control clicked" : " · no connect control clicked"}` +
+            (r.observed.length ? ` · responses: ${r.observed.join(", ")}` : "")
+          : "browser probe returned no result",
+      });
       proof = r?.proof;
       signature = r?.signature;
     }
@@ -381,7 +408,21 @@ export async function runMintsCli(args: string[]): Promise<number> {
     }
   }
   if (proofErr) {
-    console.error(chalk.red(`\n❌ ${proofErr}\nNothing was scheduled or sent.\n`));
+    proofTrace.push({
+      label: "--proof / --signature",
+      detail: `not supplied${proof?.length ? ` (proof has ${proof.length} value(s))` : ""}`,
+    });
+    const report = reports[ranks[0] - 1];
+    console.error(
+      chalk.red(
+        `\n❌ ${formatProofFailure(proofErr, proofTrace, {
+          siteUrl,
+          wallet: from,
+          limits: report?.limits,
+          scheduled: !!opts.at || opts.watchPhase !== null,
+        })}\n\nNothing was scheduled or sent.\n`
+      )
+    );
     return 2;
   }
 

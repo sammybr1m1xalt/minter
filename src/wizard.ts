@@ -77,6 +77,7 @@ import { adjustQuantities } from "./mints-cli";
 import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { makeSiteProofRetry, type ProofRetry } from "./site-proof-retry";
+import { formatProofFailure, type ProofTraceEntry } from "./proof-diagnostics";
 import { waitForMintTime } from "./timer";
 import { parseWhen } from "./schedule";
 import { parsePriceSpec } from "./price-protection";
@@ -321,24 +322,35 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   // user opted in, and anything a browser-only site needs is reported honestly.
   let siteProof: string[] | undefined;
   let siteSignature: string | undefined;
+  const proofTrace: ProofTraceEntry[] = [];
   // Site auth belongs to custom-site targets. A bare contract is probed on-chain
   // only; its proof must already be available (from --proof or a previous site
   // resolution) before a gated selector can be scheduled.
   let authUrl = siteUrl ?? opts.site ?? undefined;
   let authProfile: SiteAuthProfile | null = null;
+  proofTrace.push({
+    label: "Target",
+    detail: authUrl ? `custom site ${authUrl} → contract ${nftInput}` : `bare contract ${nftInput} — no site attached`,
+  });
   if (authUrl) {
     console.log(chalk.gray(`\n  Custom site: ${authUrl}`));
     authProfile = await probeSiteAuth(authUrl, 12_000);
     if (!authProfile) {
       console.log(chalk.yellow("    ⚠ Could not read the site over HTTP."));
+      proofTrace.push({ label: "Site probe", detail: "could not read the page or bundles over HTTP" });
     } else {
       console.log(chalk.gray(`    Auth mechanism: ${authProfile.kind} — ${authProfile.evidence.join(" · ")}`));
+      proofTrace.push({
+        label: "Site probe",
+        detail: `${authProfile.kind} — ${authProfile.evidence.join(" · ")}`,
+      });
     }
     if (simulateLogin || opts.siteAuth || opts.siteBrowser) {
       // The operator chose login at target time (or forced it with a flag), so
       // acquire proof now, before any selector probing.
       if (!authProfile) {
         console.log(chalk.yellow("    ⚠ Cannot simulate login — site could not be read."));
+        proofTrace.push({ label: "Login attempt", detail: "skipped — site could not be read" });
       } else if (authProfile.kind === "siwe") {
         const consent =
           opts.siteAuth === true ||
@@ -349,16 +361,30 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
             chainId: chainProfile.chainId,
           });
           console.log(chalk.gray(`    ${r.note}`));
+          proofTrace.push({
+            label: "SIWE login",
+            detail: `${r.note}${r.proof?.length ? ` · ${r.proof.length} proof value(s)` : ""}`,
+          });
           siteProof = r.proof;
           siteSignature = r.signature;
+        } else {
+          proofTrace.push({ label: "SIWE login", detail: "not authorised — no signature was made" });
         }
       } else if (!findBrowserExecutable()) {
         console.log(chalk.yellow(`    ⚠ ${browserInstallHint()}`));
+        proofTrace.push({ label: "Browser simulation", detail: browserInstallHint() });
       } else {
         const r = await probeInjectedSite(authUrl, wallets[0], {
           chainId: chainProfile.chainId,
         });
         if (r) console.log(chalk.gray(`    ${r.note}`));
+        proofTrace.push({
+          label: "Browser simulation",
+          detail: r
+            ? `${r.note}${r.clickAttempted ? " · connect control clicked" : " · no connect control clicked"}` +
+              (r.observed.length ? ` · responses: ${r.observed.join(", ")}` : "")
+            : "browser probe returned no result",
+        });
         siteProof = r?.proof;
         siteSignature = r?.signature;
       }
@@ -366,6 +392,10 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
       console.log(
         chalk.gray("    Proof will be fetched automatically if you target a gated selector.")
       );
+      proofTrace.push({
+        label: "Login attempt",
+        detail: "not requested at target time — deferred until a gated selector is picked",
+      });
     }
   }
 
@@ -541,6 +571,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
             ).trim();
             if (typed) {
               authUrl = typed;
+              proofTrace.push({ label: "Site URL", detail: `entered at selector time: ${authUrl}` });
               console.log(chalk.gray(`  Probing ${authUrl}…`));
               authProfile = await probeSiteAuth(authUrl, 12_000);
               if (authProfile) {
@@ -549,9 +580,19 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
                     `  Auth mechanism: ${authProfile.kind} — ${authProfile.evidence.join(" · ")}`
                   )
                 );
+                proofTrace.push({
+                  label: "Site probe",
+                  detail: `${authProfile.kind} — ${authProfile.evidence.join(" · ")}`,
+                });
               } else {
                 console.log(chalk.yellow("  ⚠ Could not read the site over HTTP."));
+                proofTrace.push({ label: "Site probe", detail: "could not read page or bundles" });
               }
+            } else {
+              proofTrace.push({
+                label: "Site URL",
+                detail: "prompt declined — no site attached to this bare contract",
+              });
             }
           }
           if (proofErr && authUrl) {
@@ -569,17 +610,34 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
                   chainId: chainProfile.chainId,
                 });
                 console.log(chalk.gray(`  ${r.note}`));
+                proofTrace.push({
+                  label: "SIWE login (at selection)",
+                  detail: `${r.note}${r.proof?.length ? ` · ${r.proof.length} proof value(s)` : ""}`,
+                });
                 siteProof = r.proof;
                 siteSignature = r.signature;
+              } else {
+                proofTrace.push({
+                  label: "SIWE login (at selection)",
+                  detail: "not authorised — no signature was made",
+                });
               }
             } else if (!findBrowserExecutable()) {
               console.log(chalk.yellow(`  ⚠ ${browserInstallHint()}`));
+              proofTrace.push({ label: "Browser simulation (at selection)", detail: browserInstallHint() });
             } else {
               // Injected-provider sites: drive the wallet shim automatically.
               const r = await probeInjectedSite(authUrl, wallets[0], {
                 chainId: chainProfile.chainId,
               });
               if (r) console.log(chalk.gray(`  ${r.note}`));
+              proofTrace.push({
+                label: "Browser simulation (at selection)",
+                detail: r
+                  ? `${r.note}${r.clickAttempted ? " · connect control clicked" : " · no connect control clicked"}` +
+                    (r.observed.length ? ` · responses: ${r.observed.join(", ")}` : "")
+                  : "browser probe returned no result",
+              });
               siteProof = r?.proof;
               siteSignature = r?.signature;
             }
@@ -610,7 +668,20 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
             }
           }
           if (proofErr) {
-            console.error(chalk.red(`\n  ❌ ${proofErr}\n  Nothing was scheduled or sent.\n`));
+            proofTrace.push({
+              label: "--proof / --signature",
+              detail: "not supplied — the wizard cannot fabricate off-chain mint data",
+            });
+            console.error(
+              chalk.red(
+                `\n  ❌ ${formatProofFailure(proofErr, proofTrace, {
+                  siteUrl: authUrl,
+                  wallet: wallets[0].address,
+                  limits: selectorReports[ranks[0] - 1]?.limits,
+                  scheduled: !!opts.at,
+                })}\n\n  Nothing was scheduled or sent.\n`
+              )
+            );
             closePrompts();
             return;
           }

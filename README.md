@@ -1027,6 +1027,14 @@ transaction, the site-auth/browser probe runs again and the fresh proof is used
 for the on-chain simulation. If it still cannot be obtained, that selector is
 skipped. The wizard's selector path now honours `--at` as well.
 
+When proof fails, the refusal is a **diagnostic report**, not a one-line
+failure: it lists each step actually attempted (target type, site classification,
+SIWE login or browser simulation result with the observed API responses, and
+whether `--proof` was supplied), plus the wallet and on-chain limit figures.
+It then states plainly what the tool cannot distinguish — proof not yet
+published, wallet not allowlisted, or an auth flow it could not reproduce — and
+gives concrete next steps. No proof is ever fabricated.
+
 ### Hot contracts (`--hot`)
 
     minter --hot [--window 5m|15m|30m|1h|4h|6h|12h]

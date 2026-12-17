@@ -54,6 +54,12 @@ export interface BrowserProbeResult {
   note: string;
   /** API responses observed after connecting, for the report. */
   observed: string[];
+  /** The page loaded and the injected shim was installed. */
+  connected: boolean;
+  /** A connect control was found and clicked (or attempted). */
+  clickAttempted: boolean;
+  /** Failure detail when the browser could not be driven. */
+  error?: string;
 }
 
 function scanObject(value: any, source: string): BrowserProbeResult | null {
@@ -63,7 +69,7 @@ function scanObject(value: any, source: string): BrowserProbeResult | null {
   return {
     proof: found.proof, signature: found.signature, source,
     note: `injected-provider connect produced proof data from ${source}`,
-    observed: [],
+    observed: [], connected: true, clickAttempted: false,
   };
 }
 
@@ -186,12 +192,16 @@ export async function probeInjectedSite(
 
     // Auto-connect is common when eth_accounts already returns an address.
     // If the page still shows a connect control, click it.
+    let clickAttempted = false;
     try {
       const control = page
         .locator('button, a, [role="button"]')
         .filter({ hasText: /connect|sign in|log in|login/i })
         .first();
-      if (await control.count()) await control.click({ timeout: 3000 });
+      if (await control.count()) {
+        clickAttempted = true;
+        await control.click({ timeout: 3000 });
+      }
     } catch {
       // No connect control, or it did not respond — the shim may already be
       // considered connected. Continue and read whatever the page requested.
@@ -212,6 +222,7 @@ export async function probeInjectedSite(
       const hit = scanObject(json, u);
       if (hit) {
         hit.observed = observed;
+        hit.clickAttempted = clickAttempted;
         return hit;
       }
     }
@@ -229,6 +240,7 @@ export async function probeInjectedSite(
     const hit = scanObject(state, "page state");
     if (hit) {
       hit.observed = observed;
+      hit.clickAttempted = clickAttempted;
       return hit;
     }
 
@@ -237,13 +249,14 @@ export async function probeInjectedSite(
       note: observed.length
         ? `connected, observed ${observed.length} API response(s), no proof found`
         : "connected, but no proof-like API response was observed",
-      observed,
+      observed, connected: true, clickAttempted,
     };
   } catch (e: any) {
     return {
       source: "(browser)",
       note: `headless browser failed: ${e?.message ?? e}`,
-      observed: [],
+      observed: [], connected: false, clickAttempted: false,
+      error: e?.message ?? String(e),
     };
   } finally {
     if (browser) await browser.close().catch(() => {});
