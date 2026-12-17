@@ -4,7 +4,7 @@
 import chalk from "chalk";
 import { Wallet } from "ethers";
 import { resolveChain } from "./chains";
-import { probeSiteAuth, loginAndDiscover } from "./site-auth";
+import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { parseTarget, resolveTarget } from "./target-resolver";
 import { loadHotWallets } from "./hot-cli";
@@ -255,58 +255,21 @@ export async function runMintsCli(args: string[]): Promise<number> {
   if (!wallets) return 2;
   const from = wallets[0].address;
 
-  // Always report what a custom site can do — even with no flag and no TTY, so
-  // the user is never left wondering why nothing was asked. Signing and browser
-  // automation are both opt-in.
+  // Probe the site read-only and report what it can do. Login / browser work is
+  // deferred until a gated selector is actually picked, so nothing is signed or
+  // launched for a mint that does not need it.
+  let siteProfile: SiteAuthProfile | null = null;
   if (siteUrl) {
     console.log(chalk.gray(`\n  Custom site: ${siteUrl}`));
-    const profile = await probeSiteAuth(siteUrl, 12_000);
-    if (!profile) {
+    siteProfile = await probeSiteAuth(siteUrl, 12_000);
+    if (!siteProfile) {
       console.log(chalk.yellow("    ⚠ Could not read the site over HTTP."));
     } else {
-      console.log(chalk.gray(`    Auth mechanism: ${profile.kind} — ${profile.evidence.join(" · ")}`));
-      if (profile.kind === "siwe") {
-        const consent = opts.siteAuth ||
-          (process.stdin.isTTY &&
-            (await askYesNo("Simulate SIWE login with this wallet to fetch allowlist data?", false)));
-        if (consent) {
-          const result = await loginAndDiscover(siteUrl, new Wallet(wallets[0].key), profile, {
-            chainId: chain.chainId,
-          });
-          console.log(chalk.gray(`    ${result.note}`));
-          if (result.proof?.length) proof = result.proof;
-          if (result.signature) signature = result.signature;
-        } else {
-          console.log(chalk.yellow("    ⚠ Login not authorised — pass --site-auth to enable it."));
-        }
-      } else {
-        console.log(
-          chalk.yellow(`    ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated.`)
-        );
-      }
+      console.log(
+        chalk.gray(`    Auth mechanism: ${siteProfile.kind} — ${siteProfile.evidence.join(" · ")}`)
+      );
     }
-
-    // Fallback: drive an injected provider in headless Chrome when the site is
-    // not a SIWE HTTP login and no proof was obtained another way.
-    if (!proof?.length && !signature) {
-      const useBrowser = opts.siteBrowser ||
-        (process.stdin.isTTY &&
-          (await askYesNo("Simulate the injected wallet in headless Chrome to fetch proof?", false)));
-      if (useBrowser) {
-        if (!findBrowserExecutable()) {
-          console.log(chalk.yellow(`    ⚠ ${browserInstallHint()}`));
-        } else {
-          const result = await probeInjectedSite(siteUrl, new Wallet(wallets[0].key), {
-            chainId: chain.chainId,
-          });
-          if (result) console.log(chalk.gray(`    ${result.note}`));
-          if (result?.proof?.length) proof = result.proof;
-          if (result?.signature) signature = result.signature;
-        }
-      } else if (profile && profile.kind !== "siwe") {
-        console.log(chalk.yellow("    ⚠ Pass --site-browser to try the injected-provider fallback."));
-      }
-    }
+    console.log(chalk.gray("    Proof will be fetched automatically if you select a gated selector."));
   }
 
   console.log(chalk.gray(`\nInspecting ${contract} on ${chain.name} as ${from}…`));
@@ -337,8 +300,37 @@ export async function runMintsCli(args: string[]): Promise<number> {
     return 0;
   }
 
-  // A gated selector needs its proof/signature BEFORE any scheduling wait.
-  const proofErr = proofRequirementError(reports, ranks, proof, signature);
+  // A gated selector needs its proof/signature BEFORE any scheduling wait. If
+  // a site is attached, acquire it now that we know a gated selector was picked.
+  let proofErr = proofRequirementError(reports, ranks, proof, signature);
+  if (proofErr && siteUrl) {
+    console.log(chalk.gray(`\n  ${proofErr}`));
+    console.log(chalk.gray(`  Fetching proof from the attached site (${siteUrl})…`));
+    const profile = siteProfile ?? await probeSiteAuth(siteUrl, 12_000);
+    siteProfile = profile;
+    if (profile?.kind === "siwe") {
+      const consent = opts.siteAuth ||
+        (process.stdin.isTTY && (await askYesNo("Sign in to this site now to fetch proof?", true)));
+      if (consent) {
+        const r = await loginAndDiscover(siteUrl, new Wallet(wallets[0].key), profile, {
+          chainId: chain.chainId,
+        });
+        console.log(chalk.gray(`  ${r.note}`));
+        proof = r.proof;
+        signature = r.signature;
+      }
+    } else if (!findBrowserExecutable()) {
+      console.log(chalk.yellow(`  ⚠ ${browserInstallHint()}`));
+    } else {
+      const r = await probeInjectedSite(siteUrl, new Wallet(wallets[0].key), {
+        chainId: chain.chainId,
+      });
+      if (r) console.log(chalk.gray(`  ${r.note}`));
+      proof = r?.proof;
+      signature = r?.signature;
+    }
+    proofErr = proofRequirementError(reports, ranks, proof, signature);
+  }
   if (proofErr) {
     console.error(chalk.red(`\n❌ ${proofErr}\nNothing was scheduled or sent.\n`));
     return 2;

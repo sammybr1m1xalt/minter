@@ -74,7 +74,7 @@ import {
   proofRequirementError,
 } from "./mint-inspect";
 import { adjustQuantities } from "./mints-cli";
-import { probeSiteAuth, loginAndDiscover } from "./site-auth";
+import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { parseWhen } from "./schedule";
 import { parsePriceSpec } from "./price-protection";
@@ -321,58 +321,21 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   // only; its proof must already be available (from --proof or a previous site
   // resolution) before a gated selector can be scheduled.
   const authUrl = siteUrl ?? opts.site ?? undefined;
+  let authProfile: SiteAuthProfile | null = null;
   if (authUrl) {
     console.log(chalk.gray(`\n  Custom site: ${authUrl}`));
-    // Probing is read-only and always reported. Signing stays opt-in.
-    const profile = await probeSiteAuth(authUrl, 12_000);
-    if (!profile) {
-      console.log(chalk.yellow("    ⚠ Could not read the site — no login was simulated."));
+    // Read-only probe only. Actual login / browser simulation is deferred until
+    // a proof-gated selector is picked, so we never sign or launch a browser
+    // for a mint that did not need it.
+    authProfile = await probeSiteAuth(authUrl, 12_000);
+    if (!authProfile) {
+      console.log(chalk.yellow("    ⚠ Could not read the site over HTTP."));
     } else {
-      console.log(chalk.gray(`    Auth mechanism: ${profile.kind} — ${profile.evidence.join(" · ")}`));
-      if (profile.kind === "siwe") {
-        const consent =
-          opts.siteAuth === true ||
-          (opts.siteAuth !== false && process.stdin.isTTY &&
-            (await askYesNo("Simulate SIWE login with this wallet to fetch allowlist data?", false)));
-        if (consent) {
-          const result = await loginAndDiscover(authUrl, wallets[0], profile, {
-            chainId: chainProfile.chainId,
-          });
-          console.log(chalk.gray(`    ${result.note}`));
-          siteProof = result.proof;
-          siteSignature = result.signature;
-        } else {
-          console.log(chalk.yellow("    ⚠ Login not authorised — pass --site-auth to enable it."));
-        }
-      } else {
-        console.log(
-          chalk.yellow(`    ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated.`)
-        );
-      }
+      console.log(chalk.gray(`    Auth mechanism: ${authProfile.kind} — ${authProfile.evidence.join(" · ")}`));
     }
-
-    // Fallback: drive an injected provider in headless Chrome when site-auth
-    // cannot produce proof. Still opt-in; a private key never enters the page.
-    if (!siteProof?.length && !siteSignature) {
-      const useBrowser =
-        opts.siteBrowser === true ||
-        (opts.siteBrowser !== false && process.stdin.isTTY &&
-          (await askYesNo("Simulate the injected wallet in headless Chrome to fetch proof?", false)));
-      if (useBrowser) {
-        if (!findBrowserExecutable()) {
-          console.log(chalk.yellow(`    ⚠ ${browserInstallHint()}`));
-        } else {
-          const result = await probeInjectedSite(authUrl, wallets[0], {
-            chainId: chainProfile.chainId,
-          });
-          if (result) console.log(chalk.gray(`    ${result.note}`));
-          if (result?.proof?.length) siteProof = result.proof;
-          if (result?.signature) siteSignature = result.signature;
-        }
-      } else if (profile && profile.kind !== "siwe") {
-        console.log(chalk.yellow("    ⚠ Pass --site-browser to try the injected-provider fallback."));
-      }
-    }
+    console.log(
+      chalk.gray("    Proof will be fetched automatically if you target a gated selector.")
+    );
   }
 
   // ── 5. RPC endpoints ──────────────────────────────────────────────────
@@ -533,9 +496,41 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         const ranks = await selectSelectorRanks(selectorReports, null);
         if (ranks.length) {
           // Proof/signature-gated selectors are only sendable with data we
-          // actually have (from --proof or a custom-site login). Never wait on
-          // a schedule that can only be skipped.
-          const proofErr = proofRequirementError(selectorReports, ranks, siteProof, siteSignature);
+          // actually have. If a site is attached, acquire it NOW — this is the
+          // point where we know a gated selector was chosen, so the browser
+          // fallback is automatic rather than dependent on an earlier answer.
+          let proofErr = proofRequirementError(selectorReports, ranks, siteProof, siteSignature);
+          if (proofErr && authUrl) {
+            console.log(chalk.gray(`\n  ${proofErr}`));
+            console.log(chalk.gray(`  Fetching proof from the attached site (${authUrl})…`));
+            const profile = authProfile ?? await probeSiteAuth(authUrl, 12_000);
+            authProfile = profile;
+            if (profile?.kind === "siwe") {
+              const consent =
+                opts.siteAuth === true ||
+                (process.stdin.isTTY &&
+                  (await askYesNo("Sign in to this site now to fetch proof?", true)));
+              if (consent) {
+                const r = await loginAndDiscover(authUrl, wallets[0], profile, {
+                  chainId: chainProfile.chainId,
+                });
+                console.log(chalk.gray(`  ${r.note}`));
+                siteProof = r.proof;
+                siteSignature = r.signature;
+              }
+            } else if (!findBrowserExecutable()) {
+              console.log(chalk.yellow(`  ⚠ ${browserInstallHint()}`));
+            } else {
+              // Injected-provider sites: drive the wallet shim automatically.
+              const r = await probeInjectedSite(authUrl, wallets[0], {
+                chainId: chainProfile.chainId,
+              });
+              if (r) console.log(chalk.gray(`  ${r.note}`));
+              siteProof = r?.proof;
+              siteSignature = r?.signature;
+            }
+            proofErr = proofRequirementError(selectorReports, ranks, siteProof, siteSignature);
+          }
           if (proofErr) {
             console.error(chalk.red(`\n  ❌ ${proofErr}\n  Nothing was scheduled or sent.\n`));
             closePrompts();

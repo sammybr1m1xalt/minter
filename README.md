@@ -1005,6 +1005,14 @@ is found the tool prints install instructions instead of downloading silently.
 WalletConnect-only sites are still detected but not emulated: that is a relay
 handshake, not an injected provider, and remains a manual `--proof` case.
 
+In both the wizard and `--mints`, the site probe at target time is **read-only**
+— it reports the mechanism but does not sign or launch a browser. As soon as
+you select a gated selector, the tool acquires proof automatically: SIWE login
+for SIWE sites (with a confirmation), or the headless-browser shim for
+injected-only sites. If that yields no proof, the run is cancelled before any
+scheduling wait. A bare contract target still cannot be auto-matched to a site:
+pass the site URL as the target (or via `--site`), or supply `--proof` yourself.
+
 ### Hot contracts (`--hot`)
 
     minter --hot [--window 5m|15m|30m|1h|4h|6h|12h]
