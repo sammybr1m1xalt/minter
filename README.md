@@ -1018,6 +1018,15 @@ but an interactive run is now asked **at that moment** for the mint site URL
 proof flow as if the site had been the target from the start. Headless runs can
 use `--site <url>` or `--proof` instead of the prompt.
 
+When a schedule is set (`--at` / `--watch-phase`, or the wizard's `--at`) and no
+proof could be obtained, the tool warns that the proof may only be published
+once the phase is live **— or that this wallet may simply not be allowlisted**
+— and asks whether to re-probe the site at fire time (default yes). Accepting
+lets the run schedule without proof; after the wait, before building the
+transaction, the site-auth/browser probe runs again and the fresh proof is used
+for the on-chain simulation. If it still cannot be obtained, that selector is
+skipped. The wizard's selector path now honours `--at` as well.
+
 ### Hot contracts (`--hot`)
 
     minter --hot [--window 5m|15m|30m|1h|4h|6h|12h]

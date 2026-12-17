@@ -539,6 +539,11 @@ export async function runSelectedMints(
     /** Off-chain mint data, supplied by the operator or discovered from a site. */
     proof?: string[];
     signature?: string;
+    /**
+     * Re-probe the site for proof at fire time. Used when proof was unavailable
+     * at schedule time (a phase-locked site, or a wallet not yet allowlisted).
+     */
+    retryProof?: () => Promise<{ proof?: string[]; signature?: string; note: string }>;
     wallets?: string | null;
     yes?: boolean;
     rbf?: RbfOptions;
@@ -549,6 +554,10 @@ export async function runSelectedMints(
   } = {}
 ): Promise<number> {
   const defaultAmount = opts.amount ?? 1n;
+  // Mutable: a fire-time re-probe may supply proof that was not available when
+  // the schedule was set.
+  let proof = opts.proof;
+  let signature = opts.signature;
   const wallets = await loadHotWallets(opts.wallets);
   if (!wallets) return 2;
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
@@ -591,6 +600,24 @@ export async function runSelectedMints(
         continue;
       }
     }
+    // Proof may have been unavailable when the schedule was set (site had not
+    // published it, or the wallet was not yet eligible). This is the fire time
+    // — ask the site again before building anything.
+    const missingProof = proofRequirementError([report], [rank], proof, signature);
+    if (missingProof && opts.retryProof) {
+      console.log(chalk.gray(`  ${missingProof} — re-probing the site at fire time…`));
+      const r = await opts.retryProof();
+      console.log(chalk.gray(`  ${r.note}`));
+      proof = r.proof;
+      signature = r.signature;
+    }
+    const stillMissing = proofRequirementError([report], [rank], proof, signature);
+    if (stillMissing) {
+      failed++;
+      console.log(chalk.yellow(`  ⚠ ${stillMissing} — moving on.`));
+      continue;
+    }
+
     // A gated selector (owner-controlled phase, future timestamp) is NOT a
     // hard cancel when the operator asked to schedule. Build + simulate once
     // per attempt and retry only while the revert is a timing/phase gate.
@@ -602,8 +629,8 @@ export async function runSelectedMints(
       plan = await buildGenericMintTx(address, buildProvider, wallet.address, amount, {
         forceSelector: report.selector,
         extraSelectors,
-        proof: opts.proof,
-        signature: opts.signature,
+        proof,
+        signature,
       });
       buildProvider.destroy();
       if (plan && isPlanBroadcastable(plan)) break;

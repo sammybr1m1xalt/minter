@@ -6,6 +6,7 @@ import { Wallet } from "ethers";
 import { resolveChain } from "./chains";
 import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
+import { makeSiteProofRetry, type ProofRetry } from "./site-proof-retry";
 import { parseTarget, resolveTarget } from "./target-resolver";
 import { loadHotWallets } from "./hot-cli";
 import { askText, askYesNo } from "./prompt";
@@ -351,6 +352,34 @@ export async function runMintsCli(args: string[]): Promise<number> {
     }
     proofErr = proofRequirementError(reports, ranks, proof, signature);
   }
+  let retryProof: ProofRetry | undefined;
+  if (proofErr) {
+    // Proof can be unavailable because the site has not published it yet, OR
+    // because this wallet is not on its allowlist. Say both, then let the user
+    // opt into re-probing at fire time — a schedule without proof is otherwise
+    // pointless for a gated selector.
+    const scheduled = !!opts.at || opts.watchPhase !== null;
+    if (scheduled && siteUrl) {
+      console.log(
+        chalk.yellow(
+          `\n  ⚠ ${proofErr}\n` +
+            "    Proof may not be published until the phase is live — or this wallet may not be allowlisted.\n" +
+            "    You can still schedule and re-probe the site when the mint fires."
+        )
+      );
+      const accept =
+        opts.siteAuth || opts.siteBrowser ||
+        (process.stdin.isTTY &&
+          (await askYesNo("Re-probe this site for proof at fire time?", true)));
+      if (accept) {
+        retryProof = makeSiteProofRetry(
+          siteUrl, new Wallet(wallets[0].key), chain.chainId, siteProfile
+        );
+        console.log(chalk.green("  ✓ Will re-probe for proof at fire time."));
+        proofErr = null;
+      }
+    }
+  }
   if (proofErr) {
     console.error(chalk.red(`\n❌ ${proofErr}\nNothing was scheduled or sent.\n`));
     return 2;
@@ -426,6 +455,7 @@ export async function runMintsCli(args: string[]): Promise<number> {
     amounts: quantities.perRank,
     proof,
     signature,
+    retryProof,
     atMs,
     atGraceMs: opts.atGraceMs,
   });

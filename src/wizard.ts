@@ -76,6 +76,8 @@ import {
 import { adjustQuantities } from "./mints-cli";
 import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
+import { makeSiteProofRetry, type ProofRetry } from "./site-proof-retry";
+import { waitForMintTime } from "./timer";
 import { parseWhen } from "./schedule";
 import { parsePriceSpec } from "./price-protection";
 import { findUniversalMint, findAllUniversalMints, explainFailure, UniversalMintPlan } from "./universal-mint";
@@ -583,6 +585,30 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
             }
             proofErr = proofRequirementError(selectorReports, ranks, siteProof, siteSignature);
           }
+          let retryProof: ProofRetry | undefined;
+          if (proofErr) {
+            const scheduled = !!opts.at;
+            if (scheduled && authUrl) {
+              console.log(
+                chalk.yellow(
+                  `\n    ⚠ ${proofErr}\n` +
+                    "      Proof may not be published until the phase is live — or this wallet may not be allowlisted.\n" +
+                    "      You can still schedule and re-probe the site when the mint fires."
+                )
+              );
+              const accept =
+                opts.siteAuth || opts.siteBrowser ||
+                (process.stdin.isTTY &&
+                  (await askYesNo("Re-probe this site for proof at fire time?", true)));
+              if (accept) {
+                retryProof = makeSiteProofRetry(
+                  authUrl, wallets[0], chainProfile.chainId, authProfile
+                );
+                console.log(chalk.green("      ✓ Will re-probe for proof at fire time."));
+                proofErr = null;
+              }
+            }
+          }
           if (proofErr) {
             console.error(chalk.red(`\n  ❌ ${proofErr}\n  Nothing was scheduled or sent.\n`));
             closePrompts();
@@ -616,11 +642,17 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
             rbfDecided = true;
             log.field("rbf", String(enabled));
           }
+          // The selector path used to skip the wizard's timing step entirely.
+          // Apply --at here so a gated selector can be scheduled like any other.
+          if (opts.at) {
+            await waitForMintTime(new Date(parseWhen(opts.at) * 1000), 0);
+          }
           const code = await runSelectedMints(selectorReports, ranks, nftInput, chainProfile, {
             amount: quantities.defaultAmount,
             amounts: quantities.perRank,
             proof: siteProof,
             signature: siteSignature,
+            retryProof,
             yes: false,
             rbf: rbfOpts.enabled ? rbfOpts : undefined,
             rpc: rpcUrls,
