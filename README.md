@@ -872,7 +872,8 @@ candidate and its evidence rather than have one chosen for you.
 ### All mint selectors (`--mints`)
 
     minter --mints <contract|link|site-url> [--chain key] [--select N,M|N-M|all]
-            [--watch-phase N [--watch-timeout ms]] [--wallets all|N|1,3] [--rbf] [--yes]
+            [--at <time> [--at-grace ms]] [--watch-phase N [--watch-timeout ms]]
+            [--wallets all|N|1,3] [--rbf] [--yes]
 
 Reports **every** mint-looking function on the contract instead of collapsing
 to one: selector, signature, what it needs (`public-shaped`, `needs merkle
@@ -892,6 +893,15 @@ case the line says so rather than inventing a time. For those,
 `--watch-phase N` polls `phase()` (read-only, 2s interval, 1h default timeout)
 and continues only once it reaches N, so you can schedule on a condition
 instead of a clock. `--watch-timeout <ms>` overrides the budget.
+
+When the opening time comes from the website rather than the chain, `--at <time>`
+schedules the chosen selectors against an **operator-supplied** timestamp. All
+the usual time forms work, including `6:00` (local wall clock), `6h`, `in 6h`,
+ISO 8601, unix seconds/ms, and the compact full date `26:12:18:18:30` (or
+`2026:12:18:18:30:05`) in local time. Because the time is not chain-verified,
+each selector is re-probed immediately before firing; if it is still closed the
+tool retries for `--at-grace` ms (default 120s) and then reports that selector
+as failed and moves on. `--watch-phase` and `--at` can be combined.
 
 Pick ranks with `--select 1,3` / `1-3` / `all`, or at the TTY prompt. Each chosen
 selector is screened and built as its own plan, then broadcast **serially** with

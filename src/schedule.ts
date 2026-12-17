@@ -10,9 +10,13 @@
 //   ISO 8601      ("2026-11-07T18:30:00Z")
 //   relative      ("in 30s", "30s", "5m", "2h", "1d")
 //   wall clock    ("18:30" — next occurrence)
+//   full date     ("26:12:18:18:30" or "2026:12:18:18:30:05" — local time)
 //
 // Returns UNIX SECONDS, matching the rest of the codebase.
 
+// Compact full date: yy:mm:dd:hh:mm or yy:mm:dd:hh:mm:ss (4-digit years too).
+// Like HH:MM this is LOCAL time — the same zone the countdown and reports use.
+//
 // HH:MM is read in the MACHINE'S LOCAL timezone, the same zone the reports
 // are printed in. A fixed offset made a time typed from the screen resolve to
 // a different instant on hosts in other zones.
@@ -34,6 +38,29 @@ export function parseWhen(spec: string, nowMs: number = Date.now()): number {
   if (/^\d{13}$/.test(s)) return Math.floor(Number(s) / 1000);
   // Unix seconds — 10 digits.
   if (/^\d{10}$/.test(s)) return Number(s);
+
+  // Compact full date, local time. A 2-digit year means 20yy.
+  m = s.match(/^(\d{2}|\d{4}):(\d{1,2}):(\d{1,2}):(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/);
+  if (m) {
+    const year = m[1].length === 2 ? 2000 + Number(m[1]) : Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    const hour = Number(m[4]);
+    const minute = Number(m[5]);
+    const second = Number(m[6] ?? 0);
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+      throw new Error(`cannot parse time: "${spec}" (yy:mm:dd:hh:mm[:ss])`);
+    }
+    const d = new Date(year, month - 1, day, hour, minute, second, 0);
+    // new Date silently rolls Feb 30 into March; reject anything that moved.
+    if (
+      d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day ||
+      d.getHours() !== hour || d.getMinutes() !== minute || d.getSeconds() !== second
+    ) {
+      throw new Error(`cannot parse time: "${spec}" (not a real calendar date)`);
+    }
+    return Math.floor(d.getTime() / 1000);
+  }
 
   // HH:MM — the next occurrence of that wall-clock time locally, matching
   // what the wizard prints. setHours rolls out-of-range values over into the

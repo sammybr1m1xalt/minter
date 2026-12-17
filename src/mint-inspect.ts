@@ -35,6 +35,7 @@ export interface SelectorReport {
   opens: string;
   detail: string;
   price: string;
+  priceWei: bigint;
   exists: boolean;
   buildable: boolean;
   candidate: AbiMintCandidate;
@@ -175,6 +176,35 @@ export async function waitForPhase(
   }
 }
 
+/** Read-only re-check just before a scheduled broadcast. */
+export async function selectorIsLive(
+  address: string,
+  chain: ChainProfile,
+  from: string,
+  report: SelectorReport,
+  opts: { rpc?: string[]; amount?: bigint } = {}
+): Promise<{ live: boolean; reason: string }> {
+  const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
+  if (!urls.length) return { live: false, reason: "no RPC" };
+  const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  try {
+    const synth = synthFromAbi(report.candidate, {
+      to: from,
+      amount: opts.amount ?? 1n,
+      tokenId: 0n,
+    });
+    if (!synth.ok) return { live: false, reason: synth.reason ?? "cannot build calldata" };
+    const probe = await probeAbiCandidate(
+      address, provider, report.candidate, synth.args ?? [], from, report.priceWei
+    );
+    if (probe.wouldSucceed) return { live: true, reason: "simulation succeeded" };
+    if (!probe.exists) return { live: false, reason: probe.error ?? "selector absent" };
+    return { live: false, reason: classifyRevert(probe.error)?.label ?? probe.error ?? "reverted" };
+  } finally {
+    provider.destroy();
+  }
+}
+
 /**
  * Enumerate and probe all mint-looking selectors. `from` is the wallet used
  * for the read-only eth_call simulation; nothing is broadcast here.
@@ -275,7 +305,7 @@ export async function inspectMintSelectors(
         reports.push({
           rank: 0, selector: candidate.selector, signature: candidate.signature, cls,
           status: "GATED", stage, opens, detail: synth.reason ?? "cannot build calldata",
-          price: formatNative(price, chain.chainId), exists: true, buildable: false,
+          price: formatNative(price, chain.chainId), priceWei: price, exists: true, buildable: false,
           candidate, mintSelector: ms,
         });
         continue;
@@ -299,7 +329,7 @@ export async function inspectMintSelectors(
         status,
         stage: status === "ACTIVE" ? "LIVE (simulated)" : status,
         opens,
-        detail, price: formatNative(price, chain.chainId),
+        detail, price: formatNative(price, chain.chainId), priceWei: price,
         exists: probe.exists || abi.length > 0,
         buildable: ms != null,
         candidate, mintSelector: ms,
@@ -373,6 +403,9 @@ export async function runSelectedMints(
     yes?: boolean;
     rbf?: RbfOptions;
     rpc?: string[];
+    /** Operator-supplied fire time (unix seconds); re-checks liveness first. */
+    atMs?: number;
+    atGraceMs?: number;
   } = {}
 ): Promise<number> {
   const amount = opts.amount ?? 1n;
@@ -400,6 +433,32 @@ export async function runSelectedMints(
       failed++;
       console.log(chalk.yellow(`  ⚠ cannot build calldata: ${report.detail} — moving on.`));
       continue;
+    }
+    if (opts.atMs != null) {
+      // The time came from the operator (website/announcement), not the chain.
+      // Re-read the selector before firing and give it a bounded grace so a
+      // slightly early time does not waste the attempt.
+      let check = await selectorIsLive(address, chain, wallet.address, report, {
+        rpc: opts.rpc,
+        amount,
+      });
+      const deadline = Date.now() + (opts.atGraceMs ?? 120_000);
+      while (!check.live && Date.now() < deadline) {
+        console.log(chalk.gray(`  … ${report.selector} not open yet (${check.reason}); retrying…`));
+        await new Promise((r) => setTimeout(r, 2000));
+        check = await selectorIsLive(address, chain, wallet.address, report, {
+          rpc: opts.rpc,
+          amount,
+        });
+      }
+      if (!check.live) {
+        failed++;
+        console.log(
+          chalk.yellow(`  ⚠ ${report.selector} still not open (${check.reason}) — moving on.`)
+        );
+        continue;
+      }
+      console.log(chalk.green(`  ✓ ${report.selector} is live at the scheduled time.`));
     }
     const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
     const plan = await buildGenericMintTx(address, provider, wallet.address, amount, {

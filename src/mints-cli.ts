@@ -6,6 +6,8 @@ import { resolveChain } from "./chains";
 import { parseTarget, resolveTarget } from "./target-resolver";
 import { loadHotWallets } from "./hot-cli";
 import { askYesNo } from "./prompt";
+import { parseWhen, isValidWhen } from "./schedule";
+import { waitForMintTime } from "./timer";
 import {
   inspectMintSelectors, printSelectorTable, selectSelectorRanks, runSelectedMints, waitForPhase,
 } from "./mint-inspect";
@@ -15,6 +17,8 @@ interface MintsArgs {
   target: string | null;
   chain: string | null;
   select: string | null;
+  at: string | null;
+  atGraceMs: number;
   watchPhase: number | null;
   watchTimeoutMs: number;
   wallets: string | null;
@@ -25,7 +29,8 @@ interface MintsArgs {
 
 function parseMintsArgs(args: string[]): MintsArgs {
   const out: MintsArgs = {
-    target: null, chain: null, select: null, watchPhase: null, watchTimeoutMs: 3_600_000,
+    target: null, chain: null, select: null, at: null, atGraceMs: 120_000,
+    watchPhase: null, watchTimeoutMs: 3_600_000,
     wallets: null, rpc: [], rbf: false, yes: false,
   };
   for (let i = 0; i < args.length; i++) {
@@ -38,7 +43,12 @@ function parseMintsArgs(args: string[]): MintsArgs {
     if (a === "--chain") out.chain = value(a).toLowerCase();
     else if (a === "--rpc") out.rpc.push(value(a));
     else if (a === "--select") out.select = value(a);
-    else if (a === "--watch-phase") {
+    else if (a === "--at") out.at = value(a);
+    else if (a === "--at-grace") {
+      const ms = Number(value(a));
+      if (!Number.isFinite(ms) || ms < 0) throw new Error("--at-grace must be a non-negative number of ms.");
+      out.atGraceMs = ms;
+    } else if (a === "--watch-phase") {
       const n = Number(value(a));
       if (!Number.isInteger(n) || n < 0) throw new Error("--watch-phase must be a non-negative integer.");
       out.watchPhase = n;
@@ -113,6 +123,27 @@ export async function runMintsCli(args: string[]): Promise<number> {
     return 0;
   }
 
+  let atMs: number | undefined;
+  if (opts.at) {
+    if (!isValidWhen(opts.at)) {
+      console.error(
+        chalk.red(
+          `\n❌ --at "${opts.at}" is not a recognised time. Use ISO 8601, unix seconds/ms, ` +
+            `"in 5m", "6h", "6:00", or "26:12:18:18:30".\n`
+        )
+      );
+      return 2;
+    }
+    atMs = parseWhen(opts.at) * 1000;
+    console.log(
+      chalk.gray(
+        `  Operator-supplied fire time: ${new Date(atMs).toLocaleString()} (local) — ` +
+          `each selector is re-probed before firing.`
+      )
+    );
+    await waitForMintTime(new Date(atMs), 0);
+  }
+
   // A contract with an owner-controlled phase has no start timestamp to
   // schedule against: watch the getter and fire when it reaches the chosen
   // phase instead.
@@ -135,5 +166,7 @@ export async function runMintsCli(args: string[]): Promise<number> {
     yes: opts.yes,
     rbf,
     rpc: opts.rpc,
+    atMs,
+    atGraceMs: opts.atGraceMs,
   });
 }
