@@ -516,7 +516,7 @@ export async function loginAndDiscover(
 
 // ── Phase 4: proof / signature discovery ────────────────────────────────────
 
-function findProof(value: any, out: SiteProof, key = ""): void {
+export function findProof(value: any, out: SiteProof, key = ""): void {
   const k = key.toLowerCase();
   if (typeof value === "string") {
     const s = value.trim();

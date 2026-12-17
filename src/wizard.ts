@@ -75,6 +75,7 @@ import {
 } from "./mint-inspect";
 import { adjustQuantities } from "./mints-cli";
 import { probeSiteAuth, loginAndDiscover } from "./site-auth";
+import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { parseWhen } from "./schedule";
 import { parsePriceSpec } from "./price-protection";
 import { findUniversalMint, findAllUniversalMints, explainFailure, UniversalMintPlan } from "./universal-mint";
@@ -159,6 +160,8 @@ export interface WizardOptions {
   siteAuth?: boolean;
   /** Explicit site URL when the mint target is a bare contract. */
   site?: string;
+  /** Drive an injected wallet in headless Chrome when site-auth cannot help. */
+  siteBrowser?: boolean;
 }
 
 export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promise<void> {
@@ -343,11 +346,31 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         }
       } else {
         console.log(
-          chalk.yellow(
-            `    ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated. ` +
-              `Supply the proof manually if you have it.`
-          )
+          chalk.yellow(`    ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated.`)
         );
+      }
+    }
+
+    // Fallback: drive an injected provider in headless Chrome when site-auth
+    // cannot produce proof. Still opt-in; a private key never enters the page.
+    if (!siteProof?.length && !siteSignature) {
+      const useBrowser =
+        opts.siteBrowser === true ||
+        (opts.siteBrowser !== false && process.stdin.isTTY &&
+          (await askYesNo("Simulate the injected wallet in headless Chrome to fetch proof?", false)));
+      if (useBrowser) {
+        if (!findBrowserExecutable()) {
+          console.log(chalk.yellow(`    ⚠ ${browserInstallHint()}`));
+        } else {
+          const result = await probeInjectedSite(authUrl, wallets[0], {
+            chainId: chainProfile.chainId,
+          });
+          if (result) console.log(chalk.gray(`    ${result.note}`));
+          if (result?.proof?.length) siteProof = result.proof;
+          if (result?.signature) siteSignature = result.signature;
+        }
+      } else if (profile && profile.kind !== "siwe") {
+        console.log(chalk.yellow("    ⚠ Pass --site-browser to try the injected-provider fallback."));
       }
     }
   }

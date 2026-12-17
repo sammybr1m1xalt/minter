@@ -986,11 +986,24 @@ that data automatically. It is opt-in because it signs a login message:
    return is fed into the mint path above and verified on-chain.
 
 This covers sites whose login is a standard SIWE handshake with discoverable
-JSON endpoints. **WalletConnect and injected-provider-only sites are detected
-but not emulated** — they need a browser wallet relay, so the tool says so and
-falls back to the manual `--proof` / `--signature` path. A site behind a bot
-wall, or one that generates its proof entirely client-side, is likewise
-reported rather than guessed at.
+JSON endpoints.
+
+**Fallback — injected provider (`--site-browser`).** When the site-auth probe
+reports `injected-only` (or SIWE produced no proof), an interactive run is asked
+whether to drive that injected wallet in headless Chrome; `--site-browser`
+forces it. A `window.ethereum` shim backed by your wallet answers
+`eth_requestAccounts` / `eth_chainId` and, if the site asks,
+`personal_sign` / `eth_signTypedData_v4` — the private key never enters the
+page. `eth_sendTransaction` is refused, so broadcasting stays in the normal
+on-chain-simulated path. After the connect flow, the API responses the page made
+are read for `proof` / `signature`, and anything found feeds the `--proof` path
+above.
+
+`playwright-core` is used, which **never downloads a browser**. An installed
+Chrome/Chromium is required — it is auto-detected, or set `CHROME_PATH`. If none
+is found the tool prints install instructions instead of downloading silently.
+WalletConnect-only sites are still detected but not emulated: that is a relay
+handshake, not an injected provider, and remains a manual `--proof` case.
 
 ### Hot contracts (`--hot`)
 

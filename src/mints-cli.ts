@@ -5,6 +5,7 @@ import chalk from "chalk";
 import { Wallet } from "ethers";
 import { resolveChain } from "./chains";
 import { probeSiteAuth, loginAndDiscover } from "./site-auth";
+import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { parseTarget, resolveTarget } from "./target-resolver";
 import { loadHotWallets } from "./hot-cli";
 import { askText, askYesNo } from "./prompt";
@@ -159,6 +160,7 @@ interface MintsArgs {
   rbf: boolean;
   yes: boolean;
   siteAuth: boolean;
+  siteBrowser: boolean;
 }
 
 function parseMintsArgs(args: string[]): MintsArgs {
@@ -166,7 +168,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     target: null, chain: null, select: null, quantity: null,
     proof: null, signature: null, site: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
-    wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false,
+    wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false, siteBrowser: false,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -198,6 +200,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     } else if (a === "--wallets" || a === "-w") out.wallets = value(a);
     else if (a === "--rbf") out.rbf = true;
     else if (a === "--site-auth") out.siteAuth = true;
+    else if (a === "--site-browser") out.siteBrowser = true;
     else if (a === "--yes" || a === "-y") out.yes = true;
     else if (a.startsWith("-")) throw new Error(`Unknown --mints option: ${a}`);
     else if (!out.target) out.target = a;
@@ -252,14 +255,14 @@ export async function runMintsCli(args: string[]): Promise<number> {
   if (!wallets) return 2;
   const from = wallets[0].address;
 
-  // Always report what a custom site can do — even with no --site-auth and no
-  // TTY, so the user is never left wondering why nothing was asked. Signing is
-  // still opt-in: a TTY is asked, headless needs --site-auth.
+  // Always report what a custom site can do — even with no flag and no TTY, so
+  // the user is never left wondering why nothing was asked. Signing and browser
+  // automation are both opt-in.
   if (siteUrl) {
     console.log(chalk.gray(`\n  Custom site: ${siteUrl}`));
     const profile = await probeSiteAuth(siteUrl, 12_000);
     if (!profile) {
-      console.log(chalk.yellow("    ⚠ Could not read the site — no login was simulated."));
+      console.log(chalk.yellow("    ⚠ Could not read the site over HTTP."));
     } else {
       console.log(chalk.gray(`    Auth mechanism: ${profile.kind} — ${profile.evidence.join(" · ")}`));
       if (profile.kind === "siwe") {
@@ -278,11 +281,30 @@ export async function runMintsCli(args: string[]): Promise<number> {
         }
       } else {
         console.log(
-          chalk.yellow(
-            `    ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated. ` +
-              `Supply --proof manually if you have it.`
-          )
+          chalk.yellow(`    ⚠ ${profile.kind} needs a browser wallet — no HTTP login simulated.`)
         );
+      }
+    }
+
+    // Fallback: drive an injected provider in headless Chrome when the site is
+    // not a SIWE HTTP login and no proof was obtained another way.
+    if (!proof?.length && !signature) {
+      const useBrowser = opts.siteBrowser ||
+        (process.stdin.isTTY &&
+          (await askYesNo("Simulate the injected wallet in headless Chrome to fetch proof?", false)));
+      if (useBrowser) {
+        if (!findBrowserExecutable()) {
+          console.log(chalk.yellow(`    ⚠ ${browserInstallHint()}`));
+        } else {
+          const result = await probeInjectedSite(siteUrl, new Wallet(wallets[0].key), {
+            chainId: chain.chainId,
+          });
+          if (result) console.log(chalk.gray(`    ${result.note}`));
+          if (result?.proof?.length) proof = result.proof;
+          if (result?.signature) signature = result.signature;
+        }
+      } else if (profile && profile.kind !== "siwe") {
+        console.log(chalk.yellow("    ⚠ Pass --site-browser to try the injected-provider fallback."));
       }
     }
   }
