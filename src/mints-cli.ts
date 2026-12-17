@@ -5,7 +5,7 @@ import chalk from "chalk";
 import { resolveChain } from "./chains";
 import { parseTarget, resolveTarget } from "./target-resolver";
 import { loadHotWallets } from "./hot-cli";
-import { askYesNo } from "./prompt";
+import { askText, askYesNo } from "./prompt";
 import { parseWhen, isValidWhen } from "./schedule";
 import { waitForMintTime } from "./timer";
 import {
@@ -42,6 +42,78 @@ export function parseQuantitySpec(
     perRank.set(rank, BigInt(qty));
   }
   return { defaultAmount: 1n, perRank };
+}
+
+/**
+ * Resolve quantity against the on-chain per-wallet limits BEFORE any scheduling
+ * wait. Both an over-limit request and a request below the available room are
+ * shown, with a chance to adjust, so the operator never waits for a time only
+ * to have the send skipped.
+ */
+export async function adjustQuantities(
+  reports: Awaited<ReturnType<typeof import("./mint-inspect").inspectMintSelectors>>,
+  ranks: number[],
+  quantities: { defaultAmount: bigint; perRank: Map<number, bigint> }
+): Promise<{ defaultAmount: bigint; perRank: Map<number, bigint> }> {
+  const out = {
+    defaultAmount: quantities.defaultAmount,
+    perRank: new Map(quantities.perRank),
+  };
+  for (const rank of ranks) {
+    const report = reports[rank - 1];
+    if (!report) continue;
+    const allowlist = report.cls === "needs merkle proof";
+    const limit = allowlist ? report.allowlistLimit : report.walletLimit;
+    const used = allowlist ? report.mintedAllowlist : report.mintedTotal;
+    if (limit == null || used == null) continue; // no getter: simulation still gates
+    const allowed = limit - used;
+    const current = out.perRank.get(rank) ?? out.defaultAmount;
+    const over = Number(current) > allowed;
+
+    if (!over && Number(current) === allowed) {
+      console.log(chalk.gray(`  #${rank} ${report.selector}: quantity ${current} (all ${allowed} remaining)`));
+      continue;
+    }
+    if (over) {
+      console.log(
+        chalk.yellow(
+          `  ⚠ #${rank} ${report.selector}: quantity ${current} exceeds the on-chain limit ` +
+            `(${limit} max, ${used} minted, ${allowed} left).`
+        )
+      );
+    } else {
+      console.log(
+        chalk.gray(
+          `  #${rank} ${report.selector}: quantity ${current} (${allowed} left on-chain — can request more).`
+        )
+      );
+    }
+    if (!process.stdin.isTTY) {
+      if (over) throw new Error(`quantity ${current} for rank ${rank} exceeds the limit of ${allowed}`);
+      continue;
+    }
+    for (;;) {
+      const answer = (
+        await askText(
+          `  Adjust quantity for #${rank}? (1-${allowed}, blank = ${over ? "cancel" : `keep ${current}`}): `,
+          ""
+        )
+      ).trim();
+      if (!answer) {
+        if (over) throw new Error(`quantity for rank ${rank} was not adjusted — nothing was sent`);
+        break;
+      }
+      const n = Number(answer);
+      if (!Number.isSafeInteger(n) || n < 1 || n > allowed) {
+        console.log(chalk.yellow(`  Enter 1-${allowed}.`));
+        continue;
+      }
+      out.perRank.set(rank, BigInt(n));
+      console.log(chalk.green(`  ✓ #${rank} quantity set to ${n}.`));
+      break;
+    }
+  }
+  return out;
 }
 
 interface MintsArgs {
@@ -159,21 +231,28 @@ export async function runMintsCli(args: string[]): Promise<number> {
     return 0;
   }
 
+  // Quantity is settled BEFORE any scheduled wait. With no flag, ask now so
+  // the limit check and any adjustment happen while the user is still here.
+  if (!opts.quantity && process.stdin.isTTY) {
+    const answer = (
+      await askText("How many NFTs per selected selector? (blank = 1, or 1:2,3:4): ", "")
+    ).trim();
+    if (answer) opts.quantity = answer;
+  }
+
   let quantities: { defaultAmount: bigint; perRank: Map<number, bigint> };
   try {
     quantities = parseQuantitySpec(opts.quantity, ranks);
+    quantities = await adjustQuantities(reports, ranks, quantities);
   } catch (e: any) {
     console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`));
     return 2;
   }
-  if (quantities.perRank.size) {
-    console.log(
-      chalk.gray(
-        `  quantities: ${[...quantities.perRank].map(([r, q]) => `#${r}=${q}`).join(", ")}` +
-          ` (others ${quantities.defaultAmount})`
-      )
-    );
-  }
+  console.log(
+    chalk.gray(
+      `  quantities: ${ranks.map((r) => `#${r}=${quantities.perRank.get(r) ?? quantities.defaultAmount}`).join(", ")}`
+    )
+  );
 
   let atMs: number | undefined;
   if (opts.at) {

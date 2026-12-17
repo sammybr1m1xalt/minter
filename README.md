@@ -918,6 +918,14 @@ price column is probed with the global number, so a per-rank override does not
 change the displayed price — the broadcast uses the override. The wizard passes
 its own quantity to this selector path.
 
+Quantity is settled **before any `--at` wait**: with no flag, an interactive run
+asks for it first; then each selected selector is checked against its on-chain
+limit. An over-limit request warns with the exact max/minted/remaining figures
+and asks for a new value (blank cancels), while an under-limit request shows the
+remaining room and offers the same adjustment prompt. Headless runs refuse an
+over-limit quantity instead of waiting on a schedule that can only end in a
+skipped send.
+
 Pick ranks with `--select 1,3` / `1-3` / `all`, or at the TTY prompt. Each chosen
 selector is screened and built as its own plan, then broadcast **serially** with
 a confirmation each (unless `--yes`), reporting its result before moving on —
