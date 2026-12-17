@@ -863,6 +863,35 @@ Not boxed to OpenSea, and deliberately **not** ranked by volume: a contract that
 has not minted yet has no volume, so that signal would be useless here. A high
 score is evidence, not proof; verify the candidate on-chain before minting it.
 
+A URL that is **not** an OpenSea/Scatter/Zora/Manifold link is no longer refused
+when used as a target: the resolver scans it with the same site scanner, verifies
+the top candidates on-chain, and continues with the first real contract it
+finds. `--scan` remains the exploratory path when you want to see every
+candidate and its evidence rather than have one chosen for you.
+
+### All mint selectors (`--mints`)
+
+    minter --mints <contract|link|site-url> [--chain key] [--select N,M|N-M|all]
+            [--wallets all|N|1,3] [--rbf] [--yes]
+
+Reports **every** mint-looking function on the contract instead of collapsing
+to one: selector, signature, what it needs (`public-shaped`, `needs merkle
+proof`, `needs signature / third-party`, `structured / unclassifiable`), its
+current **status** from a read-only simulation (`ACTIVE`, `sale not active`,
+`wallet not eligible`, …), and a separate **stage** column. For proof/signature
+selectors the tool probes with a dummy value: "LIVE (needs your proof/signature)"
+means the stage is open and only your proof is missing, while "NOT ACTIVE (opens
+later)" means it is gated by time. This is a read-only probe — no proof is ever
+fabricated and nothing is broadcast.
+
+Pick ranks with `--select 1,3` / `1-3` / `all`, or at the TTY prompt. Each chosen
+selector is screened and built as its own plan, then broadcast **serially** with
+a confirmation each (unless `--yes`), reporting its result before moving on —
+the same continue-on-failure behavior as `--hot --target 1,3`. `--wallets` uses
+the shared selector; multiple wallets are assigned round-robin. `--rbf` opts in
+to the same replace-by-fee monitor used elsewhere. The wizard also shows this
+selector table after the gas step; a blank selection continues its normal flow.
+
 ### Hot contracts (`--hot`)
 
     minter --hot [--window 5m|15m|30m|1h|4h|6h|12h]

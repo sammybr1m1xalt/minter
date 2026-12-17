@@ -768,9 +768,25 @@ export async function detectMintFunction(
   provider: JsonRpcProvider,
   from: string,
   amount: bigint,
-  opts: { proof?: string[]; signature?: string } = {}
+  opts: {
+    proof?: string[];
+    signature?: string;
+    /** Build calldata for this selector only (4-byte id or full signature). */
+    forceSelector?: string;
+    /** Extra selectors discovered from a verified ABI. */
+    extraSelectors?: MintSelector[];
+  } = {}
 ): Promise<DetectedMint | null> {
-  const candidates = [...MINT_SIGNATURES].sort((a, b) => b.weight - a.weight);
+  const pool = [...(opts.extraSelectors ?? []), ...MINT_SIGNATURES];
+  const unique = [...new Map(pool.map((c) => [c.selector, c])).values()];
+  const candidates = unique
+    .filter(
+      (c) =>
+        !opts.forceSelector ||
+        c.selector.toLowerCase() === opts.forceSelector.toLowerCase() ||
+        c.sig === opts.forceSelector
+    )
+    .sort((a, b) => b.weight - a.weight);
 
   // A candidate that reverts WITH data exists but needs something we did not
   // supply (payment, proof, a closed sale). Remember the first one, but keep
@@ -1042,13 +1058,19 @@ export async function buildGenericMintTx(
   provider: JsonRpcProvider,
   from: string,
   amount: bigint,
-  opts: { proof?: string[]; signature?: string } = {}
+  opts: {
+    proof?: string[];
+    signature?: string;
+    forceSelector?: string;
+    extraSelectors?: MintSelector[];
+  } = {}
 ): Promise<GenericMintPlan | null> {
   // A public SeaDrop stage must be minted at the singleton, not by calling the
   // collection's EOA-restricted `mintSeaDrop`. Check that path BEFORE the
   // generic selector registry, which finds `mintSeaDrop` and simulates it
-  // from the wrong caller.
-  const seaDrop = await buildSeaDropGenericTx(contract, provider, from, amount);
+  // from the wrong caller. A forced selector opts out: the caller chose the
+  // exact function to target, so no other path may shadow it.
+  const seaDrop = opts.forceSelector ? null : await buildSeaDropGenericTx(contract, provider, from, amount);
   if (seaDrop) return seaDrop;
 
   const screen = await screenMintContract(contract, provider);

@@ -12,6 +12,7 @@
 //   manifold  — manifold.xyz claim URL (needs the claim contract, not the slug)
 //   zora      — zora.co collect URL
 //   direct    — a bare contract address, optionally with a chain and amount
+//   site      — any other URL: scanned for contract addresses, then verified
 //
 // A bare slug is ambiguous between OpenSea and Scatter. We try OpenSea first
 // (it is the primary platform) and fall back to Scatter, because a wrong guess
@@ -19,7 +20,10 @@
 
 import { resolveSlug, isSlug } from "./slug-resolver";
 import { getScatterCollection, ScatterCollection } from "./scatter";
-import { CHAINS, chainKeyFromId } from "./chains";
+import { CHAINS, chainKeyFromId, resolveChain } from "./chains";
+import { scanWithBundles } from "./site-scanner";
+import { isContract } from "./contract-verify";
+import chalk from "chalk";
 
 const ADDR = "0x[a-fA-F0-9]{40}";
 
@@ -94,7 +98,7 @@ export function supportedChainKeys(): string[] {
 
 // ── Target descriptor ───────────────────────────────────────────────────────
 
-export type TargetPlatform = "opensea" | "scatter" | "manifold" | "zora" | "direct";
+export type TargetPlatform = "opensea" | "scatter" | "manifold" | "zora" | "direct" | "site";
 
 export interface ParsedTarget {
   platform: TargetPlatform;
@@ -106,6 +110,8 @@ export interface ParsedTarget {
   claimId?: string;
   chain?: string;
   tokenId?: string;
+  /** Generic site URL, set when `platform === "site"`. */
+  url?: string;
   amount: number;
 }
 
@@ -122,6 +128,8 @@ export interface ResolvedTarget {
   /** True when resolution used a fallback (scrape / Scatter API) rather than
    *  the authoritative REST endpoint. */
   resolvedViaFallback: boolean;
+  /** True when the contract came from scanning a generic site. */
+  viaSite?: boolean;
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────────
@@ -271,8 +279,19 @@ export function parseTarget(input: string): ParsedTarget {
     return { platform: "opensea", slug: s.toLowerCase(), amount: 1 };
   }
 
+  // Any other URL-shaped target is a custom mint site. Do not reject it —
+  // resolveTarget() will run the site scanner and verify the best candidate
+  // on-chain before handing back a contract.
+  if (hostOf(s)) {
+    return {
+      platform: "site",
+      url: s,
+      amount: extractAmount(s),
+    };
+  }
+
   throw new Error(
-    `Could not parse "${input}" as an OpenSea/Scatter/Manifold/Zora link, a slug, or a contract address`
+    `Could not parse "${input}" as an OpenSea/Scatter/Manifold/Zora link, a slug, a contract address, or a site URL`
   );
 }
 
@@ -419,6 +438,34 @@ async function resolveTargetUnchecked(
         tokenId: target.tokenId,
         resolvedViaFallback: false,
       };
+    }
+
+    case "site": {
+      if (!target.url) return null;
+      const chainKey = target.chain || preferredChain || "ethereum";
+      const chain = resolveChain(chainKey);
+      if (!chain) return null;
+      console.log(chalk.gray(`  ↳ Custom site: scanning ${target.url} for a mint contract…`));
+      const scan = await scanWithBundles(target.url, 8000, 5, 10);
+      const candidates = scan?.candidates ?? [];
+      for (const c of candidates.slice(0, 8)) {
+        if (await isContract(c.address, chain.chainId)) {
+          console.log(
+            chalk.gray(
+              `  ✓ Site scan found verified contract ${c.address} (score ${c.score}, ${c.source}).`
+            )
+          );
+          return {
+            platform: "direct",
+            contract: c.address,
+            chainKey,
+            amount: target.amount,
+            resolvedViaFallback: true,
+            viaSite: true,
+          };
+        }
+      }
+      return null;
     }
 
     case "direct": {

@@ -1,0 +1,367 @@
+// Mint-selector inspector: enumerate every mint-looking function on a contract,
+// say what each needs and whether it is open now, then target several of them
+// serially. The raw pieces (ABI candidates, param roles, revert classification)
+// already existed; this module surfaces them instead of collapsing to one plan.
+import chalk from "chalk";
+import { JsonRpcProvider, Wallet, Interface } from "ethers";
+import { CHAINS, explorerTx, formatNative, resolveChain, type ChainProfile } from "./chains";
+import { resolveRpcsForChain } from "./rpc-resolver";
+import {
+  fetchAbi, deriveMintCandidates, classifyParam, synthFromAbi, probeAbiCandidate,
+  readPriceFromAbi, type AbiMintCandidate,
+} from "./abi-mint";
+import {
+  MINT_SIGNATURES, buildGenericMintTx, detectPrice, isPlanBroadcastable,
+  type MintSelector,
+} from "./mint-generic";
+import { classifyRevert } from "./simulate";
+import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
+import { createRbfMonitor, type RbfOptions } from "./rbf";
+import { askText, askYesNo } from "./prompt";
+import { loadHotWallets } from "./hot-cli";
+import { parseTargetRanks } from "./hot-cli";
+
+const MAX_SELECTORS = 24;
+
+export interface SelectorReport {
+  rank: number;
+  selector: string;
+  signature: string;
+  cls: string;
+  status: string;
+  /** Stage liveness, including for selectors whose proof we cannot supply. */
+  stage: string;
+  detail: string;
+  price: string;
+  exists: boolean;
+  buildable: boolean;
+  candidate: AbiMintCandidate;
+  mintSelector: MintSelector | null;
+}
+
+/** Turn an ABI candidate into a synthesizable MintSelector when possible. */
+function toMintSelector(c: AbiMintCandidate): MintSelector | null {
+  const args: MintSelector["args"] = [];
+  for (const input of c.inputs) {
+    const role = classifyParam(input.name, input.type);
+    if (role === "unknown") return null;
+    args.push(
+      role === "recipient" ? "to"
+        : role === "quantity" ? "amount"
+          : role === "tokenId" ? "id"
+            : role === "proof" ? "proof"
+              : role === "signature" ? "signature"
+                : "data"
+    );
+  }
+  const needs = args.includes("proof") ? "proof" : args.includes("signature") ? "signature" : undefined;
+  return { sig: c.signature, selector: c.selector, args, needs, weight: 1 };
+}
+
+/** A candidate for a catalog-only selector (no verified ABI needed). */
+function catalogCandidate(s: MintSelector): AbiMintCandidate {
+  const iface = new Interface([`function ${s.sig} payable`]);
+  const fn = iface.fragments[0] as any;
+  return {
+    name: fn.name,
+    signature: s.sig,
+    selector: s.selector,
+    inputs: (fn.inputs ?? []).map((i: any) => ({ name: i.name, type: i.type, internalType: i.internalType })),
+    stateMutability: "payable",
+    payable: true,
+  };
+}
+
+function classifyCandidate(c: AbiMintCandidate): string {
+  const roles = c.inputs.map((i) => classifyParam(i.name, i.type));
+  if (roles.includes("proof")) return "needs merkle proof";
+  if (roles.includes("signature")) return "needs signature / third-party";
+  if (roles.includes("unknown")) return "structured / unclassifiable";
+  return "public-shaped (no proof)";
+}
+
+/**
+ * Enumerate and probe all mint-looking selectors. `from` is the wallet used
+ * for the read-only eth_call simulation; nothing is broadcast here.
+ */
+export async function inspectMintSelectors(
+  address: string,
+  chain: ChainProfile,
+  from: string,
+  opts: { apiKey?: string; rpc?: string[]; amount?: bigint; timeoutMs?: number } = {}
+): Promise<SelectorReport[]> {
+  const amount = opts.amount ?? 1n;
+  const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
+  if (!urls.length) return [];
+  const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  try {
+    const got = await fetchAbi(chain.chainId, address, {
+      etherscanKey: opts.apiKey,
+      timeoutMs: opts.timeoutMs ?? 8000,
+    });
+    const abi = got.abi ?? [];
+    const entries: Array<{ candidate: AbiMintCandidate; ms: MintSelector | null }> = [];
+    const seen = new Set<string>();
+    for (const c of deriveMintCandidates(abi)) {
+      entries.push({ candidate: c, ms: toMintSelector(c) });
+      seen.add(c.selector.toLowerCase());
+    }
+    // The hardcoded catalog still probes contracts with no verified ABI.
+    for (const s of MINT_SIGNATURES) {
+      if (seen.has(s.selector.toLowerCase())) continue;
+      entries.push({ candidate: catalogCandidate(s), ms: s });
+      seen.add(s.selector.toLowerCase());
+    }
+
+    const priceInfo = abi.length
+      ? await readPriceFromAbi(address, provider, abi, amount)
+      : await detectPrice(address, provider, amount).catch(() => null);
+    const price = priceInfo?.price ?? 0n;
+
+    const reports: SelectorReport[] = [];
+    for (const { candidate, ms } of entries.slice(0, MAX_SELECTORS)) {
+      const cls = classifyCandidate(candidate);
+      const synth = synthFromAbi(candidate, { to: from, amount, tokenId: 0n });
+      if (!synth.ok) {
+        // The ABI says the function exists; we cannot supply its real proof.
+        // A READ-ONLY probe with a dummy proof tells us whether the stage is
+        // open: "not eligible / invalid merkle" means it is live and only the
+        // proof is missing; "not active / not started" means it opens later.
+        let stage = "UNKNOWN";
+        const dummy = synthFromAbi(candidate, {
+          to: from,
+          amount,
+          tokenId: 0n,
+          proof: ["0x" + "00".repeat(32)],
+          signature: "0x" + "00".repeat(65),
+        });
+        if (dummy.ok) {
+          const probe = await probeAbiCandidate(
+            address, provider, candidate, dummy.args ?? [], from, price
+          );
+          if (probe.wouldSucceed) stage = "LIVE (dummy proof passed — verify)";
+          else if (probe.exists) {
+            const pattern = classifyRevert(probe.error);
+            stage =
+              pattern?.label === "wallet not eligible" ||
+              pattern?.label === "signature invalid or expired"
+                ? "LIVE (needs your proof/signature)"
+                : pattern?.label === "sale not active" || pattern?.label === "sale has not started"
+                  ? "NOT ACTIVE (opens later)"
+                  : pattern?.label === "sale has ended"
+                    ? "ENDED"
+                    : "GATED";
+          }
+        }
+        reports.push({
+          rank: 0, selector: candidate.selector, signature: candidate.signature, cls,
+          status: "GATED", stage, detail: synth.reason ?? "cannot build calldata",
+          price: formatNative(price, chain.chainId), exists: true, buildable: false,
+          candidate, mintSelector: ms,
+        });
+        continue;
+      }
+      const probe = await probeAbiCandidate(address, provider, candidate, synth.args ?? [], from, price);
+      let status: string;
+      let detail: string;
+      if (probe.wouldSucceed) {
+        status = "ACTIVE";
+        detail = "simulated successfully from this wallet";
+      } else if (probe.exists) {
+        const pattern = classifyRevert(probe.error);
+        status = pattern?.label ? pattern.label.toUpperCase() : "GATED";
+        detail = probe.error ?? "reverted";
+      } else {
+        status = "UNKNOWN";
+        detail = probe.error ?? "no answer — selector may be absent";
+      }
+      reports.push({
+        rank: 0, selector: candidate.selector, signature: candidate.signature, cls,
+        status,
+        stage: status === "ACTIVE" ? "LIVE (simulated)" : status,
+        detail, price: formatNative(price, chain.chainId),
+        exists: probe.exists || abi.length > 0,
+        buildable: ms != null,
+        candidate, mintSelector: ms,
+      });
+    }
+
+    const order: Record<string, number> = {
+      ACTIVE: 0, "SALE NOT ACTIVE": 1, "SALE HAS NOT STARTED": 1,
+      "SALE HAS ENDED": 3, "WALLET NOT ELIGIBLE": 3, GATED: 4, UNKNOWN: 5,
+    };
+    reports.sort((a, b) => (order[a.status] ?? 6) - (order[b.status] ?? 6));
+    reports.forEach((r, i) => (r.rank = i + 1));
+    return reports;
+  } finally {
+    provider.destroy();
+  }
+}
+
+const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+export function printSelectorTable(reports: SelectorReport[], chain: ChainProfile): void {
+  console.log(chalk.bold.white(`\nMint selectors on ${chain.name} (${reports.length} found)`));
+  console.log(chalk.gray("  # | selector | function | class | status | stage | price | note"));
+  for (const r of reports) {
+    console.log(
+      `  ${String(r.rank).padStart(2)} | ${r.selector} | ${clip(r.signature, 36).padEnd(36)} | ` +
+        `${clip(r.cls, 22).padEnd(22)} | ${clip(r.status, 14).padEnd(14)} | ` +
+        `${clip(r.stage, 32).padEnd(32)} | ${r.price} | ${clip(r.detail, 50)}`
+    );
+  }
+  console.log(
+    chalk.gray(
+      "  Status is a READ-ONLY simulation from this wallet, not a promise: 'not active' can open later; " +
+        "proof/signature selectors need data this tool never fabricates."
+    )
+  );
+}
+
+/** Resolve a rank spec interactively or from --select. */
+export async function selectSelectorRanks(
+  reports: SelectorReport[],
+  spec?: string | null
+): Promise<number[]> {
+  if (spec) return parseTargetRanks(spec, reports.length, "--select");
+  if (!process.stdin.isTTY) {
+    throw new Error("no TTY: pass --select <ranks> to target selectors headlessly");
+  }
+  for (;;) {
+    const raw = (
+      await askText("  › target which selectors? (1,3 / 1-3 / all), blank = none: ", "")
+    ).trim();
+    if (!raw || /^none$/i.test(raw)) return [];
+    try {
+      return parseTargetRanks(raw, reports.length, "--select");
+    } catch (e: any) {
+      console.log(chalk.red(`  ✗ ${e?.message ?? e}`));
+    }
+  }
+}
+
+/** Build and send one plan per chosen selector, in order, reporting each. */
+export async function runSelectedMints(
+  reports: SelectorReport[],
+  ranks: number[],
+  address: string,
+  chain: ChainProfile,
+  opts: {
+    amount?: bigint;
+    wallets?: string | null;
+    yes?: boolean;
+    rbf?: RbfOptions;
+    rpc?: string[];
+  } = {}
+): Promise<number> {
+  const amount = opts.amount ?? 1n;
+  const wallets = await loadHotWallets(opts.wallets);
+  if (!wallets) return 2;
+  const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
+  if (!urls.length) {
+    console.error(chalk.red("\n❌ No RPC configured — nothing was sent."));
+    return 2;
+  }
+  const extraSelectors = reports.map((r) => r.mintSelector).filter(Boolean) as MintSelector[];
+  let sent = 0;
+  let cancelled = 0;
+  let failed = 0;
+
+  for (let i = 0; i < ranks.length; i++) {
+    const report = reports[ranks[i] - 1];
+    const wallet = wallets[i % wallets.length];
+    console.log(
+      chalk.bold.white(
+        `\n── selector ${i + 1}/${ranks.length}: ${report.selector} ${report.signature} ──`
+      )
+    );
+    if (!report.buildable) {
+      failed++;
+      console.log(chalk.yellow(`  ⚠ cannot build calldata: ${report.detail} — moving on.`));
+      continue;
+    }
+    const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+    const plan = await buildGenericMintTx(address, provider, wallet.address, amount, {
+      forceSelector: report.selector,
+      extraSelectors,
+    });
+    provider.destroy();
+    if (!plan || !isPlanBroadcastable(plan)) {
+      failed++;
+      const why = plan?.simulationError ?? plan?.screen.findings.map((f) => f.code).join(", ") ?? "no plan";
+      console.log(chalk.yellow(`  ⚠ pre-mint screen blocked ${report.selector}: ${why} — moving on.`));
+      continue;
+    }
+    console.log(`  recipient : ${plan.to}`);
+    console.log(`  from      : ${wallet.address}`);
+    console.log(`  value     : ${formatNative(plan.value, chain.chainId)} ${chain.nativeSymbol}`);
+    console.log(`  selector  : ${plan.selector}`);
+    console.log(`  gasLimit  : ${plan.gas.gasLimit.toString()}`);
+    const ok =
+      opts.yes || (process.stdin.isTTY && (await askYesNo("Broadcast this transaction?", false)));
+    if (!ok) {
+      cancelled++;
+      console.log(chalk.gray("  – cancelled — moving on."));
+      continue;
+    }
+
+    const sendProvider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+    try {
+      const signer = new Wallet(wallet.key, sendProvider);
+      const tx = await signer.sendTransaction({
+        to: plan.to,
+        data: plan.data,
+        value: plan.value,
+        gasLimit: plan.gas.gasLimit,
+        ...(plan.gas.maxFeePerGas !== undefined ? { maxFeePerGas: plan.gas.maxFeePerGas } : {}),
+        ...(plan.gas.maxPriorityFeePerGas !== undefined
+          ? { maxPriorityFeePerGas: plan.gas.maxPriorityFeePerGas }
+          : {}),
+        ...(plan.gas.gasPrice !== undefined ? { gasPrice: plan.gas.gasPrice } : {}),
+      });
+      console.log(chalk.green(`  ✓ sent ${tx.hash} — ${explorerTx(chain.chainId, tx.hash)}`));
+      const monitor =
+        opts.rbf?.enabled &&
+        plan.gas.maxFeePerGas !== undefined &&
+        plan.gas.maxPriorityFeePerGas !== undefined
+          ? createRbfMonitor(opts.rbf, {
+              walletIndex: wallet.index,
+              address: wallet.address,
+              wallet: new Wallet(wallet.key),
+              txHash: tx.hash,
+              nonce: tx.nonce,
+              to: plan.to,
+              data: plan.data,
+              value: plan.value,
+              gasLimit: Number(plan.gas.gasLimit),
+              maxFeePerGas: plan.gas.maxFeePerGas,
+              maxPriorityFeePerGas: plan.gas.maxPriorityFeePerGas,
+              chainId: chain.chainId,
+              endpoints: parseRpcEndpoints(urls),
+              rpcUrls: urls,
+            })
+          : null;
+      const receipt = await waitForReceipt(tx.hash, urls, 60_000, {
+        onStalled: monitor ? (elapsed) => monitor.onStalled(elapsed) : undefined,
+        stallAfterMs: opts.rbf?.triggerMs ?? 2500,
+      });
+      const finalHash = monitor?.currentHash() ?? tx.hash;
+      if (!receipt || receipt.status === "REVERTED") {
+        failed++;
+        console.log(chalk.yellow(`  ⚠ no receipt / reverted — ${explorerTx(chain.chainId, finalHash)} — moving on.`));
+      } else {
+        sent++;
+        console.log(chalk.green(`  ✓ confirmed ${receipt.status} — ${finalHash}`));
+      }
+    } catch (e: any) {
+      failed++;
+      console.log(chalk.yellow(`  ⚠ send failed: ${e?.shortMessage ?? e?.message ?? e} — moving on.`));
+    } finally {
+      sendProvider.destroy();
+    }
+  }
+  console.log(chalk.bold.white(`\n${sent} sent, ${cancelled} cancelled, ${failed} failed of ${ranks.length} selectors.`));
+  return failed > 0 ? 2 : 0;
+}
+
+export { CHAINS, resolveChain };

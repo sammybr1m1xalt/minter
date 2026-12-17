@@ -171,10 +171,10 @@ export function parseHotArgs(argv: string[]): HotArgs {
  * table. Bounds are checked here because the row count is known only after
  * the scan, not while parsing flags.
  */
-export function parseTargetRanks(spec: string, count: number): number[] {
+export function parseTargetRanks(spec: string, count: number, label = "--target"): number[] {
   const raw = String(spec ?? "").trim().toLowerCase();
   const bad = (msg: string): never => {
-    throw new Error(`invalid --target "${spec}": ${msg}`);
+    throw new Error(`invalid ${label} "${spec}": ${msg}`);
   };
   if (raw === "all" || raw === "*") {
     return Array.from({ length: count }, (_, i) => i + 1);

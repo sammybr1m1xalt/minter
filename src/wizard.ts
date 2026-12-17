@@ -69,6 +69,9 @@ import {
 import { getValidApiKey } from "./opensea-key";
 import { getSessionCookies } from "./opensea-session";
 import { parseTarget, resolveTarget, chainSlug, ResolvedTarget } from "./target-resolver";
+import {
+  inspectMintSelectors, printSelectorTable, selectSelectorRanks, runSelectedMints,
+} from "./mint-inspect";
 import { parseWhen } from "./schedule";
 import { parsePriceSpec } from "./price-protection";
 import { findUniversalMint, findAllUniversalMints, explainFailure, UniversalMintPlan } from "./universal-mint";
@@ -436,6 +439,41 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
     // ── 8a. Gas (needed by both the phase path and the universal fallback) ──
    
     const gas = await promptGasGwei(chainProfile, rpcUrls);
+
+    // ── 8a2. All mint selectors on this contract ────────────────────────────
+    // Every mint-looking function is reported with what it needs and whether
+    // it is open right now. The user may target several serially; a blank
+    // selection continues the normal phase/universal flow unchanged.
+    try {
+      const selectorReports = await inspectMintSelectors(
+        nftInput, chainProfile, wallets[0].address,
+        { apiKey: apiKey || undefined, rpc: rpcUrls }
+      );
+      if (selectorReports.length) {
+        printSelectorTable(selectorReports, chainProfile);
+        const ranks = await selectSelectorRanks(selectorReports, null);
+        if (ranks.length) {
+          if (!rbfDecided) {
+            const enabled = opts.rbf ?? (process.stdin.isTTY
+              ? await askYesNo("Enable replace-by-fee if a mint has no receipt after 2.5s?", false)
+              : false);
+            rbfOpts = { enabled };
+            rbfDecided = true;
+            log.field("rbf", String(enabled));
+          }
+          const code = await runSelectedMints(selectorReports, ranks, nftInput, chainProfile, {
+            yes: false,
+            rbf: rbfOpts.enabled ? rbfOpts : undefined,
+            rpc: rpcUrls,
+          });
+          closePrompts();
+          if (code !== 0) process.exitCode = code;
+          return;
+        }
+      }
+    } catch (e: any) {
+      console.log(chalk.yellow(`  ⚠ Selector inspection failed: ${e?.message ?? e}`));
+    }
 
     // ── 8b. Universal probe ─────────────────────────────────────────────────
     // OpenSea only knows about drops it hosts. A plain ERC721 with its own
@@ -2166,7 +2204,7 @@ async function promptTarget(
   console.log(chalk.bold.white("\nNFT target"));
   console.log(
     chalk.gray(
-      "  Paste an OpenSea, Scatter, Zora or Manifold link, a collection slug, or a contract address."
+      "  Paste an OpenSea, Scatter, Zora or Manifold link, a custom mint site URL, a slug, or a contract address."
     )
   );
   console.log(chalk.gray("  Chain aliases work too: \"0xabc… on base\", \"slug matic\", \"--chain arb\"."));
@@ -2228,7 +2266,7 @@ async function promptTarget(
     // without any lookup. Confirm it is a contract on the selected chain before
     // accepting it, so a wallet address or a dead link is caught here rather
     // than after a full discovery pass.
-    if (resolved && parsed.platform === "direct") {
+    if (resolved && (parsed.platform === "direct" || parsed.platform === "site")) {
       const v = await verifyContract(resolved.contract, resolveChain(resolved.chainKey)!.chainId);
       if (!v.isContract) {
         console.log(chalk.red(`  ✗ ${resolved.contract} is not a contract on ${resolveChain(resolved.chainKey)?.name} (${v.reason}).`));
