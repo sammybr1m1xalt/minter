@@ -271,11 +271,13 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   }
 
   // ── 4. NFT target ──────────────────────────────────────────────────────
+  const forceLogin = opts.siteAuth === true || opts.siteBrowser === true;
   const target = opts.target
-    ? await promptTarget(log, chainKey, opts.target, apiKey)
-    : await promptTarget(log, chainKey, null, apiKey);
+    ? await promptTarget(log, chainKey, opts.target, apiKey, forceLogin)
+    : await promptTarget(log, chainKey, null, apiKey, forceLogin);
   const nftInput = target.contract;
   const siteUrl = target.siteUrl;
+  const simulateLogin = target.simulateLogin === true;
   chainKey = target.chainKey;
   // The target can name a different chain than the one prompted for (a
   // chain-bearing link, or a slug that lives on another network). The profile
@@ -324,18 +326,45 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   let authProfile: SiteAuthProfile | null = null;
   if (authUrl) {
     console.log(chalk.gray(`\n  Custom site: ${authUrl}`));
-    // Read-only probe only. Actual login / browser simulation is deferred until
-    // a proof-gated selector is picked, so we never sign or launch a browser
-    // for a mint that did not need it.
     authProfile = await probeSiteAuth(authUrl, 12_000);
     if (!authProfile) {
       console.log(chalk.yellow("    ⚠ Could not read the site over HTTP."));
     } else {
       console.log(chalk.gray(`    Auth mechanism: ${authProfile.kind} — ${authProfile.evidence.join(" · ")}`));
     }
-    console.log(
-      chalk.gray("    Proof will be fetched automatically if you target a gated selector.")
-    );
+    if (simulateLogin || opts.siteAuth || opts.siteBrowser) {
+      // The operator chose login at target time (or forced it with a flag), so
+      // acquire proof now, before any selector probing.
+      if (!authProfile) {
+        console.log(chalk.yellow("    ⚠ Cannot simulate login — site could not be read."));
+      } else if (authProfile.kind === "siwe") {
+        const consent =
+          opts.siteAuth === true ||
+          (process.stdin.isTTY &&
+            (await askYesNo("Simulate SIWE login with this wallet to fetch proof?", true)));
+        if (consent) {
+          const r = await loginAndDiscover(authUrl, wallets[0], authProfile, {
+            chainId: chainProfile.chainId,
+          });
+          console.log(chalk.gray(`    ${r.note}`));
+          siteProof = r.proof;
+          siteSignature = r.signature;
+        }
+      } else if (!findBrowserExecutable()) {
+        console.log(chalk.yellow(`    ⚠ ${browserInstallHint()}`));
+      } else {
+        const r = await probeInjectedSite(authUrl, wallets[0], {
+          chainId: chainProfile.chainId,
+        });
+        if (r) console.log(chalk.gray(`    ${r.note}`));
+        siteProof = r?.proof;
+        siteSignature = r?.signature;
+      }
+    } else {
+      console.log(
+        chalk.gray("    Proof will be fetched automatically if you target a gated selector.")
+      );
+    }
   }
 
   // ── 5. RPC endpoints ──────────────────────────────────────────────────
@@ -2330,7 +2359,12 @@ async function promptTarget(
   chainKey: string,
   prefill?: string | null,
   apiKey?: string,
-): Promise<{ contract: string; label: string; chainKey: string; siteUrl?: string; resolved: ResolvedTarget | null }> {
+  forceLogin?: boolean,
+): Promise<{
+  contract: string; label: string; chainKey: string;
+  siteUrl?: string; simulateLogin?: boolean;
+  resolved: ResolvedTarget | null;
+}> {
   console.log(chalk.bold.white("\nNFT target"));
   console.log(
     chalk.gray(
@@ -2430,9 +2464,29 @@ async function promptTarget(
       console.log(chalk.gray("    (resolved via fallback — verify the contract before minting)"));
     }
 
+    // A custom site resolves to a contract, but the contract alone may not
+    // carry the allowlist proof. Ask what to do BEFORE selector probing starts.
+    let simulateLogin = false;
+    if (parsed.platform === "site" && resolved) {
+      if (forceLogin) {
+        simulateLogin = true;
+      } else if (process.stdin.isTTY) {
+        const choice = await askChoice<string>(
+          "This site resolved to a contract — how should the wizard proceed?",
+          [
+            { label: "Probe the contract directly", value: "direct", hint: "report selectors, no login" },
+            { label: "Simulate web login for allowlist proof", value: "login", hint: "SIWE or injected wallet in Chrome" },
+          ],
+          0
+        );
+        simulateLogin = choice === "login";
+      }
+    }
+
     return {
       contract: resolved.contract, label, chainKey: resolved.chainKey, resolved,
       siteUrl: parsed.platform === "site" ? parsed.url : undefined,
+      simulateLogin,
     };
   }
 }

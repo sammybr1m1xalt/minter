@@ -1005,12 +1005,14 @@ is found the tool prints install instructions instead of downloading silently.
 WalletConnect-only sites are still detected but not emulated: that is a relay
 handshake, not an injected provider, and remains a manual `--proof` case.
 
-In both the wizard and `--mints`, the site probe at target time is **read-only**
-— it reports the mechanism but does not sign or launch a browser. As soon as
-you select a gated selector, the tool acquires proof automatically: SIWE login
-for SIWE sites (with a confirmation), or the headless-browser shim for
-injected-only sites. If that yields no proof, the run is cancelled before any
-scheduling wait. A bare contract target still cannot be auto-matched to a site,
+In the main wizard, pasting a custom site URL now asks at target time whether to
+**probe the resolved contract directly** or **simulate a web login for allowlist
+proof**. Choosing login (or passing `--site-auth` / `--site-browser`) probes the
+site and acquires proof immediately, before the selector table. Choosing direct
+probing keeps the run read-only until a gated selector is selected — at that
+point proof is acquired automatically: SIWE login for SIWE sites (with a
+confirmation), or the headless-browser shim for injected-only sites. If that
+yields no proof, the run is cancelled before any scheduling wait. A bare contract target still cannot be auto-matched to a site,
 but an interactive run is now asked **at that moment** for the mint site URL
 (blank cancels). Entering it there runs the exact same probe → SIWE/browser →
 proof flow as if the site had been the target from the start. Headless runs can
