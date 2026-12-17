@@ -72,6 +72,7 @@ import { parseTarget, resolveTarget, chainSlug, ResolvedTarget } from "./target-
 import {
   inspectMintSelectors, printSelectorTable, selectSelectorRanks, runSelectedMints,
 } from "./mint-inspect";
+import { adjustQuantities } from "./mints-cli";
 import { parseWhen } from "./schedule";
 import { parsePriceSpec } from "./price-protection";
 import { findUniversalMint, findAllUniversalMints, explainFailure, UniversalMintPlan } from "./universal-mint";
@@ -453,6 +454,26 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         printSelectorTable(selectorReports, chainProfile);
         const ranks = await selectSelectorRanks(selectorReports, null);
         if (ranks.length) {
+          // Settle quantity against on-chain limits here too — the wizard asks
+          // for a number once up front, but that is not reconciled with the
+          // contract's walletLimit/allowlistLimit/mintedBy until now.
+          let quantities: { defaultAmount: bigint; perRank: Map<number, bigint> };
+          try {
+            quantities = await adjustQuantities(selectorReports, ranks, {
+              defaultAmount: BigInt(quantity), perRank: new Map(),
+            });
+          } catch (e: any) {
+            console.log(chalk.red(`\n❌ ${e?.message ?? e}\n`));
+            closePrompts();
+            return;
+          }
+          if (quantities.perRank.size) {
+            console.log(
+              chalk.gray(
+                `  quantities: ${ranks.map((r) => `#${r}=${quantities.perRank.get(r) ?? quantities.defaultAmount}`).join(", ")}`
+              )
+            );
+          }
           if (!rbfDecided) {
             const enabled = opts.rbf ?? (process.stdin.isTTY
               ? await askYesNo("Enable replace-by-fee if a mint has no receipt after 2.5s?", false)
@@ -462,7 +483,8 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
             log.field("rbf", String(enabled));
           }
           const code = await runSelectedMints(selectorReports, ranks, nftInput, chainProfile, {
-            amount: BigInt(quantity),
+            amount: quantities.defaultAmount,
+            amounts: quantities.perRank,
             yes: false,
             rbf: rbfOpts.enabled ? rbfOpts : undefined,
             rpc: rpcUrls,

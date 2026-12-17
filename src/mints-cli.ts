@@ -83,8 +83,9 @@ export async function adjustQuantities(
       );
     } else {
       console.log(
-        chalk.gray(
-          `  #${rank} ${report.selector}: quantity ${current} (${allowed} left on-chain — can request more).`
+        chalk.yellow(
+          `  ℹ #${rank} ${report.selector}: quantity ${current} is below the on-chain limit ` +
+            `(${limit} max, ${used} minted, ${allowed} left — you can request up to ${allowed}).`
         )
       );
     }
