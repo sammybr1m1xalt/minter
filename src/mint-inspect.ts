@@ -36,6 +36,12 @@ export interface SelectorReport {
   detail: string;
   price: string;
   priceWei: bigint;
+  limits: string;
+  limitExceeded: boolean;
+  walletLimit: number | null;
+  allowlistLimit: number | null;
+  mintedTotal: number | null;
+  mintedAllowlist: number | null;
   exists: boolean;
   buildable: boolean;
   candidate: AbiMintCandidate;
@@ -176,6 +182,82 @@ export async function waitForPhase(
   }
 }
 
+interface WalletLimitInfo {
+  text: string;
+  walletLimit: number | null;
+  allowlistLimit: number | null;
+  mintedTotal: number | null;
+  mintedAllowlist: number | null;
+  publicExceeded: boolean;
+  allowlistExceeded: boolean;
+}
+
+/** Read per-wallet limit getters and compare them with the requested amount. */
+async function readWalletLimits(
+  address: string,
+  provider: JsonRpcProvider,
+  abi: any[],
+  from: string,
+  quantity: bigint
+): Promise<WalletLimitInfo> {
+  const empty: WalletLimitInfo = {
+    text: "no per-wallet limit getter", walletLimit: null, allowlistLimit: null,
+    mintedTotal: null, mintedAllowlist: null, publicExceeded: false, allowlistExceeded: false,
+  };
+  if (!abi.length) return { ...empty, text: "no verified ABI — limits unknown" };
+  const iface = new Interface(abi);
+  const values: Record<string, any> = {};
+  for (const name of ["walletLimit", "allowlistLimit", "mintedBy"]) {
+    if (!iface.fragments.some((f) => f.type === "function" && (f as any).name === name)) continue;
+    try {
+      const data = iface.encodeFunctionData(name, name === "mintedBy" ? [from] : []);
+      const raw = await provider.call({ to: address, data });
+      values[name] = iface.decodeFunctionResult(name, raw);
+    } catch {
+      // A getter that reverts gives no limit information.
+    }
+  }
+  if (!Object.keys(values).length) return empty;
+
+  const num = (v: any): number | null => {
+    if (v == null) return null;
+    const n = Number(typeof v === "bigint" ? v : v[0]);
+    return Number.isFinite(n) ? n : null;
+  };
+  const walletLimit = num(values.walletLimit?.[0]);
+  const allowlistLimit = num(values.allowlistLimit?.[0]);
+  const minted = values.mintedBy
+    ? { total: Number(values.mintedBy[0]), allowlist: Number(values.mintedBy[1]) }
+    : null;
+  const parts: string[] = [];
+  if (walletLimit != null) parts.push(`walletLimit=${walletLimit}`);
+  if (allowlistLimit != null) parts.push(`allowlistLimit=${allowlistLimit}`);
+  if (minted) {
+    parts.push(`mintedBy(${from.slice(0, 8)}…): total=${minted.total}, allowlist=${minted.allowlist}`);
+  }
+  let publicExceeded = false;
+  let allowlistExceeded = false;
+  if (walletLimit != null && minted) {
+    const left = walletLimit - minted.total;
+    parts.push(left >= Number(quantity) ? `public: ${left} left` : `public: need ${quantity}, only ${left} left`);
+    publicExceeded = left < Number(quantity);
+  }
+  if (allowlistLimit != null && minted) {
+    const left = allowlistLimit - minted.allowlist;
+    parts.push(
+      left >= Number(quantity) ? `allowlist: ${left} left` : `allowlist: need ${quantity}, only ${left} left`
+    );
+    allowlistExceeded = left < Number(quantity);
+  }
+  return {
+    text: parts.join(" · "),
+    walletLimit, allowlistLimit,
+    mintedTotal: minted?.total ?? null,
+    mintedAllowlist: minted?.allowlist ?? null,
+    publicExceeded, allowlistExceeded,
+  };
+}
+
 /** Read-only re-check just before a scheduled broadcast. */
 export async function selectorIsLive(
   address: string,
@@ -243,6 +325,7 @@ export async function inspectMintSelectors(
       : await detectPrice(address, provider, amount).catch(() => null);
     const price = priceInfo?.price ?? 0n;
     const opens = await readOpensInfo(address, provider, abi);
+    const limits = await readWalletLimits(address, provider, abi, from, amount);
 
     const reports: SelectorReport[] = [];
     for (const { candidate, ms } of entries.slice(0, MAX_SELECTORS)) {
@@ -304,7 +387,12 @@ export async function inspectMintSelectors(
         }
         reports.push({
           rank: 0, selector: candidate.selector, signature: candidate.signature, cls,
-          status: "GATED", stage, opens, detail: synth.reason ?? "cannot build calldata",
+          status: "GATED", stage, opens,
+          limits: limits.text,
+          limitExceeded: cls === "needs merkle proof" ? limits.allowlistExceeded : limits.publicExceeded,
+          walletLimit: limits.walletLimit, allowlistLimit: limits.allowlistLimit,
+          mintedTotal: limits.mintedTotal, mintedAllowlist: limits.mintedAllowlist,
+          detail: synth.reason ?? "cannot build calldata",
           price: formatNative(price, chain.chainId), priceWei: price, exists: true, buildable: false,
           candidate, mintSelector: ms,
         });
@@ -329,6 +417,10 @@ export async function inspectMintSelectors(
         status,
         stage: status === "ACTIVE" ? "LIVE (simulated)" : status,
         opens,
+        limits: limits.text,
+        limitExceeded: cls === "needs merkle proof" ? limits.allowlistExceeded : limits.publicExceeded,
+        walletLimit: limits.walletLimit, allowlistLimit: limits.allowlistLimit,
+        mintedTotal: limits.mintedTotal, mintedAllowlist: limits.mintedAllowlist,
         detail, price: formatNative(price, chain.chainId), priceWei: price,
         exists: probe.exists || abi.length > 0,
         buildable: ms != null,
@@ -336,9 +428,17 @@ export async function inspectMintSelectors(
       });
     }
 
+    for (const r of reports) {
+      if (r.limitExceeded) {
+        r.status = "LIMIT EXCEEDED";
+        r.stage = "LIMIT EXCEEDED";
+        r.detail = `${r.detail} · ${r.limits}`;
+      }
+    }
     const order: Record<string, number> = {
       ACTIVE: 0, "SALE NOT ACTIVE": 1, "SALE HAS NOT STARTED": 1,
-      "SALE HAS ENDED": 3, "WALLET NOT ELIGIBLE": 3, GATED: 4, UNKNOWN: 5,
+      "LIMIT EXCEEDED": 2, "SALE HAS ENDED": 3, "WALLET NOT ELIGIBLE": 3,
+      GATED: 4, UNKNOWN: 5,
     };
     reports.sort((a, b) => (order[a.status] ?? 6) - (order[b.status] ?? 6));
     reports.forEach((r, i) => (r.rank = i + 1));
@@ -361,6 +461,7 @@ export function printSelectorTable(reports: SelectorReport[], chain: ChainProfil
     );
   }
   console.log(chalk.gray(`  Opens: ${reports[0]?.opens ?? "unknown"}`));
+  console.log(chalk.gray(`  Limits: ${reports[0]?.limits ?? "unknown"}`));
   console.log(
     chalk.gray(
       "  Status is a READ-ONLY simulation from this wallet, not a promise: 'not active' can open later; " +
@@ -437,6 +538,21 @@ export async function runSelectedMints(
       failed++;
       console.log(chalk.yellow(`  ⚠ cannot build calldata: ${report.detail} — moving on.`));
       continue;
+    }
+    {
+      // Recompute against THIS selector's quantity (per-rank overrides change it).
+      const isAllowlist = report.cls === "needs merkle proof";
+      const limit = isAllowlist ? report.allowlistLimit : report.walletLimit;
+      const used = isAllowlist ? report.mintedAllowlist : report.mintedTotal;
+      if (limit != null && used != null && Number(amount) > limit - used) {
+        failed++;
+        console.log(
+          chalk.yellow(
+            `  ⚠ quantity ${amount} exceeds the on-chain limit (${limit} total, ${used} used) for ${report.selector} — moving on.`
+          )
+        );
+        continue;
+      }
     }
     if (opts.atMs != null) {
       // The time came from the operator (website/announcement), not the chain.

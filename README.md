@@ -903,6 +903,13 @@ each selector is re-probed immediately before firing; if it is still closed the
 tool retries for `--at-grace` ms (default 120s) and then reports that selector
 as failed and moves on. `--watch-phase` and `--at` can be combined.
 
+A `Limits:` line reads `walletLimit()` / `allowlistLimit()` / `mintedBy(address)`
+when the contract exposes them and compares them with the requested quantity.
+A selector that would exceed its limit is marked `LIMIT EXCEEDED` in the table
+and skipped before any transaction is built, so an over-limit request never
+reaches a node. Selectors needing a proof are checked against the allowlist
+limit; others against the wallet limit.
+
 `--quantity` (aliases `-q`, `--amount`) controls how many NFTs each selected
 selector requests: `3` applies to all of them, while `1:2,3:4` sets a quantity
 per **rank number** from the table (unlisted ranks stay at 1). Invalid ranks and
