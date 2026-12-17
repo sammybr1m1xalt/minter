@@ -71,9 +71,9 @@ import { getSessionCookies } from "./opensea-session";
 import { parseTarget, resolveTarget, chainSlug, ResolvedTarget } from "./target-resolver";
 import {
   inspectMintSelectors, printSelectorTable, selectSelectorRanks, runSelectedMints,
-  proofRequirementError,
+  proofRequirementError, waitForPhase,
 } from "./mint-inspect";
-import { adjustQuantities } from "./mints-cli";
+import { adjustQuantities, parseProof, parseSignature } from "./mints-cli";
 import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { makeSiteProofRetry, type ProofRetry } from "./site-proof-retry";
@@ -165,6 +165,13 @@ export interface WizardOptions {
   site?: string;
   /** Drive an injected wallet in headless Chrome when site-auth cannot help. */
   siteBrowser?: boolean;
+  /** Explicit off-chain mint data for the selector path. */
+  proof?: string | null;
+  signature?: string | null;
+  /** Wait for phase() to reach this value before firing a selector. */
+  watchPhase?: number | null;
+  /** Grace window for a scheduled selector, in ms. */
+  atGraceMs?: number;
 }
 
 export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promise<void> {
@@ -322,6 +329,12 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   // user opted in, and anything a browser-only site needs is reported honestly.
   let siteProof: string[] | undefined;
   let siteSignature: string | undefined;
+  try {
+    siteProof = parseProof(opts.proof ?? null);
+    siteSignature = parseSignature(opts.signature ?? null);
+  } catch (e: any) {
+    throw new Error(e?.message ?? e);
+  }
   const proofTrace: ProofTraceEntry[] = [];
   // Site auth belongs to custom-site targets. A bare contract is probed on-chain
   // only; its proof must already be available (from --proof or a previous site
@@ -645,7 +658,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
           }
           let retryProof: ProofRetry | undefined;
           if (proofErr) {
-            const scheduled = !!opts.at;
+            const scheduled = !!opts.at || opts.watchPhase != null;
             if (scheduled && authUrl) {
               console.log(
                 chalk.yellow(
@@ -678,7 +691,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
                   siteUrl: authUrl,
                   wallet: wallets[0].address,
                   limits: selectorReports[ranks[0] - 1]?.limits,
-                  scheduled: !!opts.at,
+                  scheduled: !!opts.at || opts.watchPhase != null,
                 })}\n\n  Nothing was scheduled or sent.\n`
               )
             );
@@ -714,9 +727,19 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
             log.field("rbf", String(enabled));
           }
           // The selector path used to skip the wizard's timing step entirely.
-          // Apply --at here so a gated selector can be scheduled like any other.
+          // Apply --at / --watch-phase here so gated selectors can be scheduled.
           if (opts.at) {
             await waitForMintTime(new Date(parseWhen(opts.at) * 1000), 0);
+          }
+          if (opts.watchPhase != null) {
+            const ready = await waitForPhase(nftInput, chainProfile, opts.watchPhase, {
+              rpc: rpcUrls,
+              timeoutMs: 3_600_000,
+            });
+            if (!ready) {
+              closePrompts();
+              return;
+            }
           }
           const code = await runSelectedMints(selectorReports, ranks, nftInput, chainProfile, {
             amount: quantities.defaultAmount,
@@ -724,6 +747,8 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
             proof: siteProof,
             signature: siteSignature,
             retryProof,
+            wallets: opts.wallets,
+            atGraceMs: opts.atGraceMs,
             yes: false,
             rbf: rbfOpts.enabled ? rbfOpts : undefined,
             rpc: rpcUrls,

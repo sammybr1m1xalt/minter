@@ -960,9 +960,10 @@ minter --mints <contract> --select 3 --signature 0x… --yes
 ```
 
 `--proof` takes comma-separated `bytes32` values; `--signature` takes 64 or 65
-bytes of hex. These are the **primary** path: deterministic, and the data is
-always re-simulated on-chain before a transaction is built. Nothing is ever
-fabricated.
+bytes of hex. Both work in `--mints` **and** in the main wizard's selector path,
+alongside `--watch-phase`, `--at`, `--at-grace`, `--wallets`, and `--rbf`. These
+are the **primary** path: deterministic, and the data is always re-simulated
+on-chain before a transaction is built. Nothing is ever fabricated.
 
 When the target is a **bare contract**, the flow is: report the selectors, then
 if you pick one that needs proof/signature, check whether that data is already
