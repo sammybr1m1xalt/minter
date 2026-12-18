@@ -1038,9 +1038,22 @@ forces it. A `window.ethereum` shim backed by your wallet answers
 `eth_requestAccounts` / `eth_chainId` and, if the site asks,
 `personal_sign` / `eth_signTypedData_v4` — the private key never enters the
 page. `eth_sendTransaction` is refused, so broadcasting stays in the normal
-on-chain-simulated path. After the connect flow, the API responses the page made
-are read for `proof` / `signature`, and anything found feeds the `--proof` path
-above.
+on-chain-simulated path. The shim is deliberately more than a connect stub:
+read-only RPC methods (`eth_call` / `eth_getBalance` / `eth_blockNumber` / …)
+are proxied to the chain's RPC so the app can compute eligibility, wallet
+permissions and chain switches are answered (with `chainChanged` emitted),
+legacy `eth_signTypedData` is handled alongside v3/v4, and the wallet is
+announced over **EIP-6963** for UIs that only discover wallets that way. A thin
+shim lets "Connect" succeed while the eligibility UI never renders; this one is
+built to get the app past that point.
+
+After connect it clicks a bounded sequence — connect, then verify / check
+eligibility / allowlist — but deliberately does **not** click "Mint": the goal
+is proof harvesting, never a browser-side mint. All proof-like responses and
+page state are collected and **ranked** (a bytes32 array outranks a lone
+signature) before the best candidate is returned; POST bodies on proof-like
+endpoints are recorded for address correlation. Anything found feeds the
+`--proof` path above.
 
 `playwright-core` is used, which **never downloads a browser**. An installed
 Chrome/Chromium is required — it is auto-detected, or set `CHROME_PATH`. If none
