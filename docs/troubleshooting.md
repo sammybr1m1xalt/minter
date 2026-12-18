@@ -1,0 +1,74 @@
+# Known issues and troubleshooting
+
+[← Back to the README](../README.md)
+
+---
+
+## Known issues
+
+None of these block a mint.
+
+1. **`--fcfs` lists public phases as targetable.** `fetchSignedPayload` only
+   returns data for signed stages, so picking a public phase in that branch ends
+   at "Could not fetch signed mint data for this phase". The public phase is
+   meant to be run through the wizard, not `--fcfs`.
+2. **Intermittent empty discovery.** `--fcfs <slug>` has occasionally returned
+   "No active phases found" and fallen back to on-chain, finding only the public
+   stage, while a direct probe found more. Not reproducible since; the leading
+   suspect is transient GraphQL throttling.
+3. **Sell-after-mint broadcast is unverified.** See [Sell-after-mint](sell-after-mint.md#sell-after-mint).
+4. **Soneium ABI lookups depend on Sourcify alone** — Etherscan V2 rejects chain
+   ID 1868.
+5. **No test suite on `main`.** Tests live on the `test` branch only and `package.json`
+   defines no `test` script. `npm run typecheck`, `npm run build` and
+   `npm audit --omit=dev` are the gates on `main`; see [Verification scripts](verification.md#verification-scripts).
+
+---
+
+## Troubleshooting
+
+**`No usable RPC endpoint for <chain>`**
+Every candidate was on the wrong chain or unreachable. Paste a working URL at the
+prompt, or set `RPC_URL_<CHAIN>` in `.env`.
+
+**`No phases found`**
+OpenSea isn't hosting a drop for that contract. The wizard then tries the
+universal adapter; if that also fails, the contract simply has no discoverable
+mint function.
+
+**`Account can not perform trading operations`**
+The sell path needs the fulfiller to own a token covered by the offer. It's a
+OpenSea-side restriction, not a bug.
+
+**The process hangs after printing its final line**
+Fixed — a provider cleanup hook now runs on every exit path. If you still see it,
+upgrade; you're on an older build.
+
+**`--at "HH:MM"` fires at the wrong time**
+`HH:MM` is interpreted in the machine's local timezone, matching the times the
+wizard prints. `6h` / `in 6h` are relative to now; `26:12:18:18:30` (or
+`2026:12:18:18:30:05`) is a compact full date in local time. Use ISO 8601 or unix
+seconds for anything unambiguous. All human-facing time reports use that same
+local wall clock and print the zone label; ISO strings stay in machine-readable
+payloads and caches. Invalid compact dates (e.g. month 13) are refused.
+
+**"needs a merkle proof — none available"**
+This is now a diagnostic report, not a single line: it lists the target type,
+site classification, SIWE/browser result with observed API responses, and
+whether `--proof` was supplied, then explains what the tool cannot distinguish
+(proof not yet published, wallet not on the allowlist, or an auth flow it could
+not reproduce). Supply a proof obtained from the site with `--proof`, try another
+wallet, or accept the fire-time re-probe when scheduling.
+
+**`--site-browser` says no Chrome/Chromium found**
+`playwright-core` never downloads a browser. Install Chrome/Chromium, or set
+`CHROME_PATH=/path/to/chrome`. The tool prints this instead of failing silently.
+WalletConnect-only sites are detected but not driven — they need a relay
+handshake, so supply the proof manually.
+
+**No proof from a custom site even though the wallet is allowlisted**
+The site may only publish proofs once the allowlist phase is live. Schedule with
+`--at` / `--watch-phase` and accept the fire-time re-probe, or fetch the proof
+from the site in a browser and pass it with `--proof`.
+
+---
