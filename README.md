@@ -1136,6 +1136,19 @@ Cost is always labelled: `0.005 ETH`, `free`, or `unknown`. Only SeaDrop's
 `getPublicDrop` is authoritative; a name-matched price getter is printed with
 `guess: <getter>` attached. A failed probe never becomes `0`.
 
+When a targeted contract turns out to be a **SeaDrop public stage**, the send
+uses the same fast executor as the wizard's public path: the singleton calldata
+is rebuilt from on-chain reads, nonces are resolved across every endpoint, the
+transaction is pre-signed, and the bytes are blasted to all endpoints at once
+(no OpenSea, no API key, no signature). That avoids the two sequential RPC
+round trips an ethers `sendTransaction` needs to resolve a nonce and broadcast,
+which on a public endpoint adds roughly 600ms where the pre-signed blast takes
+single-digit milliseconds. Other targets keep the generic ABI-built sender.
+Legacy-gas chains also stay on that sender, since the fast executor signs
+EIP-1559 transactions. The full pre-mint screen, price protection, receipt
+polling and RBF apply either way; a broadcast whose receipt never arrives is
+reported as sent with its hash, never as a failure to retry.
+
     minter --hot --window 15m --chain ink
     minter --hot --window 15m --chain bnb,ethereum
     minter --hot --window 15m --chain bnb ethereum --target 1,2

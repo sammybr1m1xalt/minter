@@ -22,7 +22,8 @@ import { askText, askYesNo } from "./prompt";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
 import { screenMintContract, detectPrice, buildGenericMintTx, isPlanBroadcastable } from "./mint-generic";
-import { fetchPublicDrop } from "./seadrop-public";
+import { fetchPublicDrop, buildLocalMintPlanOnAnyRpc, SEADROP_ADDRESS } from "./seadrop-public";
+import { localPublicSnipe } from "./local-mint";
 import { fetchAbi, deriveMintCandidates } from "./abi-mint";
 import { loadEnvKeys, promptWalletPassphrase, selectFromLoaded, walletFilePath, type LoadedWallet } from "./wizard";
 
@@ -914,6 +915,30 @@ async function targetOne(
     return { status: "failed", reason: `Pre-mint screen blocked ${row.address}` };
   }
 
+  // A SeaDrop public stage is the one target where the fast local executor is
+  // both safe and available: mintPublic's calldata is identical for every
+  // wallet and needs no OpenSea signature. buildGenericMintTx already built
+  // that exact plan through buildSeaDropGenericTx, so we know the selector and
+  // destination here. Pre-sign and blast rather than asking ethers to resolve
+  // a nonce and broadcast at T-0 — two sequential RPC round trips, ~600ms on a
+  // public endpoint where the pre-signed blast is single-digit ms.
+  // Legacy-gas chains stay on the ethers sender: localPublicSnipe signs EIP-1559.
+  const seaDropPublic =
+    plan.to.toLowerCase() === SEADROP_ADDRESS.toLowerCase() &&
+    plan.selector === "mintPublic(address,address,address,uint256)" &&
+    plan.gas.maxFeePerGas != null &&
+    plan.gas.maxPriorityFeePerGas != null;
+  const localAttempt = seaDropPublic
+    ? await buildLocalMintPlanOnAnyRpc(rpcUrls, row.address, 1)
+    : null;
+  if (seaDropPublic && !localAttempt?.plan) {
+    const reason = localAttempt?.reason ?? "unknown";
+    console.error(
+      chalk.red(`\n❌ Could not rebuild the local SeaDrop plan: ${reason}. Nothing was sent.`)
+    );
+    return { status: "failed", reason: `Could not rebuild the local SeaDrop plan: ${reason}` };
+  }
+
   console.log(chalk.bold.white("\nReady to send"));
   console.log(`  recipient : ${plan.to}`);
   console.log(`  from      : ${wallet.address}`);
@@ -922,12 +947,55 @@ async function targetOne(
   console.log(`  selector  : ${plan.selector}`);
   console.log(`  calldata  : ${plan.data.slice(0, 66)}${plan.data.length > 66 ? "…" : ""}`);
   console.log(`  gasLimit  : ${plan.gas.gasLimit.toString()}`);
-  console.log(chalk.yellow("  Source: locally built calldata from the contract's own ABI/price reads."));
+  console.log(
+    chalk.yellow(
+      seaDropPublic
+        ? "  Source: SeaDrop public calldata read on-chain, pre-signed and blasted (no OpenSea)."
+        : "  Source: locally built calldata from the contract's own ABI/price reads."
+    )
+  );
 
   const ok = args.yes || (process.stdin.isTTY && (await askYesNo("Broadcast this transaction?", false)));
   if (!ok) {
     console.log(chalk.gray("\nCancelled — nothing was sent."));
     return { status: "cancelled" };
+  }
+
+  if (seaDropPublic && localAttempt?.plan) {
+    // The same executor the wizard's public path uses: warm sockets, resolve
+    // nonces across every endpoint, pre-sign, then write bytes to all of them.
+    // Receipt polling and RBF are handled inside localPublicSnipe.
+    const results = await localPublicSnipe({
+      nftContract: row.address,
+      quantity: 1,
+      walletKeys: [wallet.key],
+      rpcUrls,
+      maxFeePerGas: plan.gas.maxFeePerGas!,
+      maxPriorityFee: plan.gas.maxPriorityFeePerGas!,
+      gasLimit: Number(plan.gas.gasLimit) || 250_000,
+      targetStart: null,
+      plan: localAttempt.plan,
+      rbf: rbfOpts,
+    });
+    const r = results[0];
+    if (!r) return { status: "failed", reason: "no result from the local mint" };
+    if (r.status === "SUCCESS" && r.txHash) return { status: "sent", txHash: r.txHash };
+    if (r.status === "PENDING" || r.status === "TIMEOUT") {
+      // The transaction IS broadcast — only its receipt is missing. Reporting
+      // this as failed invites a retry and a second mint, so keep the hash.
+      console.log(
+        chalk.yellow(
+          `  ⚠ ${r.status} — ${r.txHash ?? "no hash"} was broadcast; check the explorer before any retry.`
+        )
+      );
+      return r.txHash
+        ? { status: "sent", txHash: r.txHash }
+        : { status: "failed", reason: `mint ${r.status} with no tx hash` };
+    }
+    return {
+      status: "failed",
+      reason: `mint ${r.status}${r.txHash ? ` — ${r.txHash}` : ""}`,
+    };
   }
 
   const sendProvider = new JsonRpcProvider(rpc, chain.chainId, { staticNetwork: true });
