@@ -65,6 +65,7 @@ import {
   runSellAfterMint,
   SellPlan,
   SnipeReadyInput,
+  type MintOutcome,
 } from "./wizard-helpers";
 import { getValidApiKey } from "./opensea-key";
 import { getSessionCookies } from "./opensea-session";
@@ -859,8 +860,56 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
           return;
         }
 
-        await executeUniversalMint(plan, walletKeys, rpcUrls, chainProfile, gas, quantity, rbfOpts);
+        // ── 15b-equivalent. Schedule the sell plan BEFORE broadcast, exactly
+        // like the phase path: an offer book read now is stale by T-0, so only
+        // the gas cost is quoted here and the offers are read after the mint,
+        // per wallet, by runSellAfterMint.
+        let sellPlan: SellPlan | null = null;
+        if (slug && apiKey) {
+          sellPlan = await planSellAfterMint({
+            chainKey,
+            apiKey,
+            symbol: chainProfile.nativeSymbol,
+            mintQuantity: quantity,
+            valuePerWallet: plan.value,
+            rpcUrl: rpcUrls[0],
+          });
+        } else {
+          console.log(
+            chalk.gray(
+              slug
+                ? "\n  (no OpenSea API key — sell-after-mint is unavailable)"
+                : "\n  (no collection slug — sell-after-mint is unavailable)"
+            )
+          );
+        }
+        log.field("sell_after_mint", sellPlan?.enabled ? "enabled" : "off");
+
+        // Release stdin before the blast, then mint. When a sell was opted in,
+        // also wait for receipts: selling must be driven by confirmed SUCCESS
+        // outcomes, never by a broadcast that might have reverted.
         closePrompts();
+        const outcomes = await executeUniversalMint(
+          plan, walletKeys, rpcUrls, chainProfile, gas, quantity, rbfOpts,
+          { waitForReceipts: sellPlan?.enabled ?? false }
+        );
+
+        // ── 17-equivalent. Only confirmed successes are sold; failed, reverted
+        // and UNKNOWN wallets are skipped by runSellAfterMint itself.
+        if (sellPlan?.enabled) {
+          await runSellAfterMint({
+            sellPlan,
+            walletKeys,
+            contract: nftInput,
+            slug: slug!,
+            chainKey,
+            apiKey: apiKey!,
+            rpcUrl: rpcUrls[0],
+            chainId: chainProfile.chainId,
+            symbol: chainProfile.nativeSymbol,
+            mintOutcomes: outcomes,
+          });
+        }
         return;
       }
 
@@ -1472,8 +1521,9 @@ async function executeUniversalMint(
   chainProfile: ChainProfile,
   gas: { defaultGasLimit: number; maxFeePerGasWei: bigint; maxPriorityFeePerGasWei: bigint },
   quantity: number,
-  rbf?: RbfOptions
-): Promise<void> {
+  rbf?: RbfOptions,
+  opts?: { waitForReceipts?: boolean }
+): Promise<MintOutcome[]> {
   console.log(chalk.bold.white("\nBroadcasting"));
   console.log(chalk.gray(`  ${walletKeys.length} wallet(s) × ${rpcUrls.length} endpoint(s)`));
 
@@ -1574,9 +1624,12 @@ async function executeUniversalMint(
     throw new Error("Every wallet failed to broadcast — nothing was sent.");
   }
 
-  // The universal path used to return straight after broadcast, so an opt-in
-  // RBF had nothing to watch. Only wait for receipts when RBF is enabled —
-  // otherwise keep the original fire-and-forget behaviour.
+  // Receipts are only awaited when RBF is on (it needs them anyway) or when a
+  // sell was opted in. Otherwise keep the original fire-and-forget behaviour.
+  // A sell must never be driven by a broadcast alone: the receipt is the only
+  // proof the tokens actually landed.
+  const statusByIndex = new Map<number, string>();
+  const hashByIndex = new Map<number, string>();
   if (rbf?.enabled) {
     console.log(chalk.gray("\n  RBF watch: waiting for receipts..."));
     await Promise.all(
@@ -1602,6 +1655,11 @@ async function executeUniversalMint(
           stallAfterMs: rbf.triggerMs ?? 2500,
         });
         const finalHash = monitor.currentHash();
+        hashByIndex.set(b.walletIndex, finalHash);
+        statusByIndex.set(
+          b.walletIndex,
+          receipt ? (receipt.status === "SUCCESS" ? "SUCCESS" : "FAILED") : "UNKNOWN"
+        );
         console.log(
           receipt
             ? chalk.green(`  ✓ ${short(b.wallet.address)} ${receipt.status} — ${short(finalHash)}`)
@@ -1609,7 +1667,43 @@ async function executeUniversalMint(
         );
       })
     );
+  } else if (opts?.waitForReceipts) {
+    console.log(chalk.gray("\n  Receipt watch: confirming mints before selling..."));
+    await Promise.all(
+      broadcasts.map(async (b) => {
+        const receipt = await waitForReceipt(b.hash, rpcUrls, 60_000);
+        hashByIndex.set(b.walletIndex, b.hash);
+        statusByIndex.set(
+          b.walletIndex,
+          receipt ? (receipt.status === "SUCCESS" ? "SUCCESS" : "FAILED") : "UNKNOWN"
+        );
+        console.log(
+          receipt
+            ? chalk.green(`  ✓ ${short(b.wallet.address)} ${receipt.status} — ${short(b.hash)}`)
+            : chalk.yellow(`  ⚠ ${short(b.wallet.address)} no receipt — ${explorerTx(chainProfile.chainId, b.hash)}`)
+        );
+      })
+    );
   }
+
+  // results[] is appended once per wallet in loop order, so its index is the
+  // wallet index. Broadcast failures have no hash and are FAILED; broadcasts
+  // with no awaited receipt stay UNKNOWN and are skipped by the sell step.
+  const outcomes: MintOutcome[] = results.map((r, wi) => ({
+    walletIndex: wi,
+    address: r.wallet,
+    txHash: hashByIndex.get(wi) ?? r.hash ?? null,
+    status: r.ok ? (statusByIndex.get(wi) ?? "UNKNOWN") : "FAILED",
+  }));
+  if (statusByIndex.size) {
+    const tally = (s: string) => outcomes.filter((o) => o.status === s).length;
+    console.log(
+      chalk.gray(
+        `\n  Confirmed: ${tally("SUCCESS")} SUCCESS / ${tally("FAILED")} FAILED / ${tally("UNKNOWN")} UNKNOWN`
+      )
+    );
+  }
+  return outcomes;
 }
 
 // ── Phase discovery: OpenSea REST + on-chain fallback ─────────────────────────

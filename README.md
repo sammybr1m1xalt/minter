@@ -278,8 +278,13 @@ A SeaDrop mint uses roughly **135,000 gas** for quantity 1.
 
 ## Sell-after-mint
 
-Optional, offered at step 15b. After a successful mint, the tool sells the minted
-tokens into the best OpenSea offer automatically.
+Optional, offered at step 15b (and at the equivalent point of the universal
+mint path, for a plain contract with no OpenSea phases). After a successful
+mint, the tool sells the minted tokens into the best OpenSea offer automatically.
+It needs a resolvable collection slug and an OpenSea API key; without either,
+the option is shown as unavailable rather than silently skipped. The universal
+path waits for a receipt before selling whenever this option is enabled, so a
+broadcast that later reverts is never sold against.
 
 **The design, and why it's shaped that way:**
 
