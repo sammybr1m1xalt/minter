@@ -216,41 +216,103 @@ neither loses your keys nor scatters logs:
 
 ### Flags
 
-| Flag | Meaning |
+Anything not passed as a flag is asked interactively: keys, chain, quantity,
+NFT link, RPC, gas, timing and replace-by-fee. Values are validated before any
+network call — a missing value, a negative number or an unknown flag is refused
+with a message naming the problem, never silently defaulted or treated as a
+target. Aliases are in parentheses; `npm start -- --help` prints the short list.
+
+#### Timing and firing
+
+| Flag | Value / default | Applies to | Effect |
+|---|---|---|---|
+| `--at <time>` | ISO 8601 (`2026-12-18T18:30:00Z`), unix seconds or ms, `"in 5m"`, `"30s"`, `"6h"`, local `"6:00"`, compact `26:12:18:18:30` or `2026:12:18:18:30:05` | wizard, `--fcfs`, `--mints` | Schedule against an **operator-supplied** time (not a chain-verified one). Wall-clock forms use this machine's local timezone; invalid compact dates are refused. The tx is re-simulated at fire time and retried for `--at-grace` ms if still closed. |
+| `--at-grace <ms>` | default `120000` (120s) | `--mints`, wizard selector path | How long a selector scheduled with `--at` is re-simulated while still closed before that selector is reported failed and the next one is tried. |
+| `--watch-phase <n>` | non-negative integer | wizard selector path, `--mints` | Poll `phase()` every 2s and continue once it reaches `n` — for owner-controlled phases with no on-chain start time. Combine with `--at` to pin both a phase and a wall-clock time. |
+| `--watch-timeout <ms>` | default `3600000` (1h), minimum `1000` | `--mints` | Override the `--watch-phase` polling budget. |
+| `--when-open` (`--open`) | boolean | wizard, `--fcfs` | Poll the chain and fire the moment the stage opens, instead of asking for a time. |
+| `--token-id <n>` | positive integer | wizard, `--snipe` | Fire when the minted supply reaches this token **position** (not an NFT id to buy). Needs the id → artwork mapping from `--reveal-scan`; to buy a specific token use `--snipe --token-id`. |
+| `--rbf` | boolean; asked interactively when omitted | public wizard, `--fcfs`, `--scatter`, `--hot`, `--mints` (including the wizard's selector path) | Replace-by-fee: after a 2.5s receipt stall, re-sign the **same nonce and calldata** at a higher tip (average of the last ten tips, 10% floor, cap `max(1.1×old, 2×baseFee + tip)`), up to three rounds. A receipt or consumed nonce stops it, so a mint that landed is never replaced. |
+| `--yes` (`-y`) | boolean | `--mints`, `--hot`, `--reveal-scan`, `--snipe` | Skip the per-item confirmation prompt. The interactive wizard still confirms at step 15. |
+
+#### Wallets, gas and spend
+
+| Flag | Value / default | Applies to | Effect |
+|---|---|---|---|
+| `--wallets <spec>` (`-w`) | `all`, `N`, or `1,3,4` (1-based) | wizard, `--fcfs`, `--mints`, `--hot`, `--snipe` | Choose which loaded wallets send. An unknown spec, `0`, an out-of-range index or a duplicate is **refused** by name, not clamped. `--mints` assigns wallets round-robin to selected selectors and `--hot` to targets; with no spec those two paths use the first wallet for every send. `--snipe` buys with the first wallet by default. |
+| `--quantity <n>` (`-q`, `--amount`) | integer `1..10000`, default `1` | wizard, `--fcfs`, `--mints` | NFTs per wallet. `--mints` also accepts `1:2,3:4` to set a quantity per **table rank** (unlisted ranks stay at 1). Checked against `walletLimit()` / `allowlistLimit()` / `mintedBy()` **before** any `--at` or `--watch-phase` wait. |
+| `--max-price <price>` (`-p`, `--maxprice`) | ETH decimal, `free`, `any` (`none` / `unlimited`), `0.05/unit`, `0.05total`; default no cap | wizard, `--fcfs` | Refuse a mint above the cap. A plain number is per NFT; `/unit` states that explicitly and `total` caps the whole mint. |
+| `--chain <key>` (`--chains` in `--hot`) | `ethereum`, `base`, `robinhood`, `arc`, `soneium`, `ink`, `longyu`, `bnb` (`bsc` alias) | every command | Chain to mint or read on. `--hot` additionally accepts comma-separated, space-separated and repeated keys plus `all`; aliases collapse to one scan each. |
+| `--rpc <url>` | repeatable | `--mints`, `--hot`, `--reveal-scan`, `--snipe` | Add an endpoint, overriding `.env` and the public fallbacks. Every endpoint is chain-id checked; ones on the wrong chain are dropped, not blasted at. |
+
+#### Target, site and off-chain mint data
+
+| Flag | Value / default | Applies to | Effect |
+|---|---|---|---|
+| `--site <url>` | URL | wizard, `--mints` | Attach a custom mint site to a target that is a bare contract address, so gated selectors can be probed for proof. |
+| `--site-auth` | boolean | wizard, `--mints` | Probe the site's HTML/bundles for an auth mechanism; for a SIWE site, sign in with the wallet and look for a proof/eligibility endpoint. Opt-in because it signs a login message. |
+| `--site-browser` | boolean | wizard, `--mints` | For injected-only sites, drive `window.ethereum` in installed headless Chrome to fetch proof. Read-only RPC is proxied and `eth_sendTransaction` is refused, so the browser cannot spend. `playwright-core` never downloads a browser — set `CHROME_PATH` if detection fails. |
+| `--proof <hex,…>` | comma-separated `bytes32` values (`0x` + 64 hex each) | wizard selector path, `--mints` | Primary path for merkle proofs. Always re-simulated on-chain before a transaction is built; never fabricated. |
+| `--signature <hex>` | `0x` + 64 or 65 bytes | wizard selector path, `--mints` | Mint signature for signature-gated selectors; also re-simulated before broadcast. |
+
+#### Selector and hot-contract targeting
+
+| Flag | Value / default | Applies to | Effect |
+|---|---|---|---|
+| `--select <spec>` | `N`, `N,M`, `N-M`, `all` | `--mints` | Pick which numbered selector rows to send. Chosen selectors are screened, built and broadcast **serially** with a result each (confirmation per selector unless `--yes`). |
+| `--target <spec>` (`--targets`) | `N`, `N,M`, `N-M`, `all` / `*` | `--hot` | Pick which numbered hot rows to mint. Ranks are the printed table numbers across all chains and windows, deduplicated and processed in ascending order, serially. Required for a headless run. |
+| `--window <w>` | `5m`, `15m` (default), `30m`, `1h`, `4h`, `6h`, `12h`; comma-separated for several | `--hot` | Log window used to rank contracts by distinct minters. |
+| `--top <n>` | `1..100`, default `10` (`--hot`), `20` (`--reveal-scan`), `50` (`--drop-uri`) | `--hot`, `--reveal-scan`, `--drop-uri` | How many ranked rows to print. |
+| `--new <hours>` | positive hours | `--hot` | Keep contracts deployed within N hours (Etherscan `contractcreation`). Ethereum only, needs `ETHERSCAN_API_KEY`; an unreadable deploy time is excluded, not guessed as old. |
+
+#### Read-only and diagnostic flags
+
+| Flag | Effect |
 |---|---|
-| `--at <time>` | ISO 8601, unix seconds/ms, `"in 5m"`, `"6h"`, `"30s"`, local `"HH:MM"`, or compact full date `"26:12:18:18:30"`. All wall-clock forms use this machine's local timezone. |
-| `--at-grace <ms>` | How long a scheduled selector is re-simulated while still closed (default 120000) |
-| `--watch-phase <n>` | Poll `phase()` until it reaches n, then fire. For owner-controlled phases with no on-chain start time. |
-| `--when-open` | Poll the chain and fire the moment the stage opens |
-| `--rbf` | Enable replace-by-fee (re-sign at a higher tip after a 2.5s receipt stall). Asked interactively when omitted. |
-| `--site <url>` | Attach a custom site to a target that is a bare contract address |
-| `--site-auth` | Probe a custom site and, for SIWE sites, sign in with the wallet to fetch allowlist proof |
-| `--site-browser` | Fallback for injected-only sites: drive `window.ethereum` in headless Chrome to fetch proof (needs Chrome/Chromium installed) |
-| `--proof <hex,…>` | Comma-separated `bytes32` merkle-proof values for `--mints` or the wizard's selector path |
-| `--signature <hex>` | 64- or 65-byte mint signature for `--mints` or the wizard's selector path |
-| `--token-id <n>` | Fire on the minted supply reaching token position n (needs the id → artwork mapping from `--reveal-scan`) |
-| `--max-price <price>` | Max total price in ETH, `"free"`, `"0.05/unit"`, `"0.05total"`, or `"any"` (no cap) |
-| `--wallets <spec>` | `all` \| `N` \| `1,3,4` — 1-based. An unknown spec, an out-of-range index, a duplicate or `0` is **refused** naming the problem, not clamped or silently narrowed. Indices are applied in wallet order however you type them. `--snipe`/`--buy` accept the same spec to choose which loaded wallet buys |
-| `--chain <key>` | `ethereum` \| `base` \| `robinhood` \| `arc` \| `soneium` \| `ink` \| `longyu` \| `bnb` (`bsc` is an alias) |
-| `--quantity <n>` | NFTs per wallet (default 1) |
-| `--doctor` | Health report: config, wallets, key pool, sessions, RPC per chain (read-only, exits 1 on a blocker) |
-| `--logger [file]` | Read a run log as a digest — newest, a file, or `-` for stdin |
-| `--confirm <tx…>` | On-chain receipt audit for transactions already sent. Verdicts are SUCCESS, REVERTED, PENDING, NOT_FOUND or TIMEOUT; a hash that is not `0x` + 64 hex is refused rather than sent to the RPC |
+| `--eligibility <target>` | Dry run: all active phases, whether each wallet can target them and how many tokens it can mint. Sends nothing. |
+| `--scan <url> [--timeout ms] [--no-bundles]` | Exploratory any-site scan — candidate contracts ranked with their evidence. `--timeout` defaults to `15000` ms; `--no-bundles` skips linked JS chunks. |
+| `--reveal-scan <contract> …` | `--chain`, `--rpc` (repeatable), `--blocks <n>` (default `2000`), `--ids 1,2,3` (default `1..5`), `--gateway <url>`, `--no-deep`, `--ipfs <link>`, `--opensea`, `--rarity`, `--limit <n>` (default `100`, `0` = all), `--concurrency <n>` (default `8`), `--top <n>`, `--pick <n>`, `--listings`, `--verify-ipfs`, `--slug <slug>`. See [Marketplace and reveal tools](docs/marketplace.md). |
+| `--drop-uri [--from-block n] [--to-block n] [--blocks n] [--top n]` | Read SeaDrop's `DropURIUpdated` log history. `--blocks` defaults to `50000`, `--top` to `50`; `--from-block` must not exceed `--to-block`. |
+| `--confirm <tx…>` | Receipt audit by hash: SUCCESS / REVERTED / PENDING / NOT_FOUND / TIMEOUT. Alternatives: `--last`, `--log <file>` (`--file` alias), `--all`; optional `--chain <key>` (default `$CHAIN` or ethereum) and `--budget <ms>` (default `60000`). |
+| `--logger [file]` | Digest a run log — newest, a specific file, or `-` for stdin. |
+| `--doctor` | Read-only health check of config, wallets, key pool, sessions and RPC per chain. Exits 1 on a blocker. |
+
+**Buying (`--snipe` / `--buy`).** `--token-id` is repeatable or comma-separated
+for batch mode; a trailing numeric positional after `--snipe` is also a token
+id, and `--buy N` is shorthand for `--snipe --token-id N`. `--count <n>` picks
+the first n listed ids in a headless batch run, and `--slug <slug>` overrides
+collection resolution. See [Listings](docs/marketplace.md#listings---listings---snipe---buy).
 
 A target may also be given positionally (`npm start -- <target>`) when it is not
-passed to `--fcfs`.
+passed to `--fcfs`. Full reasoning and edge cases for each mode are in
+[`docs/`](docs/).
 
 ```bash
-npm start -- --fcfs de-bots
-npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01
-npm start -- --fcfs de-bots --chain base --quantity 2 --rbf
-npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179
-npm start -- --doctor
-npm start -- --logger
-npm start -- --confirm 0xabc… 0xdef…
+# Schedule a public FCFS phase, cap spend, two wallets, bump a stalled send
+npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01 --wallets 1,2 --rbf
+
+# Owner-controlled phase: wait for phase() == 2, then fire 1 NFT per wallet
+npm start -- --fcfs vibe-coders-genesis --watch-phase 2 --wallets 1,2 --quantity 1
+
+# Custom-site selector 2 with an explicit proof, two ranks, no prompts
+npm start -- --mints 0xabc… --site https://example.com/mint/ \
+  --select 2,4 --proof 0xab…,0xcd… --quantity 1 --yes
+
+# Per-rank quantities: rank 1 mints 1, rank 3 mints 4
+npm start -- --mints 0xabc… --select 1,3 --quantity 1:1,3:4 --yes
+
+# Hot: two chains, numbered targets 1 and 3, two senders, RBF
+npm start -- --hot --window 15m --chain bnb,ethereum --target 1,3 \
+  --wallets 1,2 --rbf --yes
+
+# Reveal -> rarity -> position trigger, then buy that exact token
+npm start -- --reveal-scan 0xabc… --chain base --rarity --limit 100 --pick 3
+npm start -- --snipe 0xabc… --token-id 3255 --chain base --wallets 1 --yes
+
+# Ask the chain about a tx from this or an earlier run
+npm start -- --confirm 0xabc… --chain ethereum --budget 60000
 npm start -- --confirm --last
-npm start -- --fcfs 0xabc… on base --quantity 3 --wallets all
-npm start -- --scatter nockmilio --chain base --quantity 2
+npm start -- --logger .minter-logs/invocations.log
 ```
 
 ---
