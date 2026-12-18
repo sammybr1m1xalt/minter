@@ -5,8 +5,11 @@
 # NFT Sniper
 
 A command-line tool for sniping NFT mints. It targets OpenSea's SeaDrop across
-five chains, and also mints **any** contract with a discoverable mint function —
-ERC721/ERC1155, Manifold, Zora, Scatter, or a bespoke `mint()`.
+eight chains, and also mints **any** contract with a discoverable mint function —
+ERC721/ERC1155, Manifold, Zora, Scatter, or a bespoke `mint()`. For a custom mint
+site it can report every mint selector, acquire an allowlist proof (explicitly,
+via a SIWE login, or by driving an injected wallet in headless Chrome), and
+schedule the send against an on-chain phase or an operator-supplied time.
 
 Two ways to mint:
 
@@ -30,6 +33,10 @@ Multi-wallet: paste as many keys as you like and they all fire in parallel.
 - **Node.js 18 or newer** — check with `node --version`.
 - A wallet with the native token of the chain you're minting on
   (ETH on Ethereum/Base/Robinhood/Soneium/Ink, USDC on Arc, BNB on Longyu/BNB Chain).
+- **Optional:** an installed Chrome/Chromium for `--site-browser`, the fallback
+  that simulates an injected wallet on a custom mint site. `playwright-core` is
+  used, so **nothing is downloaded automatically**; set `CHROME_PATH` if the
+  browser is not in a standard location.
 
 ---
 
@@ -101,6 +108,7 @@ nodes.
 | `PRIVATE_KEY` | A single wallet key, for headless runs. | _(empty)_ |
 | `PRIVATE_KEYS` | Comma-separated wallet keys, for headless runs. | _(empty)_ |
 | `WALLETS_FILE` | Path to a JSON file of wallet keys, for headless runs. | `wallets.json` |
+| `CHROME_PATH` / `CHROMIUM_PATH` | Browser executable for `--site-browser`. Auto-detected from standard locations when unset. | _(empty)_ |
 
 **Headless runs.** If `PRIVATE_KEY`, `PRIVATE_KEYS` or `WALLETS_FILE` supplies
 keys, the wizard loads them instead of prompting — which is what makes an
@@ -162,16 +170,18 @@ neither loses your keys nor scatters logs:
 | **1. Private keys** | Paste one per line, hidden as you type. Blank line to finish. Each key is confirmed back to you by its wallet address, so you can check you pasted the right one. |
 | **2. Chain** | Ethereum, Base, Robinhood Chain, Arc, Soneium, Ink, Longyu or BNB Chain. |
 | **3. Quantity** | How many NFTs **per wallet**. Checked against the phase's real cap at step 11b. |
-| **4. NFT link** | An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a raw `0x` contract address. Chain aliases work too: `0xabc… on base`, `slug on arc`, `0xabc… on bnb`, `slug bsc`, `slug eth`. A contract address or item link always works with no API key. |
+| **4. NFT link** | An OpenSea / Scatter / Zora / Manifold link, a collection slug, a raw `0x` contract address, or a **custom mint site URL**. Chain aliases work too: `0xabc… on base`, `slug on arc`, `0xabc… on bnb`, `slug bsc`, `slug eth`. A contract address or item link always works with no API key. A site URL is scanned to a verified contract and then offers a choice: probe it directly, or simulate a web login for an allowlist proof. |
+| **4b. Custom-site login** | Only for a site URL. Read-only probe reports `siwe` / `injected-only` / `walletconnect` / `unknown`. Choosing *simulate web login* (or `--site-auth` / `--site-browser`) fetches an allowlist proof before selector probing. A bare contract can be given a site URL later, when a gated selector is picked. |
 | **5. RPC** | Paste a full URL, or just your Alchemy key and it expands automatically. Blank uses `.env`, then public nodes. Every endpoint is checked for its chain ID — any on the wrong chain is dropped, not blasted at. |
 | **6. API key + slug** | Resolves a contract address to its OpenSea slug and obtains a working API key. |
 | **7. SIWE sessions** | Warms a session for **every** wallet in parallel, so no wallet is still authenticating at T-0. |
 | **8. Phase discovery** | Finds every active phase on the collection. If OpenSea knows nothing about the contract, the universal adapter probes the bytecode for a mint function instead. |
 | **8a. Gas** | Ceiling and tip, with the live base fee shown above the prompt. |
+| **8a2. Mint selectors** | Every mint-looking function on the contract is listed with class, status, stage, opens, limits and price. Blank skips it and continues the normal phase/universal flow; picking ranks mints those selectors serially with quantity/limit checks, `--at` / `--watch-phase`, RBF and proof acquisition. |
 | **9–10. Eligibility** | Probes every wallet against every phase and prints a matrix, including how many tokens each wallet can actually mint in each phase. |
 | **11. Wallet + phase** | Pick which wallets and which phase to fire. Each option shows its mintable cap. |
 | **11b. Quantity check** | Compares your quantity with the selected phase's cap. Above it, you are offered the clamp; below it, you are offered the raise. Headless runs clamp silently and never raise — minting fewer than allowed is a valid choice, not an error. |
-| **12. Timing** | Wait for the stage to open, or fire now if it's already live. |
+| **12. Timing** | Wait for the stage to open, or fire now if it's already live. The selector path also honours `--at` and `--watch-phase`; if no proof was available when scheduling, you are asked whether to re-probe the site at fire time. |
 | **12a. Replace-by-fee** | Optional. Opt in to re-sign a mint that has no receipt after 2.5s at a higher tip — same nonce, higher fee. |
 | **12b. Price protection** | Optional cap — see below. |
 | **14. Balances** | Shows each wallet's balance and refuses to fire if none can afford the upfront gas reservation. |
@@ -192,6 +202,12 @@ neither loses your keys nor scatters logs:
 | `npm start -- --scatter <slug>` | Mint a Scatter.art collection — the Scatter API builds the transaction (proof + signature included) |
 | `npm start -- --eligibility <slug\|0x…>` | Dry-run eligibility check — lists all active phases, whether your wallet can target each, and how many tokens it can mint |
 | `npm start -- --doctor` | Read-only health report — config, wallets, key pool, SIWE sessions, and RPC latency/chain-id per chain. Exits 1 if anything will stop a run |
+| `npm start -- --mints <target>` | Report every mint selector, then target several serially — proof, quantity, limits, `--at` / `--watch-phase`, RBF (see [All mint selectors](#all-mint-selectors-mints)) |
+| `npm start -- --hot` | Rank contracts by distinct minters from mint logs, then target several serially across several chains (see [Hot contracts](#hot-contracts-hot)) |
+| `npm start -- --scan <url>` | Exploratory any-site scan — list candidate contract addresses and their evidence |
+| `npm start -- --reveal-scan <contract>` | Check whether a drop's token-id → artwork mapping is public; `--rarity` scores the metadata (see [Reveal scan](#reveal-scan-reveal-scan)) |
+| `npm start -- --snipe [target]` / `--buy <id>` | Rarity + listing prices, then buy one or several listed tokens in one transaction (see [Listings](#listings-listings-snipe-buy)) |
+| `npm start -- --drop-uri` | Read SeaDrop's `DropURIUpdated` event history |
 | `npm start -- --confirm <tx…>` | Re-ask the chain whether a transaction landed — by hash alone, so it works for a tx from an earlier run. Also `--confirm --last` / `--log <file>` / `--all` |
 | `npm start -- wallet <cmd>` | `status` \| `encrypt` \| `decrypt` the wallet file (`--wallet` also works) — see [Encrypting the wallet file](#encrypting-the-wallet-file) |
 
@@ -199,9 +215,17 @@ neither loses your keys nor scatters logs:
 
 | Flag | Meaning |
 |---|---|
-| `--at <time>` | ISO 8601, unix seconds/ms, `"in 5m"`, `"30s"`, or `"HH:MM"` (HH:MM is read in this machine's local timezone) |
+| `--at <time>` | ISO 8601, unix seconds/ms, `"in 5m"`, `"6h"`, `"30s"`, local `"HH:MM"`, or compact full date `"26:12:18:18:30"`. All wall-clock forms use this machine's local timezone. |
+| `--at-grace <ms>` | How long a scheduled selector is re-simulated while still closed (default 120000) |
+| `--watch-phase <n>` | Poll `phase()` until it reaches n, then fire. For owner-controlled phases with no on-chain start time. |
 | `--when-open` | Poll the chain and fire the moment the stage opens |
 | `--rbf` | Enable replace-by-fee (re-sign at a higher tip after a 2.5s receipt stall). Asked interactively when omitted. |
+| `--site <url>` | Attach a custom site to a target that is a bare contract address |
+| `--site-auth` | Probe a custom site and, for SIWE sites, sign in with the wallet to fetch allowlist proof |
+| `--site-browser` | Fallback for injected-only sites: drive `window.ethereum` in headless Chrome to fetch proof (needs Chrome/Chromium installed) |
+| `--proof <hex,…>` | Comma-separated `bytes32` merkle-proof values for `--mints` or the wizard's selector path |
+| `--signature <hex>` | 64- or 65-byte mint signature for `--mints` or the wizard's selector path |
+| `--token-id <n>` | Fire on the minted supply reaching token position n (needs the id → artwork mapping from `--reveal-scan`) |
 | `--max-price <price>` | Max total price in ETH, `"free"`, `"0.05/unit"`, `"0.05total"`, or `"any"` (no cap) |
 | `--wallets <spec>` | `all` \| `N` \| `1,3,4` — 1-based. An unknown spec, an out-of-range index, a duplicate or `0` is **refused** naming the problem, not clamped or silently narrowed. Indices are applied in wallet order however you type them. `--snipe`/`--buy` accept the same spec to choose which loaded wallet buys |
 | `--chain <key>` | `ethereum` \| `base` \| `robinhood` \| `arc` \| `soneium` \| `ink` \| `longyu` \| `bnb` (`bsc` is an alias) |
@@ -448,13 +472,13 @@ curl -X POST <your-rpc> -H 'content-type: application/json' \
 
 ## Architecture
 
-50 TypeScript modules, ~25k lines. The important ones:
+70 TypeScript modules, ~40k lines. The important ones:
 
 | Module | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | CLI entry — flag parsing, the three branches, provider cleanup |
+| [`src/index.ts`](src/index.ts) | CLI entry — flag parsing, all branches, provider cleanup |
 | [`src/chains.ts`](src/chains.ts) | Chain registry and OpenSea chain mapping |
-| [`src/wizard.ts`](src/wizard.ts) | Interactive wizard (steps 1–17) |
+| [`src/wizard.ts`](src/wizard.ts) | Interactive wizard (steps 1–17, plus 4b custom-site login and 8a2 mint selectors) |
 | [`src/wizard-fcfs-new.ts`](src/wizard-fcfs-new.ts) | `--fcfs` branch and `--eligibility` |
 | [`src/wizard-helpers.ts`](src/wizard-helpers.ts) | Gas prompt, balances, confirm, timing, sell plan/execution |
 | [`src/fcfs-mint.ts`](src/fcfs-mint.ts) | The T-0 fire coordinator for signed phases |
@@ -466,6 +490,15 @@ curl -X POST <your-rpc> -H 'content-type: application/json' \
 | [`src/target-resolver.ts`](src/target-resolver.ts) | Turns a link/slug/address into a chain + contract |
 | [`src/site-scanner.ts`](src/site-scanner.ts) | Generic any-site scanner — finds a site's API calls and contract addresses |
 | [`src/contract-verify.ts`](src/contract-verify.ts) | The gate that makes the scanner safe — checks a candidate really is a contract |
+| [`src/mint-inspect.ts`](src/mint-inspect.ts) | Enumerates every mint selector, probes each read-only, prints the report, sends chosen selectors serially |
+| [`src/mints-cli.ts`](src/mints-cli.ts) | `--mints` — flag parsing, target resolution, quantity/limit checks, scheduling, serial execution |
+| [`src/site-auth.ts`](src/site-auth.ts) | Custom-site auth probe, generic SIWE login and proof/eligibility discovery |
+| [`src/site-browser.ts`](src/site-browser.ts) | Opt-in headless-Chrome fallback — injected `window.ethereum` shim backed by the wallet |
+| [`src/site-proof-retry.ts`](src/site-proof-retry.ts) | Re-acquires proof from the site at fire time when none was available at schedule time |
+| [`src/proof-diagnostics.ts`](src/proof-diagnostics.ts) | Formats the step-by-step proof-failure report |
+| [`src/hot-cli.ts`](src/hot-cli.ts) | `--hot` — multi-chain log ranking, multi-target serial sends, wallet round-robin |
+| [`src/schedule.ts`](src/schedule.ts) | Time parsing — ISO, unix, relative, local `HH:MM`, compact `yy:mm:dd:hh:mm[:ss]` |
+| [`src/timer.ts`](src/timer.ts) | The local-time countdown used by `--at` |
 | [`src/sell-after-mint.ts`](src/sell-after-mint.ts) | Offer ranking, net-proceeds guard, Seaport calldata, sale orchestration |
 | [`src/seaport-abi.ts`](src/seaport-abi.ts) | Verified Seaport 1.5 / 1.6 ABIs (from Sourcify) |
 | [`src/opensea-key.ts`](src/opensea-key.ts) | API key pool — lazy probe, state-based retirement, budget gate |
@@ -697,8 +730,9 @@ newTip`) as well as the mandatory 10% bump over the old cap, so a rising base
 fee is followed rather than leaving the old cap stranded. The wallet must still cover the reservation,
 and at most three rounds run per wallet. A receipt or a used nonce stops it, so
 a mint that already landed is never replaced. Works for the public wizard, the
-signed/FCFS branch (`--fcfs … --rbf`), the universal fallback, `--scatter` and
-`--hot`. When RBF is off, the universal path stays fire-and-forget as before.
+signed/FCFS branch (`--fcfs … --rbf`), the universal fallback, `--scatter`,
+`--hot` and `--mints` (including the wizard's selector path). When RBF is off,
+the universal path stays fire-and-forget as before.
 
 The T-0 payload retry is fast at first and then backs off: 250ms gaps for the
 first 3s (signer lag is a startup phenomenon), then the old 2s cadence. A flat
@@ -867,13 +901,17 @@ A URL that is **not** an OpenSea/Scatter/Zora/Manifold link is no longer refused
 when used as a target: the resolver scans it with the same site scanner, verifies
 the top candidates on-chain, and continues with the first real contract it
 finds. `--scan` remains the exploratory path when you want to see every
-candidate and its evidence rather than have one chosen for you.
+candidate and its evidence rather than have one chosen for you. Once a site is
+used as a target, the wizard also offers to probe it for a wallet login and an
+allowlist proof — see [Allowlist data and custom-site login](#allowlist-data-and-custom-site-login).
 
 ### All mint selectors (`--mints`)
 
     minter --mints <contract|link|site-url> [--chain key] [--select N,M|N-M|all]
-            [--quantity N|1:2,3:4] [--at <time> [--at-grace ms]]
-            [--watch-phase N [--watch-timeout ms]] [--wallets all|N|1,3] [--rbf] [--yes]
+            [--quantity N|1:2,3:4] [--proof 0x…,0x…] [--signature 0x…]
+            [--site <url>] [--site-auth] [--site-browser]
+            [--at <time> [--at-grace ms]] [--watch-phase N [--watch-timeout ms]]
+            [--wallets all|N|1,3] [--rbf] [--yes]
 
 Reports **every** mint-looking function on the contract instead of collapsing
 to one: selector, signature, what it needs (`public-shaped`, `needs merkle
@@ -1030,7 +1068,8 @@ once the phase is live **— or that this wallet may simply not be allowlisted**
 lets the run schedule without proof; after the wait, before building the
 transaction, the site-auth/browser probe runs again and the fresh proof is used
 for the on-chain simulation. If it still cannot be obtained, that selector is
-skipped. The wizard's selector path now honours `--at` as well.
+skipped. The wizard's selector path honours `--at`, `--watch-phase`, `--at-grace`,
+`--wallets` and `--rbf`, and applies the same quantity/limit and proof checks.
 
 When proof fails, the refusal is a **diagnostic report**, not a one-line
 failure: it lists each step actually attempted (target type, site classification,
@@ -1493,6 +1532,17 @@ Each of these is checked *before* anything is broadcast:
   `FetchRequest` default is not allowed to hold a mint hostage.
 - **A mint that never confirmed** — a missing receipt is reported as `UNKNOWN`,
   not `SUCCESS`. A wallet that did not mint is never treated as having minted.
+- **A proof-gated selector without proof** — no proof is fabricated. It is refused
+  before any wait or broadcast, with a step-by-step account of what was tried.
+  With a custom site attached, the site is probed again at fire time if no proof
+  was available when the schedule was set.
+- **An over-limit quantity on a selector** — `walletLimit()` / `allowlistLimit()` /
+  `mintedBy()` are read and compared before scheduling; an over-limit request
+  warns with the exact figures and offers an adjustment instead of waiting only
+  to be skipped.
+- **A browser-simulated login that tries to spend** — the headless wallet shim
+  answers account and signing requests but refuses `eth_sendTransaction`, so the
+  browser can never broadcast behind the tool's back.
 
 If a transaction is rejected by every endpoint, it says so plainly instead of
 waiting for a receipt that will never exist.
@@ -1612,9 +1662,9 @@ None of these block a mint.
 3. **Sell-after-mint broadcast is unverified.** See above.
 4. **Soneium ABI lookups depend on Sourcify alone** — Etherscan V2 rejects chain
    ID 1868.
-5. **No test suite is committed.** The test harness and page fixtures were
-   removed, and no test script is defined in `package.json`. Typecheck
-   (`npm run typecheck`) and build (`npm run build`) are the remaining gates.
+5. **No test suite on `main`.** Tests live on the `test` branch only and `package.json`
+   defines no `test` script. `npm run typecheck`, `npm run build` and
+   `npm audit --omit=dev` are the gates on `main`; see [Verification scripts](#verification-scripts).
 
 ---
 
@@ -1639,10 +1689,30 @@ upgrade; you're on an older build.
 
 **`--at "HH:MM"` fires at the wrong time**
 `HH:MM` is interpreted in the machine's local timezone, matching the times the
-wizard prints. Use an explicit ISO 8601 timestamp or unix seconds for anything
-else. All human-facing time reports (mint time, scheduled fire, stage open/close
-windows, run-log messages) use that same local wall clock and print the zone
-label; ISO strings remain only in machine-readable API payloads and caches.
+wizard prints. `6h` / `in 6h` are relative to now; `26:12:18:18:30` (or
+`2026:12:18:18:30:05`) is a compact full date in local time. Use ISO 8601 or unix
+seconds for anything unambiguous. All human-facing time reports use that same
+local wall clock and print the zone label; ISO strings stay in machine-readable
+payloads and caches. Invalid compact dates (e.g. month 13) are refused.
+
+**"needs a merkle proof — none available"**
+This is now a diagnostic report, not a single line: it lists the target type,
+site classification, SIWE/browser result with observed API responses, and
+whether `--proof` was supplied, then explains what the tool cannot distinguish
+(proof not yet published, wallet not on the allowlist, or an auth flow it could
+not reproduce). Supply a proof obtained from the site with `--proof`, try another
+wallet, or accept the fire-time re-probe when scheduling.
+
+**`--site-browser` says no Chrome/Chromium found**
+`playwright-core` never downloads a browser. Install Chrome/Chromium, or set
+`CHROME_PATH=/path/to/chrome`. The tool prints this instead of failing silently.
+WalletConnect-only sites are detected but not driven — they need a relay
+handshake, so supply the proof manually.
+
+**No proof from a custom site even though the wallet is allowlisted**
+The site may only publish proofs once the allowlist phase is live. Schedule with
+`--at` / `--watch-phase` and accept the fire-time re-probe, or fetch the proof
+from the site in a browser and pass it with `--proof`.
 
 ---
 
