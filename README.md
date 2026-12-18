@@ -940,11 +940,11 @@ singleton from on-chain reads and reports the redirect before sending. It can
 then be scheduled and RBF-protected like any other selector. A forced selector
 normally opts out of this shortcut — this one case is the exception.
 
-In the wizard, this table is printed **before** the phase path. Entering ranks
-at its prompt targets those selectors and skips OpenSea/on-chain phase
-discovery entirely; a **blank** line continues to phases, eligibility and their
-scheduling. The prompt now states how many phases were found so this is not a
-guess. `--mints` always uses the selector path by design.
+In the wizard, this table is only shown when phase discovery found **nothing**
+— a custom site or a bare contract. A recognised OpenSea/SeaDrop target keeps
+the original flow: phase discovery → eligibility → timing → mint, with no
+selector prompt to intercept it. Use `--mints` (or `--select` there) to inspect
+and target selectors explicitly on any target, including an OpenSea slug.
 
 An `Opens:` line reads whatever timing the contract actually exposes: timestamp
 getters (`startTime`, `publicSaleStart`, `mintEndedAt`, …) are decoded to dates,

@@ -556,9 +556,12 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
 
     // ── 8a2. All mint selectors on this contract ────────────────────────────
     // Every mint-looking function is reported with what it needs and whether
-    // it is open right now. The user may target several serially; a blank
-    // selection continues the normal phase/universal flow unchanged.
-    try {
+    // it is open right now. Only for targets phase discovery could not
+    // resolve — a custom site or a bare contract. A recognised OpenSea/SeaDrop
+    // target keeps the ORIGINAL flow: eligibility matrix, timing and mint.
+    // Skip the whole inspection (ABI fetch + up to 24 eth_calls) in that case;
+    // use `--mints` to inspect selectors explicitly on any target.
+    if (inventory.drops.length === 0) try {
       const selectorReports = await inspectMintSelectors(
         nftInput, chainProfile, wallets[0].address,
         {
@@ -571,9 +574,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         const ranks = await selectSelectorRanks(
           selectorReports,
           null,
-          inventory.drops.length
-            ? `${inventory.drops.length} phase(s) were discovered from OpenSea/on-chain — blank continues to that flow (with eligibility and scheduling).`
-            : "blank continues to the universal mint probe."
+          "blank continues to the universal mint probe."
         );
         if (ranks.length) {
           // Proof/signature-gated selectors are only sendable with data we
