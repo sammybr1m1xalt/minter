@@ -568,7 +568,13 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
       );
       if (selectorReports.length) {
         printSelectorTable(selectorReports, chainProfile);
-        const ranks = await selectSelectorRanks(selectorReports, null);
+        const ranks = await selectSelectorRanks(
+          selectorReports,
+          null,
+          inventory.drops.length
+            ? `${inventory.drops.length} phase(s) were discovered from OpenSea/on-chain — blank continues to that flow (with eligibility and scheduling).`
+            : "blank continues to the universal mint probe."
+        );
         if (ranks.length) {
           // Proof/signature-gated selectors are only sendable with data we
           // actually have. If a site is attached, acquire it NOW — this is the

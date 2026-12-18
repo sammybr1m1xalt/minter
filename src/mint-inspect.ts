@@ -3,7 +3,7 @@
 // serially. The raw pieces (ABI candidates, param roles, revert classification)
 // already existed; this module surfaces them instead of collapsing to one plan.
 import chalk from "chalk";
-import { JsonRpcProvider, Wallet, Interface } from "ethers";
+import { JsonRpcProvider, Wallet, Interface, id as keccakId } from "ethers";
 import { CHAINS, explorerTx, formatNative, resolveChain, type ChainProfile } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import {
@@ -11,8 +11,8 @@ import {
   readPriceFromAbi, type AbiMintCandidate,
 } from "./abi-mint";
 import {
-  MINT_SIGNATURES, buildGenericMintTx, detectPrice, isPlanBroadcastable,
-  type MintSelector,
+  MINT_SIGNATURES, buildGenericMintTx, buildSeaDropGenericTx, detectPrice,
+  isPlanBroadcastable, type MintSelector,
 } from "./mint-generic";
 import { classifyRevert } from "./simulate";
 import { isValidWhen, parseWhen } from "./schedule";
@@ -24,6 +24,12 @@ import { loadHotWallets } from "./hot-cli";
 import { parseTargetRanks } from "./hot-cli";
 
 const MAX_SELECTORS = 24;
+// `mintSeaDrop` on the collection is SeaDrop-singleton-only. Targeting it as a
+// raw selector from an EOA always reverts OnlyAllowedSeaDrop. The public stage
+// that the selector represents is mintPublic on the singleton, which is also
+// what buildGenericMintTx uses when it is NOT forced. Keep the literal derived
+// from the signature so a typo cannot silently leave the trap in place.
+const SEADROP_ENTRY_SELECTOR = keccakId("mintSeaDrop(address,uint256)").slice(0, 10);
 
 export interface SelectorReport {
   rank: number;
@@ -511,8 +517,10 @@ export function printSelectorTable(reports: SelectorReport[], chain: ChainProfil
 /** Resolve a rank spec interactively or from --select. */
 export async function selectSelectorRanks(
   reports: SelectorReport[],
-  spec?: string | null
+  spec?: string | null,
+  hint?: string
 ): Promise<number[]> {
+  if (hint) console.log(chalk.gray(`  ${hint}`));
   if (spec) return parseTargetRanks(spec, reports.length, "--select");
   if (!process.stdin.isTTY) {
     throw new Error("no TTY: pass --select <ranks> to target selectors headlessly");
@@ -626,16 +634,30 @@ export async function runSelectedMints(
     // hard cancel when the operator asked to schedule. Build + simulate once
     // per attempt and retry only while the revert is a timing/phase gate.
     // --at uses its bounded grace; interactive runs can schedule inline.
+    // A forced selector opts out of buildGenericMintTx's SeaDrop shortcut by
+    // design — which is exactly what makes mintSeaDrop revert. Use the public
+    // singleton plan for that one selector so it can be scheduled and sent.
+    const seaDropEntry = report.selector.toLowerCase() === SEADROP_ENTRY_SELECTOR.toLowerCase();
+    if (seaDropEntry) {
+      console.log(
+        chalk.gray(
+          "  ↳ mintSeaDrop is callable only by the SeaDrop singleton — routing to mintPublic on the singleton."
+        )
+      );
+    }
     const graceDeadline = opts.atMs != null ? Date.now() + (opts.atGraceMs ?? 120_000) : 0;
     let plan: Awaited<ReturnType<typeof buildGenericMintTx>> | null = null;
     for (;;) {
       const buildProvider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
-      plan = await buildGenericMintTx(address, buildProvider, wallet.address, amount, {
+      const forced = () => buildGenericMintTx(address, buildProvider, wallet.address, amount, {
         forceSelector: report.selector,
         extraSelectors,
         proof,
         signature,
       });
+      plan = seaDropEntry
+        ? ((await buildSeaDropGenericTx(address, buildProvider, wallet.address, amount)) ?? (await forced()))
+        : await forced();
       buildProvider.destroy();
       if (plan && isPlanBroadcastable(plan)) break;
       const why =

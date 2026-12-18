@@ -932,6 +932,20 @@ means the stage is open and only your proof is missing, while "NOT ACTIVE (opens
 later)" means it is gated by time. This is a read-only probe — no proof is ever
 fabricated and nothing is broadcast.
 
+`mintSeaDrop(address,uint256)` is the one selector that cannot be sent as
+shown: on a SeaDrop collection only the singleton may call it, so an EOA call
+reverts `OnlyAllowedSeaDrop`. When that selector is targeted (in the wizard or
+via `--mints`), the tool rebuilds the plan as `mintPublic` on the SeaDrop
+singleton from on-chain reads and reports the redirect before sending. It can
+then be scheduled and RBF-protected like any other selector. A forced selector
+normally opts out of this shortcut — this one case is the exception.
+
+In the wizard, this table is printed **before** the phase path. Entering ranks
+at its prompt targets those selectors and skips OpenSea/on-chain phase
+discovery entirely; a **blank** line continues to phases, eligibility and their
+scheduling. The prompt now states how many phases were found so this is not a
+guess. `--mints` always uses the selector path by design.
+
 An `Opens:` line reads whatever timing the contract actually exposes: timestamp
 getters (`startTime`, `publicSaleStart`, `mintEndedAt`, …) are decoded to dates,
 and a `phase()`/`stage()` getter is read as its current value. Many contracts
