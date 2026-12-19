@@ -245,7 +245,16 @@ async function rpcCall<T = any>(
   params: any[] = [],
   timeoutMs = RPC_TIMEOUT_MS
 ): Promise<T> {
-  const res = await fetch(url, {
+  // The scanner uses HTTP POST JSON-RPC. A pasted `wss://` URL is a valid
+  // endpoint for ethers, but fetch() cannot POST to it, so it used to be
+  // silently skipped — leaving every row unknown. Normalise the scheme for
+  // the transport; the provider still gets the original URL.
+  const httpUrl = /^wss:\/\//i.test(url)
+    ? `https://${url.slice(5)}`
+    : /^ws:\/\//i.test(url)
+      ? `http://${url.slice(4)}`
+      : url;
+  const res = await fetch(httpUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcCounter, method, params }),
@@ -1269,6 +1278,15 @@ export async function runHotCli(args: string[]): Promise<number> {
           chalk.gray(`  --new ${opts.newHours}h: kept ${rows.length} of ${before} (deploy time unknown is excluded, not guessed)`)
         );
         if (!rows.length) continue;
+      }
+      if (rows.every((r) => r.flags.includes("enrich-unknown:no RPC served this chain"))) {
+        console.error(
+          chalk.yellow(
+            `\n⚠ ${chain.key}: no RPC endpoint answered eth_chainId — names, types, costs ` +
+              `and limits will all read unknown (the candidates came from Etherscan). ` +
+              `Set RPC_URL_${chain.key.toUpperCase()} to a working HTTP(S) endpoint.`
+          )
+        );
       }
       printTable(`${chain.key}${resolved.length > 1 ? ` (${chain.chainId})` : ""}`, window, rows, probeFrom);
       allRows.push({ chain, rows, rpc: urls });
