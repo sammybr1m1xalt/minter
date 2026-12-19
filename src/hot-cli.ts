@@ -23,6 +23,7 @@ import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
 import { screenMintContract, detectPrice, buildGenericMintTx, isPlanBroadcastable } from "./mint-generic";
 import { fetchPublicDrop, buildLocalMintPlanOnAnyRpc, SEADROP_ADDRESS } from "./seadrop-public";
+import { probeHotLimit, UNKNOWN_HOT_LIMIT, type HotLimit } from "./hot-limits";
 import { localPublicSnipe } from "./local-mint";
 import { fetchAbi, deriveMintCandidates } from "./abi-mint";
 import { loadEnvKeys, promptWalletPassphrase, selectFromLoaded, walletFilePath, type LoadedWallet } from "./wizard";
@@ -623,6 +624,10 @@ export interface Enriched {
   minters: number;
   mints: number;
   cost: string;
+  /** Per-wallet limit for the wallet loaded at scan time, shown in the table. */
+  limit: HotLimit;
+  /** SeaDrop's authoritative cap, reused for the target-time re-check. */
+  seadropCap: number | null;
   flags: string[];
   /** Definite non-NFT (an ERC-20 mint) — never offer it as a mint target. */
   exclude: boolean;
@@ -688,7 +693,8 @@ export function formatCost(wei: bigint | null, symbol: string, authoritative: bo
 export async function enrich(
   candidate: HotCandidate,
   chain: ChainProfile,
-  rpcUrls: string[]
+  rpcUrls: string[],
+  from: string | null = null
 ): Promise<Enriched> {
   const rpc = await pickReadableRpc(rpcUrls, chain.chainId);
   if (!rpc) {
@@ -699,6 +705,8 @@ export async function enrich(
       minters: candidate.minters.size,
       mints: candidate.mintEvents,
       cost: "unknown",
+      limit: UNKNOWN_HOT_LIMIT,
+      seadropCap: null,
       flags: ["enrich-unknown:no RPC served this chain"],
       exclude: false,
       candidate,
@@ -708,6 +716,8 @@ export async function enrich(
   let name = "unknown";
   let type = "unknown";
   let cost = "unknown";
+  let seadropCap: number | null = null;
+  let limit: HotLimit = UNKNOWN_HOT_LIMIT;
   let flags: string[] = [];
   let exclude = false;
   try {
@@ -740,6 +750,7 @@ export async function enrich(
       const drop = await fetchPublicDrop(rpc, candidate.address, 6000);
       if (drop) {
         price = drop.mintPrice;
+        seadropCap = drop.maxTotalMintableByWallet;
         authoritative = true;
       }
     } catch {
@@ -753,6 +764,12 @@ export async function enrich(
       }
     }
     cost = formatCost(price, chain.nativeSymbol, authoritative, reader);
+    // Read this row's per-wallet allowance while the provider is still open.
+    // A failed getter is `unknown`, never a licence to treat the drop as open.
+    limit = await probeHotLimit(candidate.address, provider, from, {
+      seadropCap,
+      timeoutMs: 2500,
+    });
   } catch (e: any) {
     flags.push(`enrich-unknown:${e?.message ?? "error"}`);
   } finally {
@@ -765,19 +782,39 @@ export async function enrich(
     minters: candidate.minters.size,
     mints: candidate.mintEvents,
     cost,
+    limit,
+    seadropCap,
     flags,
     exclude,
     candidate,
   };
 }
 
-function printTable(chainKey: string, window: string, rows: Enriched[]): void {
+function printTable(
+  chainKey: string,
+  window: string,
+  rows: Enriched[],
+  probeFrom: string | null
+): void {
   console.log(chalk.bold.white(`\n${chainKey} — ${window} — top ${rows.length} by distinct minters`));
-  console.log(chalk.gray("  #  contract                                        name                  type       mints  minters  cost"));
+  console.log(chalk.gray("  #  contract                                        name                  type       mints  minters  cost                 limit"));
+  console.log(
+    chalk.gray(
+      probeFrom
+        ? `     limit = remaining/cap for ${probeFrom.slice(0, 8)}… · EXHAUSTED = 0 left · unknown = no getter`
+        : "     limit = cap only (no wallet loaded, so minted count cannot be read)"
+    )
+  );
   rows.forEach((r, i) => {
+    const cell = r.limit.exhausted
+      ? chalk.red(r.limit.text)
+      : r.limit.limit == null || r.limit.minted == null
+        ? chalk.gray(r.limit.text)
+        : r.limit.text;
     console.log(
       `  ${String(i + 1).padStart(2)} ${r.address.padEnd(44)} ${r.name.padEnd(20)} ` +
-        `${r.type.padEnd(10)} ${String(r.mints).padStart(5)} ${String(r.minters).padStart(8)}  ${r.cost}`
+        `${r.type.padEnd(10)} ${String(r.mints).padStart(5)} ${String(r.minters).padStart(8)}  ` +
+        `${r.cost.padEnd(18)} ${cell}`
     );
     if (r.flags.length) console.log(chalk.yellow(`     flags: ${r.flags.join(", ")}`));
   });
@@ -870,7 +907,7 @@ export async function loadFirstWalletKey(): Promise<{ key: string; address: stri
 
 type TargetOutcome =
   | { status: "sent"; txHash: string }
-  | { status: "cancelled" }
+  | { status: "cancelled"; reason?: string }
   | { status: "failed"; reason: string };
 
 async function targetOne(
@@ -887,6 +924,27 @@ async function targetOne(
     return { status: "failed", reason: `No RPC served ${chain.name}` };
   }
   const provider = new JsonRpcProvider(rpc, chain.chainId, { staticNetwork: true });
+
+  // Re-read the allowance for the ACTUAL sending wallet. The table's limit was
+  // probed before the wallet file was unlocked, so it is a hint, not the
+  // decision. An exhausted allowance is a skip, not a failed send: nothing is
+  // built or broadcast for this target and the remaining ranks still run.
+  let freshCap = row.seadropCap;
+  try {
+    const drop = await fetchPublicDrop(rpc, row.address, 5000);
+    freshCap = drop?.maxTotalMintableByWallet ?? null;
+  } catch {
+    // No SeaDrop drop — the getter-based limit below still applies.
+  }
+  const limitCheck = await probeHotLimit(row.address, provider, wallet.address, {
+    seadropCap: freshCap,
+    timeoutMs: 3000,
+  });
+  if (limitCheck.exhausted) {
+    provider.destroy();
+    console.error(chalk.yellow(`\n⚠ ${row.address} skipped — ${limitCheck.detail}. Nothing was sent.`));
+    return { status: "cancelled", reason: limitCheck.detail };
+  }
 
   // The full screen runs AGAIN on the chosen target. Scanner output is not a
   // safety signal; a hot contract is exactly where rugs live.
@@ -943,6 +1001,7 @@ async function targetOne(
   console.log(`  recipient : ${plan.to}`);
   console.log(`  from      : ${wallet.address}`);
   console.log(`  chain     : ${chain.name} (${chain.chainId})`);
+  console.log(`  limit     : ${limitCheck.text}`);
   console.log(`  value     : ${formatEther(plan.value)} ${chain.nativeSymbol}`);
   console.log(`  selector  : ${plan.selector}`);
   console.log(`  calldata  : ${plan.data.slice(0, 66)}${plan.data.length > 66 ? "…" : ""}`);
@@ -1131,6 +1190,21 @@ export async function runHotCli(args: string[]): Promise<number> {
     return 2;
   }
 
+  // The ranking table shows a per-wallet allowance, so pick the wallet the
+  // scan will probe with BEFORE the scan. No passphrase prompt here: the real
+  // sender is loaded again at target time, where an encrypted file is asked
+  // for. With no key loaded the table honestly shows cap-only/unknown.
+  const scanWallets = loadEnvKeys();
+  let probeFrom: string | null = null;
+  try {
+    const picked = opts.wallets
+      ? selectFromLoaded(scanWallets, opts.wallets)
+      : scanWallets.slice(0, 1);
+    probeFrom = picked[0]?.address ?? null;
+  } catch {
+    probeFrom = scanWallets[0]?.address ?? null;
+  }
+
   const allRows: Array<{ chain: ChainProfile; rows: Enriched[]; rpc: string[] }> = [];
   for (const window of opts.windows) {
     for (const chain of resolved) {
@@ -1169,7 +1243,7 @@ export async function runHotCli(args: string[]): Promise<number> {
         logRpcHint(chain, result.detail);
       }
       let rows = await Promise.all(
-        result.candidates.slice(0, opts.top).map((c) => enrich(c, chain, urls))
+        result.candidates.slice(0, opts.top).map((c) => enrich(c, chain, urls, probeFrom))
       );
       const excluded = rows.filter((r) => r.exclude);
       if (excluded.length) {
@@ -1196,7 +1270,7 @@ export async function runHotCli(args: string[]): Promise<number> {
         );
         if (!rows.length) continue;
       }
-      printTable(`${chain.key}${resolved.length > 1 ? ` (${chain.chainId})` : ""}`, window, rows);
+      printTable(`${chain.key}${resolved.length > 1 ? ` (${chain.chainId})` : ""}`, window, rows, probeFrom);
       allRows.push({ chain, rows, rpc: urls });
     }
   }
@@ -1267,7 +1341,11 @@ export async function runHotCli(args: string[]): Promise<number> {
       console.log(chalk.green(`  ✓ target ${rank} sent — ${outcome.txHash}`));
     } else if (outcome.status === "cancelled") {
       cancelled++;
-      console.log(chalk.gray(`  – target ${rank} cancelled — moving on.`));
+      console.log(
+        chalk.gray(
+          `  – target ${rank} cancelled${outcome.reason ? `: ${outcome.reason}` : ""} — moving on.`
+        )
+      );
     } else {
       failed++;
       console.log(chalk.yellow(`  ⚠ target ${rank} failed: ${outcome.reason} — moving on.`));

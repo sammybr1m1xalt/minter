@@ -41,6 +41,26 @@ Cost is always labelled: `0.005 ETH`, `free`, or `unknown`. Only SeaDrop's
 `getPublicDrop` is authoritative; a name-matched price getter is printed with
 `guess: <getter>` attached. A failed probe never becomes `0`.
 
+Each row also carries a **limit** cell — the remaining allowance for the wallet
+loaded at scan time, shown as `3/5 left`. It reads only getters the contract
+actually exposes: SeaDrop's authoritative `getPublicDrop`
+`maxTotalMintableByWallet` first, then `walletLimit()`, `maxPerWallet()` or
+`allowlistLimit()`, and the wallet's minted count from `mintedBy(address)` or
+ERC-721A's `numberMinted(address)`. A cap of `0` is `unlimited`; a getter that
+is absent, reverting or timed out is `unknown` — never `0`, never a guessed cap
+and never a skip. `0/5 EXHAUSTED` means a real cap of 5 with 5 already minted.
+With no wallet loaded the cell shows the cap only (`cap 5 · minted ?`), because
+a minted count cannot honestly be attributed to anyone.
+
+The table is a hint, not the decision. Immediately before each chosen target is
+built, the allowance is **re-read for the actual sending wallet** — the wallet
+file is unlocked after the scan, so the scan-time wallet may not be the sender.
+If the fresh allowance is exhausted, that target is skipped with the exact
+cap/minted/remaining figures, the next rank continues, and no plan is built, no
+gas is spent and nothing is broadcast. A skip is reported as a cancellation, so
+it does not fail the run. An unreadable limit never skips: the normal screen and
+simulation still decide.
+
 When a targeted contract turns out to be a **SeaDrop public stage**, the send
 uses the same fast executor as the wizard's public path: the singleton calldata
 is rebuilt from on-chain reads, nonces are resolved across every endpoint, the

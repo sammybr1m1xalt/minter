@@ -206,7 +206,7 @@ neither loses your keys nor scatters logs:
 | `npm start -- --eligibility <slug\|0x…>` | Dry-run eligibility check — lists all active phases, whether your wallet can target each, and how many tokens it can mint |
 | `npm start -- --doctor` | Read-only health report — config, wallets, key pool, SIWE sessions, and RPC latency/chain-id per chain. Exits 1 if anything will stop a run |
 | `npm start -- --mints <target>` | Report every mint selector, then target several serially — proof, quantity, limits, `--at` / `--watch-phase`, RBF (see [All mint selectors](docs/selectors.md#all-mint-selectors---mints)) |
-| `npm start -- --hot` | Rank contracts by distinct minters from mint logs, then target several serially across several chains (see [Hot contracts](docs/hot.md#hot-contracts---hot)) |
+| `npm start -- --hot` | Rank contracts by distinct minters with a per-wallet limit column, then target several serially across chains; an exhausted target warns and is skipped (see [Hot contracts](docs/hot.md#hot-contracts---hot)) |
 | `npm start -- --scan <url>` | Exploratory any-site scan — list candidate contract addresses and their evidence |
 | `npm start -- --reveal-scan <contract>` | Check whether a drop's token-id → artwork mapping is public; `--rarity` scores the metadata (see [Reveal scan](docs/marketplace.md#reveal-scan---reveal-scan)) |
 | `npm start -- --snipe [target]` / `--buy <id>` | Rarity + listing prices, then buy one or several listed tokens in one transaction (see [Listings](docs/marketplace.md#listings---listings---snipe---buy)) |
@@ -402,6 +402,10 @@ Each of these is checked *before* anything is broadcast:
   `mintedBy()` are read and compared before scheduling; an over-limit request
   warns with the exact figures and offers an adjustment instead of waiting only
   to be skipped.
+- **A hot contract with no allowance left** — each ranked row shows remaining/cap
+  for the loaded wallet, and the chosen target is re-checked for the actual
+  sender before any plan is built; an exhausted allowance is skipped with the
+  exact figures and the next rank still runs.
 - **A browser-simulated login that tries to spend** — the headless wallet shim
   answers account and signing requests but refuses `eth_sendTransaction`, so the
   browser can never broadcast behind the tool's back.
