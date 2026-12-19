@@ -103,26 +103,25 @@ export async function probeHotLimit(
   };
 
   const cap = opts.seadropCap ?? null;
-  const walletLimit = asCount(await read("walletLimit"));
-  const maxPerWallet = asCount(await read("maxPerWallet"));
-  const allowlistLimit = asCount(await read("allowlistLimit"));
-  const mintedBy = from ? asCount(await read("mintedBy", [from])) : null;
-  const numberMinted = from ? asCount(await read("numberMinted", [from])) : null;
-
+  // Stop as soon as one cap and one minted count are in hand. Each extra
+  // eth_call on a public node is a chance to hit a rate limit — which would
+  // starve later rows' name() reads and turn their names into `unknown`.
   let limit: number | null = cap;
   let source = cap != null ? "seadrop" : "unknown";
-  if (walletLimit != null) {
-    limit = walletLimit;
-    source = "walletLimit";
-  } else if (maxPerWallet != null) {
-    limit = maxPerWallet;
-    source = "maxPerWallet";
-  } else if (allowlistLimit != null) {
-    limit = allowlistLimit;
-    source = "allowlistLimit";
+  for (const name of ["walletLimit", "maxPerWallet", "allowlistLimit"] as const) {
+    if (limit != null) break;
+    const value = asCount(await read(name));
+    if (value != null) {
+      limit = value;
+      source = name;
+    }
   }
 
-  const minted = mintedBy ?? numberMinted;
+  let minted: number | null = null;
+  if (from) {
+    minted = asCount(await read("mintedBy", [from]));
+    if (minted == null) minted = asCount(await read("numberMinted", [from]));
+  }
   const unlimited = limit === 0;
   const remaining =
     limit != null && !unlimited && minted != null ? Math.max(0, limit - minted) : null;
