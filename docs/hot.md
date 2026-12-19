@@ -37,6 +37,13 @@ endpoint when set, and public nodes reject wide `eth_getLogs` ranges. The Ethers
 fallback also flags a full 1,000-result page as truncated. A chain whose logs
 cannot be read is reported as `UNKNOWN`.
 
+The scanner's per-request budget is `RPC_TIMEOUT_MS` from `.env` (default
+`15000` ms); it used to be a hardcoded `8000` that ignored the setting, so a
+node answering in 9s was dropped and every row came back `unknown`. Wide
+`eth_getLogs` pages get at least `30000` ms. The on-chain limit and price probes
+are bounded separately (6s and 10s ceilings, lowered if you set a smaller
+`RPC_TIMEOUT_MS`), so a dead getter cannot stall a whole scan.
+
 Cost is always labelled: `0.005 ETH`, `free`, or `unknown`. Only SeaDrop's
 `getPublicDrop` is authoritative; a name-matched price getter is printed with
 `guess: <getter>` attached. A failed probe never becomes `0`.

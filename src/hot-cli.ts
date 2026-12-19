@@ -24,6 +24,7 @@ import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
 import { screenMintContract, detectPrice, buildGenericMintTx, isPlanBroadcastable } from "./mint-generic";
 import { fetchPublicDrop, buildLocalMintPlanOnAnyRpc, SEADROP_ADDRESS } from "./seadrop-public";
 import { probeHotLimit, UNKNOWN_HOT_LIMIT, type HotLimit } from "./hot-limits";
+import { DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import { localPublicSnipe } from "./local-mint";
 import { fetchAbi, deriveMintCandidates } from "./abi-mint";
 import { loadEnvKeys, promptWalletPassphrase, selectFromLoaded, walletFilePath, type LoadedWallet } from "./wizard";
@@ -78,7 +79,16 @@ const CHUNK_BLOCKS = 2000;
 // work, but high enough that every supported chain can cover 12h; an overrun is
 // reported as UNKNOWN rather than silently truncating the window.
 const MAX_CHUNKS = 150;
-const RPC_TIMEOUT_MS = 8000;
+// Use the same configurable budget as every other RPC read. This used to be a
+// hardcoded 8000 that ignored RPC_TIMEOUT_MS entirely — a node that answered
+// in 9s was dropped, leaving every enriched row `unknown`. Wide eth_getLogs
+// pages get at least 30s: they are the heaviest read in the whole tool.
+const LOG_SCAN_TIMEOUT_MS = Math.max(DEFAULT_READ_TIMEOUT_MS, 30_000);
+// Small enough that a dead getter cannot stall a 100-row scan, but no longer
+// 2.5s: a busy node needs a few seconds to answer even a view call. Honours a
+// user-supplied RPC_TIMEOUT_MS when it is lower than this ceiling.
+const HOT_PROBE_TIMEOUT_MS = Math.min(DEFAULT_READ_TIMEOUT_MS, 6000);
+const HOT_DROP_TIMEOUT_MS = Math.min(DEFAULT_READ_TIMEOUT_MS, 10_000);
 const ETHERSCAN_BASE = "https://api.etherscan.io/v2/api";
 
 export interface HotArgs {
@@ -243,7 +253,7 @@ async function rpcCall<T = any>(
   url: string,
   method: string,
   params: any[] = [],
-  timeoutMs = RPC_TIMEOUT_MS
+  timeoutMs = DEFAULT_READ_TIMEOUT_MS
 ): Promise<T> {
   // The scanner uses HTTP POST JSON-RPC. A pasted `wss://` URL is a valid
   // endpoint for ethers, but fetch() cannot POST to it, so it used to be
@@ -418,13 +428,18 @@ export async function scanChainRpc(
     let lastErr = "";
     for (const url of urls) {
       try {
-        const all = await rpcCall<any[]>(url, "eth_getLogs", [
-          {
-            fromBlock: `0x${start.toString(16)}`,
-            toBlock: `0x${end.toString(16)}`,
-            topics,
-          },
-        ]);
+        const all = await rpcCall<any[]>(
+          url,
+          "eth_getLogs",
+          [
+            {
+              fromBlock: `0x${start.toString(16)}`,
+              toBlock: `0x${end.toString(16)}`,
+              topics,
+            },
+          ],
+          LOG_SCAN_TIMEOUT_MS
+        );
         got = all;
         break;
       } catch (e: any) {
@@ -756,7 +771,7 @@ export async function enrich(
     let authoritative = false;
     let reader: string | undefined;
     try {
-      const drop = await fetchPublicDrop(rpc, candidate.address, 6000);
+      const drop = await fetchPublicDrop(rpc, candidate.address, HOT_DROP_TIMEOUT_MS);
       if (drop) {
         price = drop.mintPrice;
         seadropCap = drop.maxTotalMintableByWallet;
@@ -777,7 +792,7 @@ export async function enrich(
     // A failed getter is `unknown`, never a licence to treat the drop as open.
     limit = await probeHotLimit(candidate.address, provider, from, {
       seadropCap,
-      timeoutMs: 2500,
+      timeoutMs: HOT_PROBE_TIMEOUT_MS,
     });
   } catch (e: any) {
     flags.push(`enrich-unknown:${e?.message ?? "error"}`);
@@ -940,14 +955,14 @@ async function targetOne(
   // built or broadcast for this target and the remaining ranks still run.
   let freshCap = row.seadropCap;
   try {
-    const drop = await fetchPublicDrop(rpc, row.address, 5000);
+    const drop = await fetchPublicDrop(rpc, row.address, HOT_DROP_TIMEOUT_MS);
     freshCap = drop?.maxTotalMintableByWallet ?? null;
   } catch {
     // No SeaDrop drop — the getter-based limit below still applies.
   }
   const limitCheck = await probeHotLimit(row.address, provider, wallet.address, {
     seadropCap: freshCap,
-    timeoutMs: 3000,
+    timeoutMs: HOT_PROBE_TIMEOUT_MS,
   });
   if (limitCheck.exhausted) {
     provider.destroy();
