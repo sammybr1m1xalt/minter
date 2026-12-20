@@ -2364,7 +2364,10 @@ export async function promptKeys(log: RunLogger, spec?: string | null): Promise<
     console.log(chalk.green(`  ✓ [W${keys.length - 1}] ${wallet.address}`));
   }
 
-  // Store keys for wallet reconstruction during selection
+  // Keep pasted keys for the rest of this session. Later stages reload wallets
+  // through loadEnvKeys() (selector sends, RBF, sell-after-mint); without this
+  // they would see only an encrypted, still-locked wallet file and lose these.
+  sessionPastedKeys = keys.slice();
   console.log(chalk.gray(`  ${keys.length} wallet(s) loaded.`));
   return keys;
 }
@@ -2383,6 +2386,20 @@ export interface LoadedWallet {
 // rather than inside the synchronous loader: `--doctor` calls that loader and
 // must never prompt, and a headless run reads WALLETS_PASSPHRASE instead.
 let sessionWalletPassphrase: string | null = process.env.WALLETS_PASSPHRASE ?? null;
+// Declining the passphrase is a decision, not a temporary absence. Remember
+// that we asked so later key loads (notably the selector send path) do not
+// re-prompt mid-run. The old `if (sessionWalletPassphrase) return` guard could
+// not do this: an empty answer is stored as "", which is falsy.
+let walletPassphrasePrompted = false;
+// A locked/malformed wallet file is explained on first discovery. Repeating the
+// same warning at every later load (selector send, RBF) is noise once the user
+// has already chosen to paste keys or set WALLETS_PASSPHRASE.
+let walletFileWarningShown = false;
+// Keys pasted interactively exist only in promptKeys' local array. Every send
+// path re-loads wallets through loadEnvKeys() — the selector path does so at
+// fire time — so without this session cache the pasted keys were lost and the
+// run fell back to the encrypted wallet file (and asked for its passphrase).
+let sessionPastedKeys: string[] = [];
 
 export function walletFilePath(): string {
   return process.env.WALLETS_FILE || "wallets.json";
@@ -2390,7 +2407,8 @@ export function walletFilePath(): string {
 
 /**
  * Ask for the wallet file's passphrase if — and only if — the file is encrypted
- * and no passphrase is already available. Safe to call repeatedly.
+ * and no passphrase is already available. Safe to call repeatedly: at most one
+ * prompt per interactive session, even when the answer was a refusal.
  */
 export async function promptWalletPassphrase(): Promise<void> {
   const file = walletFilePath();
@@ -2402,7 +2420,10 @@ export async function promptWalletPassphrase(): Promise<void> {
     return; // A malformed file is reported by the loader, not here.
   }
   if (sessionWalletPassphrase) return;
-  sessionWalletPassphrase = await askHidden(`Passphrase for ${file}: `);
+  if (walletPassphrasePrompted) return;
+  walletPassphrasePrompted = true;
+  const typed = await askHidden(`Passphrase for ${file}: `);
+  if (typed.trim()) sessionWalletPassphrase = typed;
 }
 
 export function loadEnvKeys(): LoadedWallet[] {
@@ -2423,6 +2444,10 @@ export function loadEnvKeys(): LoadedWallet[] {
 
   add(process.env.PRIVATE_KEY);
   (process.env.PRIVATE_KEYS || "").split(",").forEach(add);
+  // Keys pasted earlier this session are as usable as environment keys. They
+  // are added before the wallet file so a --wallets index keeps meaning the
+  // same wallet at the start of the run and at send time.
+  sessionPastedKeys.forEach(add);
 
   const file = walletFilePath();
   const text = readWalletFilePath(file);
@@ -2431,13 +2456,16 @@ export function loadEnvKeys(): LoadedWallet[] {
     for (const k of loaded.keys) add(k);
     // Never silently load nothing: an encrypted file with no passphrase is a
     // state the user must be told about, not a quiet zero wallets.
-    if (loaded.status === "encrypted-locked") {
-      say(
-        `${file} is encrypted and no passphrase is available — set WALLETS_PASSPHRASE, or run interactively to be asked. Keys from the environment are still loaded.`,
-        "warn"
-      );
-    } else if (loaded.status === "malformed") {
-      say(`${file} could not be read: ${loaded.detail}. Keys from the environment are still loaded.`, "warn");
+    if (loaded.status === "encrypted-locked" || loaded.status === "malformed") {
+      if (!walletFileWarningShown) {
+        walletFileWarningShown = true;
+        say(
+          loaded.status === "encrypted-locked"
+            ? `${file} is encrypted and no passphrase is available — set WALLETS_PASSPHRASE, or run interactively to be asked. Keys from the environment or pasted earlier are still loaded.`
+            : `${file} could not be read: ${loaded.detail}. Keys from the environment or pasted earlier are still loaded.`,
+          "warn"
+        );
+      }
     }
   }
 
