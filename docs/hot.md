@@ -59,6 +59,15 @@ and never a skip. `0/5 EXHAUSTED` means a real cap of 5 with 5 already minted.
 With no wallet loaded the cell shows the cap only (`cap 5 · minted ?`), because
 a minted count cannot honestly be attributed to anyone.
 
+Those row reads are batched: one Multicall3 `aggregate3` call per row carries
+the name, price and limit getters, and that single call is sent to **every**
+configured RPC in parallel. The first answer is used immediately; a short grace
+window lets slower endpoints contribute, and the reply from the highest block
+wins. Disagreements are flagged `rpc-disagreement`, and coverage is printed as
+`rpc:2/3 answered` so a dead endpoint never silently narrows the report. Where
+Multicall3 is not deployed, the original per-getter path is used. This replaces
+roughly twenty HTTP requests per row with one per endpoint.
+
 The table is a hint, not the decision. Immediately before each chosen target is
 built, the allowance is **re-read for the actual sending wallet** — the wallet
 file is unlocked after the scan, so the scan-time wallet may not be the sender.

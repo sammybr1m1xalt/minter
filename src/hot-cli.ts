@@ -24,6 +24,7 @@ import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
 import { screenMintContract, detectPrice, buildGenericMintTx, isPlanBroadcastable } from "./mint-generic";
 import { fetchPublicDrop, buildLocalMintPlanOnAnyRpc, SEADROP_ADDRESS } from "./seadrop-public";
 import { probeHotLimit, UNKNOWN_HOT_LIMIT, type HotLimit } from "./hot-limits";
+import { readHotRowBatch } from "./hot-multicall";
 import { DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import { localPublicSnipe } from "./local-mint";
 import { fetchAbi, deriveMintCandidates } from "./abi-mint";
@@ -720,6 +721,12 @@ export async function enrich(
   rpcUrls: string[],
   from: string | null = null
 ): Promise<Enriched> {
+  // One batched read for all view getters this row needs, fanned out to every
+  // endpoint. If Multicall3 is unavailable the caller below falls back to the
+  // original per-getter path on the pinned provider.
+  const batch = await readHotRowBatch(candidate.address, from, rpcUrls, {
+    timeoutMs: HOT_DROP_TIMEOUT_MS,
+  });
   const rpc = await pickReadableRpc(rpcUrls, chain.chainId);
   if (!rpc) {
     return {
@@ -737,15 +744,15 @@ export async function enrich(
     };
   }
   const provider = new JsonRpcProvider(rpc, chain.chainId, { staticNetwork: true });
-  let name = "unknown";
+  let name = batch.ok && batch.name ? batch.name : "unknown";
   let type = "unknown";
   let cost = "unknown";
-  let seadropCap: number | null = null;
-  let limit: HotLimit = UNKNOWN_HOT_LIMIT;
+  let seadropCap: number | null = batch.ok ? batch.seadropCap : null;
+  let limit: HotLimit = batch.ok ? batch.limit : UNKNOWN_HOT_LIMIT;
   let flags: string[] = [];
   let exclude = false;
   try {
-    name = (await encodeName(provider, candidate.address)) ?? "unknown";
+    if (!batch.ok) name = (await encodeName(provider, candidate.address)) ?? "unknown";
     const screen = await screenMintContract(candidate.address, provider, { timeoutMs: 8000 });
     type = screen.erc721 ? (screen.erc1155 ? "721/1155" : "erc721")
       : screen.erc1155 ? "erc1155"
@@ -754,6 +761,10 @@ export async function enrich(
       : "unknown";
     flags = screen.findings.filter((f) => f.level !== "info").map((f) => `${f.level}:${f.code}`).slice(0, 3);
     if (screen.verdict !== "pass" && screen.verdict !== "warn") flags.unshift(`screen:${screen.verdict}`);
+    if (batch.ok) {
+      flags.push(`rpc:${batch.coverage}`);
+      if (batch.disagreement) flags.push("rpc-disagreement");
+    }
     // An ERC-20 mint is a token mint, not an NFT drop. Exclude it from the
     // targeting list rather than offering the user a contract that cannot mint
     // an NFT — this is the "shared address" failure mode (a stablecoin's
@@ -767,18 +778,20 @@ export async function enrich(
 
     // SeaDrop is the ONLY authoritative cost source. A name-matched getter is
     // a guess and is labelled as such; a missed probe is unknown, never free.
-    let price: bigint | null = null;
-    let authoritative = false;
+    let price: bigint | null = batch.ok ? batch.dropPrice : null;
+    let authoritative = batch.ok && price != null;
     let reader: string | undefined;
-    try {
-      const drop = await fetchPublicDrop(rpc, candidate.address, HOT_DROP_TIMEOUT_MS);
-      if (drop) {
-        price = drop.mintPrice;
-        seadropCap = drop.maxTotalMintableByWallet;
-        authoritative = true;
+    if (!batch.ok) {
+      try {
+        const drop = await fetchPublicDrop(rpc, candidate.address, HOT_DROP_TIMEOUT_MS);
+        if (drop) {
+          price = drop.mintPrice;
+          seadropCap = drop.maxTotalMintableByWallet;
+          authoritative = true;
+        }
+      } catch {
+        // no SeaDrop public drop — fall through to the labelled getter
       }
-    } catch {
-      // no SeaDrop public drop — fall through to the labelled getter
     }
     if (price === null) {
       const guessed = await detectPrice(candidate.address, provider, 1n);
@@ -788,12 +801,15 @@ export async function enrich(
       }
     }
     cost = formatCost(price, chain.nativeSymbol, authoritative, reader);
-    // Read this row's per-wallet allowance while the provider is still open.
-    // A failed getter is `unknown`, never a licence to treat the drop as open.
-    limit = await probeHotLimit(candidate.address, provider, from, {
-      seadropCap,
-      timeoutMs: HOT_PROBE_TIMEOUT_MS,
-    });
+    // The batched read already produced this row's allowance. Only probe the
+    // getters individually when Multicall3 was unavailable. A failed getter is
+    // `unknown`, never a licence to treat the drop as open.
+    if (!batch.ok) {
+      limit = await probeHotLimit(candidate.address, provider, from, {
+        seadropCap,
+        timeoutMs: HOT_PROBE_TIMEOUT_MS,
+      });
+    }
   } catch (e: any) {
     flags.push(`enrich-unknown:${e?.message ?? "error"}`);
   } finally {

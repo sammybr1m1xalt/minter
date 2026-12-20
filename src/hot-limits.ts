@@ -106,22 +106,49 @@ export async function probeHotLimit(
   // Stop as soon as one cap and one minted count are in hand. Each extra
   // eth_call on a public node is a chance to hit a rate limit — which would
   // starve later rows' name() reads and turn their names into `unknown`.
+  const reads: HotLimitReads = {};
+  for (const name of ["walletLimit", "maxPerWallet", "allowlistLimit"] as const) {
+    if (reads.walletLimit != null || reads.maxPerWallet != null || reads.allowlistLimit != null) break;
+    reads[name] = asCount(await read(name));
+  }
+  if (from) {
+    reads.mintedBy = asCount(await read("mintedBy", [from]));
+    if (reads.mintedBy == null) reads.numberMinted = asCount(await read("numberMinted", [from]));
+  }
+  return deriveHotLimit(address, from, cap, reads);
+}
+
+/** Raw getter values shared by the direct probe and the batched hot-row read. */
+export interface HotLimitReads {
+  walletLimit?: number | null;
+  maxPerWallet?: number | null;
+  allowlistLimit?: number | null;
+  mintedBy?: number | null;
+  numberMinted?: number | null;
+}
+
+/** Turn already-read getter values into a limit verdict. Reads nothing. */
+export function deriveHotLimit(
+  address: string,
+  from: string | null,
+  cap: number | null,
+  reads: HotLimitReads
+): HotLimit {
   let limit: number | null = cap;
   let source = cap != null ? "seadrop" : "unknown";
-  for (const name of ["walletLimit", "maxPerWallet", "allowlistLimit"] as const) {
-    if (limit != null) break;
-    const value = asCount(await read(name));
-    if (value != null) {
-      limit = value;
-      source = name;
+  // SeaDrop's public-drop cap is authoritative. Only fall back to a
+  // name-matched getter when there is no SeaDrop drop to read.
+  if (cap == null) {
+    for (const name of ["walletLimit", "maxPerWallet", "allowlistLimit"] as const) {
+      const value = reads[name];
+      if (value != null) {
+        limit = value;
+        source = name;
+        break;
+      }
     }
   }
-
-  let minted: number | null = null;
-  if (from) {
-    minted = asCount(await read("mintedBy", [from]));
-    if (minted == null) minted = asCount(await read("numberMinted", [from]));
-  }
+  const minted = reads.mintedBy ?? reads.numberMinted ?? null;
   const unlimited = limit === 0;
   const remaining =
     limit != null && !unlimited && minted != null ? Math.max(0, limit - minted) : null;
