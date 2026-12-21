@@ -182,7 +182,15 @@ export async function planScatterMint(
     ? await readScatterProgress(args.provider, collection.address, list.root, wallet.address)
     : (args.progress ?? null);
   if (!isUnlimited(list.wallet_limit)) {
-    const used = progress?.walletMinted ?? 0;
+    // An unreadable mint count is NOT zero. Guessing zero here would bypass the
+    // cap and broadcast an over-limit mint.
+    if (progress?.walletMinted == null) {
+      return {
+        plan: null,
+        reason: `"${list.name}" has a wallet limit (${list.wallet_limit}) but the wallet's minted count could not be read — refusing to assume 0.`,
+      };
+    }
+    const used = progress.walletMinted;
     const remaining = Number(list.wallet_limit) - used;
     if (remaining < nfts) {
       const allowedUnits = Math.floor(remaining / unitSize);
@@ -203,7 +211,13 @@ export async function planScatterMint(
     }
   }
   if (!isUnlimited(list.list_limit)) {
-    const minted = progress?.listMinted ?? 0;
+    if (progress?.listMinted == null) {
+      return {
+        plan: null,
+        reason: `"${list.name}" has a list limit (${list.list_limit}) but the minted count could not be read — refusing to assume 0.`,
+      };
+    }
+    const minted = progress.listMinted;
     if (minted + nfts > Number(list.list_limit)) {
       return {
         plan: null,

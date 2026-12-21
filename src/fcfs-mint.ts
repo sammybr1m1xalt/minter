@@ -1602,7 +1602,10 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
       if (opts.quotedPriceWei != null && quantity > 0) {
         const expected = opts.quotedPriceWei * BigInt(quantity);
         const actual = payload.value;
-        if (actual !== 0n && (actual < expected / 1000n || actual > expected * 1000n)) {
+        // A zero-value payload for a quoted paid stage is a broken quote, not a
+        // free mint — sending it guarantees a revert at T-0.
+        if ((expected > 0n && actual === 0n) ||
+            (actual !== 0n && (actual < expected / 1000n || actual > expected * 1000n))) {
           results[i] = {
             walletIndex: i,
             walletAddress: addr,

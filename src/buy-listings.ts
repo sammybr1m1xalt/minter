@@ -350,7 +350,12 @@ async function insufficientFundsVerdict(
  * broad try around estimateGas used to mislabel that as a gas failure. Name
  * the offending field instead; an unknown value is not a gas problem.
  */
-function buyTxProblem(tx: BuyTransaction): string | null {
+function buyTxProblem(tx: BuyTransaction, expectedChainId?: number): string | null {
+  // OpenSea can return a fulfillment for a different chain than the one we
+  // selected. Broadcasting those bytes here would spend on the wrong network.
+  if (expectedChainId != null && tx.chain > 0 && tx.chain !== expectedChainId) {
+    return `fulfillment transaction is for chain ${tx.chain}, not the selected chain ${expectedChainId} — nothing was sent`;
+  }
   if (!tx.to || !/^0x[0-9a-fA-F]{40}$/.test(tx.to)) {
     return `buy transaction has no valid 'to' address (got ${tx.to || "null"})`;
   }
@@ -569,7 +574,7 @@ export async function executeListingBuy(o: {
   const buyer = new Wallet(o.buyerKey);
   const tx = await fetchListingBuyTransaction(o.listing, buyer.address, o.apiKey);
   if (!tx) return fail("OpenSea would not vend a buy transaction for this listing");
-  const problem = buyTxProblem(tx);
+  const problem = buyTxProblem(tx, o.chainId);
   if (problem) return fail(problem);
 
   // ERC20-priced listings send ZERO native value and pull payment with

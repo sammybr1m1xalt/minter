@@ -128,8 +128,11 @@ export function createRbfMonitor(opts: RbfOptions, ctx: RbfTxContext): RbfMonito
       let newTip = avgTip ?? currentTip;
       // Nodes require a real bump. An average below our current tip cannot
       // replace it, so take the larger of the two floors.
-      const floor = (currentTip * 11n) / 10n;
-      if (newTip <= currentTip) newTip = floor > currentTip ? floor : currentTip + 1n;
+      // The 10% floor applies to EVERY replacement, including the common case
+      // where the network average is above our old tip but still below the bump.
+      const bumped = (currentTip * 11n) / 10n;
+      const floor = bumped > currentTip ? bumped : currentTip + 1n;
+      if (newTip < floor) newTip = floor;
       // The fee cap must cover the CURRENT base fee plus the new tip, not just
       // beat the old cap. 2× base fee leaves the same headroom the gas prompt
       // uses; the 10% cap bump is still required for replacement acceptance.

@@ -710,9 +710,9 @@ export async function runFcfsBranch(
     maxPriorityFeePerGas,
     targetStart,
     timingLabel,
-    // promptTiming already asked "Fire when the stage opens?" for a future
-    // stage, so the READY screen must not ask "Fire?" a second time.
-    timingDecided: startsAt != null,
+    // Only suppress the final "Fire?" when a FUTURE fire time was actually
+    // chosen. An already-open stage never reached promptTiming's question.
+    timingDecided: targetStart > new Date(),
     modeLabel: `Allowlist / FCFS / OVR — ${drop0.name || "selected phase"}`,
     targetLabel: target.label,
     promptForGas: false,

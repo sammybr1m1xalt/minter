@@ -501,6 +501,15 @@ export async function localPublicSnipe(opts: LocalSnipeOpts): Promise<LocalSnipe
       console.log(chalk.gray(`  ⚠ Could not re-read the per-wallet limit: ${e?.message ?? e}`));
     }
     const planChanged = activePlan !== plan;
+    if (planChanged && maxPriceWei != null) {
+      // The re-read rebuilt calldata from a FRESH drop price. The cap was only
+      // asserted against the original plan, so a price rise here would bypass it.
+      assertPriceProtection({
+        actualPriceWei: activePlan.value,
+        maxPriceWei,
+        context: `public mint × ${quantity} (after limit re-read)`,
+      });
+    }
 
     // ── Re-read nonces AFTER the wait ─────────────────────────────────────
     // The nonce was read at planning time, which is only correct when the mint

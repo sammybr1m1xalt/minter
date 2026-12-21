@@ -442,7 +442,11 @@ async function resolveTargetUnchecked(
 
     case "site": {
       if (!target.url) return null;
-      const chainKey = target.chain || preferredChain || "ethereum";
+      // The only branch that silently defaulted a custom site to Ethereum.
+      // A site URL carries no chain; guessing one can aim the mint at the wrong
+      // network. Require an explicit or preferred chain, as the other branches do.
+      const chainKey = target.chain || preferredChain;
+      if (!chainKey) return null;
       const chain = resolveChain(chainKey);
       if (!chain) return null;
       console.log(chalk.gray(`  ↳ Custom site: scanning ${target.url} for a mint contract…`));

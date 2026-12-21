@@ -290,7 +290,7 @@ const hexNum = (hex: string | undefined): number | null => {
 export async function deriveBlockRange(
   urls: string[],
   windowSec: number
-): Promise<{ from: number; to: number; rate: number }> {
+): Promise<{ from: number; to: number; rate: number; timestampsKnown: boolean }> {
   let to: number | null = null;
   let lastErr: string = "no RPC answered";
   for (const url of urls) {
@@ -341,7 +341,9 @@ export async function deriveBlockRange(
     if (next === from) break;
     from = next;
   }
-  return { from, to, rate };
+  // Without two readable timestamps the "window -> block range" estimate is a
+  // guess of one block. That is NOT a complete scan of the window.
+  return { from, to, rate, timestampsKnown: tTo > 0 && tFrom > 0 && tTo > tFrom };
 }
 
 export interface RawMintLog {
@@ -407,7 +409,15 @@ export async function scanChainRpc(
   windowSec: number,
   chainKey: string
 ): Promise<ScanResult> {
-  const { from, to, rate } = await deriveBlockRange(urls, windowSec);
+  const { from, to, rate, timestampsKnown } = await deriveBlockRange(urls, windowSec);
+  if (!timestampsKnown) {
+    return {
+      ok: false,
+      candidates: [],
+      detail: "UNKNOWN — no RPC returned usable block timestamps for this window",
+      chunks: 0,
+    };
+  }
   const chunks = Math.ceil((to - from + 1) / CHUNK_BLOCKS);
   if (chunks > MAX_CHUNKS) {
     return {

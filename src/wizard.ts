@@ -1195,9 +1195,10 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
       maxPriorityFeePerGas: gas.maxPriorityFeePerGasWei,
       targetStart: targetStart,
       timingLabel,
-      // promptTiming already asked "Fire when the stage opens?" for a future
-      // stage, so the READY screen must not ask "Fire?" a second time.
-      timingDecided: knownStart != null,
+      // Only suppress the final "Fire?" when a FUTURE fire time was actually
+      // chosen. An already-open stage never reached promptTiming's question, so
+      // it must still get the last-second confirmation before the blast.
+      timingDecided: targetStart > new Date(),
       modeLabel: `${phaseEligibility.mode === "public" ? "PUBLIC (on-chain)" : "SIGNED (OpenSea)"} — ${selectedDrop.name || "selected phase"}`,
       targetLabel: target.label,
       promptForGas: false,
