@@ -46,3 +46,26 @@ Requests `GET /api/v2/swap/quote` with `single_transaction_only=true`, then appl
 `--dry-run` prints the quote and all gate results without signing. After confirmation (`--yes` or interactive prompt), the signed transaction is blasted to the chain's RPCs and its receipt polled with the shared RBF monitor (`--rbf`), reporting `PENDING`/`TIMEOUT` with the hash so a failed poll never triggers a blind double-send.
 
 **Caveats:** swap quotes expire (`refresh_after_ms`); hidden transfer taxes, honeypots, LP pulls and sandwiching are not eliminated by on-chain screening. Start with `--dry-run` and small amounts.
+
+## Phase 3: profit gate and auto-exit
+
+```bash
+npm start -- --token-buy 0x… --amount 0.01 --chain ethereum --dry-run \
+  --min-profit-usd 0.05 --min-roi 5 --max-price-impact 1 \
+  --min-liquidity-usd 20000 --min-volume-usd 5000 --require-verified \
+  --max-candle-drop 10 --auto-sell --target-roi 3
+```
+
+**Pre-buy gate (`--min-profit-usd`, `--min-roi`, `--max-price-impact`, `--min-liquidity-usd`, `--min-volume-usd`, `--require-verified`, `--max-candle-drop`):**
+
+- P&L uses the swap quote's own same-instant USD figures (`total_cost_usd` = tokens received, `total_price_usd` = tokens sent), never a lagging OHLCV close. Market data from `/api/v2/chain/{chain}/token/{address}`, `/liquidity-pools`, `/activity/stats` and `/ohlcv` acts as a **filter** (trend, depth, volume, verification, OpenSea `status`).
+- OpenSea's safety `status` (`WARNING`, `SPAM`, `LOW_LIQUIDITY`) is refused by default. Any required datum that cannot be read stays `unknown` and refuses the trade.
+
+**Auto-exit (`--auto-sell`, opt-in only):**
+
+- After the buy receipt lands, reads the **actual ERC-20 amount received** from `Transfer` logs in that receipt — never the quote estimate — and quotes the reverse swap (token → native) through the same single-transaction quote path.
+- Approves only the exact amount to the router when allowance is short, confirms the approval, then **re-fetches the reverse quote** (never reuses a pre-approval quote) and re-runs every Phase-2 gate plus simulation.
+- Exit profit gate: net native (received minus sell gas) must cover entry cost plus `--target-roi`, otherwise the tokens are held and reported (use `--allow-loss` to sell anyway).
+- `PENDING`/`TIMEOUT` prints the hash and never triggers a blind re-buy or second sell.
+
+**Honest limits:** `eth_call` simulation cannot detect hidden sell taxes or honeypots that depend on holding a balance, and public RPC blasts remain exposed to sandwiching. Tight slippage, `--max-price-impact` and private/protected RPC endpoints reduce but do not remove those risks.

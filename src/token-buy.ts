@@ -48,6 +48,18 @@ export interface TokenBuyArgs {
   dryRun: boolean;
   rpc: string[];
   wallets: string | null;
+  // Phase 3: pre-buy profit / risk gate
+  minProfitUsd: number | null;
+  minRoiPct: number | null;
+  maxPriceImpactPct: number | null;
+  minLiquidityUsd: number | null;
+  minVolumeUsd: number | null;
+  requireVerified: boolean;
+  maxCandleDropPct: number | null;
+  // Phase 3: explicit opt-in auto-exit
+  autoSell: boolean;
+  targetRoiPct: number;
+  allowLoss: boolean;
 }
 
 export function parseTokenBuyArgs(argv: string[]): TokenBuyArgs {
@@ -55,6 +67,9 @@ export function parseTokenBuyArgs(argv: string[]): TokenBuyArgs {
     token: "", chain: "", amountEth: "", slippageBps: 50,
     minOut: null, maxPrice: null, yes: false, rbf: false,
     dryRun: false, rpc: [], wallets: null,
+    minProfitUsd: null, minRoiPct: null, maxPriceImpactPct: null,
+    minLiquidityUsd: null, minVolumeUsd: null, requireVerified: false,
+    maxCandleDropPct: null, autoSell: false, targetRoiPct: 0, allowLoss: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -86,6 +101,22 @@ export function parseTokenBuyArgs(argv: string[]): TokenBuyArgs {
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--rpc") out.rpc.push(value(a));
     else if (a === "--wallets" || a === "-w") out.wallets = value(a);
+    else if (a === "--min-profit-usd" || a === "--min-roi" ||
+             a === "--max-price-impact" || a === "--min-liquidity-usd" ||
+             a === "--min-volume-usd" || a === "--max-candle-drop" ||
+             a === "--target-roi") {
+      const n = Number(value(a));
+      if (!Number.isFinite(n) || n < 0) throw new Error(`${a} must be a non-negative number.`);
+      if (a === "--min-profit-usd") out.minProfitUsd = n;
+      else if (a === "--min-roi") out.minRoiPct = n;
+      else if (a === "--max-price-impact") out.maxPriceImpactPct = n;
+      else if (a === "--min-liquidity-usd") out.minLiquidityUsd = n;
+      else if (a === "--min-volume-usd") out.minVolumeUsd = n;
+      else if (a === "--max-candle-drop") out.maxCandleDropPct = n;
+      else out.targetRoiPct = n;
+    } else if (a === "--require-verified") out.requireVerified = true;
+    else if (a === "--auto-sell") out.autoSell = true;
+    else if (a === "--allow-loss") out.allowLoss = true;
     else throw new Error(`Unknown --token-buy option: ${a}`);
   }
   if (!out.token) throw new Error("--token-buy needs the ERC-20 contract address.");
@@ -120,9 +151,19 @@ export interface SwapQuote {
   expectedOut: bigint;
   minOut: bigint;
   priceImpact: string | null;
+  /** `quote.total_cost_usd` — USD value of tokens received. */
+  receivedUsd: number | null;
+  /** `quote.total_price_usd` — USD value of tokens sent. */
+  sentUsd: number | null;
   costs: string;
   refreshAfterMs: number | null;
 }
+
+const finiteNum = (v: unknown): number | null => {
+  if (v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
 
 /** Every provider-reported bound is checked independently before signing. */
 export function assertQuoteSafety(
@@ -152,15 +193,18 @@ export function assertQuoteSafety(
 }
 
 export async function fetchSwapQuote(
-  chain: ChainProfile, token: string, amountWei: bigint,
-  wallet: string, slippageBps: number, apiKey: string
+  chain: ChainProfile, token: string, amountBase: bigint,
+  wallet: string, slippageBps: number, apiKey: string,
+  direction: "buy" | "sell" = "buy"
 ): Promise<SwapQuote> {
+  const fromAddress = direction === "buy" ? ZERO_ADDRESS : token;
+  const toAddress = direction === "buy" ? token : ZERO_ADDRESS;
   const q = new URLSearchParams({
     from_chain: chain.key,
-    from_address: ZERO_ADDRESS,
+    from_address: fromAddress,
     to_chain: chain.key,
-    to_address: token,
-    quantity: amountWei.toString(),
+    to_address: toAddress,
+    quantity: amountBase.toString(),
     address: wallet,
     slippage_bps: String(slippageBps),
     single_transaction_only: "true",
@@ -200,8 +244,8 @@ export async function fetchSwapQuote(
     throw new Error("swap quote returned no routes — refusing");
   }
   const last = routes[routes.length - 1];
-  if (String(last?.to_address ?? "").toLowerCase() !== token) {
-    throw new Error("final swap route does not end at the requested token — refusing");
+  if (String(last?.to_address ?? "").toLowerCase() !== toAddress) {
+    throw new Error(`final swap route does not end at the requested output (${toAddress}) — refusing`);
   }
   let expectedOut: bigint, minOut: bigint;
   try {
@@ -220,6 +264,8 @@ export async function fetchSwapQuote(
     expectedOut,
     minOut,
     priceImpact: j?.quote?.price_impact?.percent ?? null,
+    receivedUsd: finiteNum(j?.quote?.total_cost_usd),
+    sentUsd: finiteNum(j?.quote?.total_price_usd),
     costs,
     refreshAfterMs: j?.quote?.refresh_after_ms ?? null,
   };
@@ -315,6 +361,39 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     assertQuoteSafety(quote, opts.slippageBps, opts.minOut, maxPriceWei);
   } catch (e: any) {
     return fail(e?.message ?? String(e));
+  }
+
+  // ── Phase 3: pre-buy profit / risk gate (pure, never fabricates data) ───
+  const profitOpts = {
+    minProfitUsd: opts.minProfitUsd,
+    minRoiPct: opts.minRoiPct,
+    maxPriceImpactPct: opts.maxPriceImpactPct,
+    minLiquidityUsd: opts.minLiquidityUsd,
+    minVolumeUsd: opts.minVolumeUsd,
+    requireVerified: opts.requireVerified,
+    maxCandleDropPct: opts.maxCandleDropPct,
+  };
+  const hasProfitGate = Object.values(profitOpts).some((v) => v != null && v !== false);
+  if (hasProfitGate || opts.autoSell) {
+    const { fetchTokenMarketData, assertTokenProfit } = await import("./token-profit");
+    const market = await fetchTokenMarketData(chain.key, opts.token, apiKey);
+    const verdict = assertTokenProfit(
+      {
+        receivedUsd: quote.receivedUsd,
+        sentUsd: quote.sentUsd,
+        priceImpactPct: quote.priceImpact != null ? Number(quote.priceImpact) : null,
+      },
+      market,
+      profitOpts
+    );
+    console.log(
+      chalk.gray(
+        `  Market: ${market.symbol ?? "unknown"} · status ${market.status ?? "unknown"} · ` +
+        `liquidity $${market.liquidityUsd ?? "unknown"} · 1h vol $${market.volume1hUsd} · ` +
+        `expected profit $${verdict.expectedProfitUsd?.toFixed(2) ?? "unknown"}`
+      )
+    );
+    if (!verdict.ok) return fail(`profit/risk gate refused: ${verdict.reasons.join("; ")}`);
   }
 
   const sim = await simulateTx(provider, {
@@ -413,6 +492,22 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
   } else {
     console.log(chalk.yellow(`  ⚠ Sent, no receipt within ${RECEIPT_TIMEOUT_MS / 1000}s — ${finalHash}. Do not re-send blindly.`));
   }
+  let code = receipt?.status === "SUCCESS" ? 0 : 1;
+  if (receipt?.status === "SUCCESS" && opts.autoSell) {
+    const { readReceivedTokenAmount, executeTokenAutoSell } = await import("./token-sell");
+    const received = await readReceivedTokenAmount(provider, finalHash, opts.token, signer.address);
+    if (received == null) {
+      console.log(
+        chalk.yellow(`  Auto-sell skipped — could not read received tokens from receipt ${finalHash}.`)
+      );
+    } else {
+      code = await executeTokenAutoSell({
+        token: opts.token, received, chain, signer, urls, provider, apiKey,
+        slippageBps: opts.slippageBps, entryCostWei: quote.value,
+        targetRoiPct: opts.targetRoiPct, allowLoss: opts.allowLoss, rbf: opts.rbf,
+      });
+    }
+  }
   provider.destroy();
-  return receipt?.status === "SUCCESS" ? 0 : 1;
+  return code;
 }
