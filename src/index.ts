@@ -52,6 +52,7 @@ import { runHotCli } from "./hot-cli";
 import { runTokenHotCli } from "./token-hot";
 import { runTokenBuyCli } from "./token-buy";
 import { runLpInspectCli } from "./lp-inspect";
+import { runLpCreateCli } from "./lp-create";
 import { runMintsCli } from "./mints-cli";
 import { runDropUriCli } from "./dropuri-cli";
 import { runWizard, runFcfsBranchCli, runEligibilityCheck } from "./wizard";
@@ -85,6 +86,8 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   npm start -- --tokens-hot [--window 15m]   rank ERC-20s by distinct buyers + pool creation (read-only)
   npm start -- --token-buy <erc20> --amount <eth> --chain <key>   swap via OpenSea, simulated first
   npm start -- --lp-inspect <pool> --chain <key>  read-only pool depth, fees, IL and break-even turnover
+  npm start -- --lp-create <erc20> --chain <key> --initial-price <n> --amount0 <n> --dry-run
+                                 create the first v2/v3 pool (you set the initial price)
   npm start -- --mints <contract>   report all mint selectors; target several serially (--quantity, --at, --watch-phase; gated selectors schedule inline)\n  npm start -- --snipe [target]      rarity + listing prices, then ask which to buy\n  npm start -- --drop-uri [--blocks n]  read SeaDrop DropURIUpdated event history\n  npm start -- --logger [file]      read a run log as a digest (newest, or - for stdin)
   npm start -- --confirm <tx…>      ask the chain whether a transaction landed
   npm start -- --confirm --last     … using the newest run log's transactions\n  npm start -- wallet <cmd>        status | encrypt | decrypt the wallet file
@@ -98,7 +101,10 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
                      liquidity, 1h volume and OpenSea verification gates
   --max-candle-drop <pct>  refuse if the last 1m candle dropped more than this
   --auto-sell        after the buy receipt, swap the received tokens back to native
-                     (--target-roi <pct> / --allow-loss; opt-in only)\n  --lp-inspect <pool> --chain <key>   v2/v3 pool depth, fees, IL and break-even turnover\n                     (--window 15m|1h|4h|24h, --position-usd <n>, --price-move <pct>)\n\n  A target may also be given positionally (npm start -- <target>) when it is not\n  passed to --fcfs.\n\nExamples\n  npm start -- --fcfs de-bots\n  npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01\n  npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179\n  npm start -- --fcfs 0xabc… on base --quantity 3 --wallets all\n\nEverything not passed as a flag is asked interactively: keys, chain, quantity,\nNFT link, RPC, gas, timing and replace-by-fee. Optional defaults can be set in .env.\n`;
+                     (--target-roi <pct> / --allow-loss; opt-in only)\n  --lp-inspect <pool> --chain <key>   v2/v3 pool depth, fees, IL and break-even turnover\n                     (--window 15m|1h|4h|24h, --position-usd <n>, --price-move <pct>)
+  --lp-create <erc20> --chain <key>   seed the first v2/v3 pool for an LP-less token
+                     (--initial-price <n>, --amount0/--amount1, --fee <pct> for v3, --dex,
+                      --factory/--npm/--router for unverified chains, --dry-run, --yes, --rbf)\n\n  A target may also be given positionally (npm start -- <target>) when it is not\n  passed to --fcfs.\n\nExamples\n  npm start -- --fcfs de-bots\n  npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01\n  npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179\n  npm start -- --fcfs 0xabc… on base --quantity 3 --wallets all\n\nEverything not passed as a flag is asked interactively: keys, chain, quantity,\nNFT link, RPC, gas, timing and replace-by-fee. Optional defaults can be set in .env.\n`;
 
 interface CliFlags {
   fcfs: string | null;
@@ -366,6 +372,19 @@ async function main(): Promise<void> {
       process.exit(code);
     } catch (e: any) {
       console.error(chalk.red(`\n❌ lp-inspect failed: ${e?.message ?? e}\n`));
+      closePrompts();
+      process.exit(1);
+    }
+  }
+
+  // First-pool creator runs alone: explicit price + receipt-gated sequence.
+  if (args.includes("--lp-create")) {
+    try {
+      const code = await runLpCreateCli(args.filter((a) => a !== "--lp-create"));
+      closePrompts();
+      process.exit(code);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ lp-create failed: ${e?.message ?? e}\n`));
       closePrompts();
       process.exit(1);
     }

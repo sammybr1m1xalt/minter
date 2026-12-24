@@ -102,3 +102,56 @@ How the numbers are produced:
 **Why LP is not free yield:** a constant-product LP only beats holding when price chops in a range with high volume. In a strong uptrend holding wins (LP sells winners along the way); in a dump cash wins and LP catches the falling knife. Providing liquidity on a token you just sniped is doubling down, not hedging — you cap your upside at fee income while taking full inventory downside, and on a fresh launch you are usually the exit liquidity for insiders. Displayed "APR" on DEX UIs is typically a short trailing fee window and/or emissions paid in a volatile token, net of neither IL nor gas.
 
 **Full-range baseline only:** v3 concentrated positions earn a larger fee share *in range* but suffer larger IL and stop earning entirely once price exits their tick bounds. `--lp-inspect` does not model a specific tick range; it will never present a concentrated-range return as a fact.
+
+## Creating the first pool (`--lp-create`)
+
+```bash
+# Always dry-run first
+npm start -- --lp-create 0xabc… --chain ethereum --dex uniswap-v3 --fee 0.05 \
+  --initial-price 3200 --amount0 0.1 --pair-token 0xC02aaA… --dry-run
+
+# Broadcast (receipt-gated sequence)
+npm start -- --lp-create 0xabc… --chain bnb --dex pancakeswap-v2 \
+  --initial-price 0.0003 --amount0 1000 --pair-token 0xbb4CdB… --rbf --yes
+```
+
+**This is market making, not yield farming.** For an LP-less token there is no
+market price: `--initial-price` (amount1 per 1 amount0) **sets the starting
+price** via exact integer `sqrtPriceX96` math, and you take the entire
+counterparty side until traders arrive. Price too high → arbitrageurs dump into
+your pool; too low → insiders buy it cheap. Broadcast requires an explicit
+`--initial-price`, `--amount0` or `--amount1`, and `--yes`.
+
+**Custom fee reality:**
+- **V2:** fixed 0.30% (`--fee` other than 0.3 is refused).
+- **V3:** only factory-enabled tiers — `--fee <pct>` is checked live with
+  `feeAmountTickSpacing(fee)`; disabled tiers are refused with the enabled list.
+  Arbitrary fees need owner-only `enableFeeAmount`.
+- **V4:** refused (singleton `PoolManager`, no ERC-20 LP token).
+
+**Verified deployments** (all addresses checked live on-chain: bytecode,
+`createPool`/`createPair`, `mint`/`addLiquidity`, and `spender.factory()` ==
+factory):
+
+| Chain | Verified DEXes |
+|---|---|
+| `ethereum` | `uniswap-v3` (0.01/0.05/0.3/1%), `pancakeswap-v3` (0.01/0.05/0.25/1%), `uniswap-v2` (0.3%) |
+| `base` | `pancakeswap-v3`, `uniswap-v2` (factory `0x8909dc15…`, matched to router `factory()`) |
+| `bnb` | `pancakeswap-v3`, `pancakeswap-v2` |
+| `robinhood` | `pancakeswap-v3` |
+| `arc`, `ink`, `soneium`, `longyu` | none recorded — pass `--factory <0x…> --version v2\|v3` plus `--npm` / `--router`; no address is ever invented |
+
+**Gates before anything is signed:** chain-ID checked RPC; factory and
+position manager / router bytecode + `factory()` identity; live fee tier; token
+decimals/symbol/owner; refusal on dangerous capability selectors (`mint`,
+`blacklist`, `pause`, tax selectors) while administrative `owner()` is reported
+as a `notice:`; `getPool`/`getPair` existence check (points to `--lp-inspect`);
+exact ratio check if both `--amount0` and `--amount1` are supplied.
+
+**Execution** (each step simulated, blasted with opt-in `--rbf`, and polled for
+its receipt; `PENDING`/`TIMEOUT` stops with the hash and never blind-retries):
+`createPool`/`createPair` → pool address from the creation log → `[v3] initialize`
+→ exact `approve` only if allowance is short → `NPM.mint` (full-range tick
+bounds by default, `--tick-lower`/`--tick-upper` to narrow) or
+`router.addLiquidity`. `--dry-run` simulates `createPool`/`createPair` and prints
+the exact plan; later steps can only be simulated after their preceding receipt.
