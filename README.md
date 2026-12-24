@@ -448,6 +448,7 @@ The README covers setup, the wizard and the CLI. Detailed behaviour lives in `do
 - [Mint selectors, site scan and custom-site login](docs/selectors.md) — `--mints`, selector classes and status, quantity and limit checks, `--at` / `--watch-phase`, proof and signature, SIWE login and the headless-browser fallback.
 - [Hot contracts](docs/hot.md) — `--hot` ranking, multi-chain and multi-target selection, wallet round-robin and the fast SeaDrop-public executor.
 - [Fungible tokens](docs/tokens.md) — `--tokens-hot` on-chain ERC-20 + pool discovery, `--token-buy` via OpenSea swap quotes with min-out/calldata/simulation gates, profit gate + `--auto-sell`, and read-only `--lp-inspect` liquidity-pool screening.
+- [Liquidity provision, explained](docs/lp-explained.txt) — plain-text primer on AMMs, impermanent loss, break-even turnover, concentrated liquidity and the risk tiers.
 - [Marketplace and reveal tools](docs/marketplace.md) — `--drop-uri`, `--reveal-scan`, `--rarity`, `--listings` / `--snipe` / `--buy`, and late-mint confirmation.
 - [Sell-after-mint](docs/sell-after-mint.md) — how the sell plan is made before the mint and why offers are re-read after it.
 - [Wallet files and encryption](docs/wallets.md) — formats, passphrases and what encryption does and does not protect.

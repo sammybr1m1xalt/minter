@@ -1,0 +1,179 @@
+LIQUIDITY PROVISION (LP), EXPLAINED FROM SCRATCH
+================================================
+
+Companion to `--lp-inspect` (read-only pool screening). Plain text, no assumptions
+about prior knowledge.
+
+
+1. WHAT LP ACTUALLY IS
+----------------------
+
+A decentralized exchange (Uniswap, PancakeSwap, Aerodrome, ...) has no order
+book and no market-maker company. Instead, ordinary users deposit tokens into a
+LIQUIDITY POOL, and that pool is the counterparty to every trade.
+
+You deposit TWO assets -- say ETH and USDC -- in equal value. In return you get
+an LP token representing your share of the pool. Every time someone swaps
+ETH <-> USDC through that pool, they pay a fee (e.g. 0.3%), and that fee stays
+in the pool, increasing the value of your share.
+
+So the deal is: you supply the inventory that traders trade against, and they
+pay you rent (fees) for it.
+
+
+2. HOW THE PRICE IS SET (CONSTANT PRODUCT)
+------------------------------------------
+
+Most pools follow x * y = k, where x = amount of token A, y = amount of token B,
+and k stays constant across a trade (minus the fee).
+
+Take a pool with 100 ETH + 320,000 USDC. Price = 3,200 USDC/ETH, k = 32,000,000.
+
+Suppose the market price of ETH rises to 6,400 (2x), and arbitrageurs trade
+against the pool until the pool's price matches:
+
+  Pool ETH  = sqrt(32,000,000 / 6,400) = 70.71 ETH
+  Pool USDC = 6,400 * 70.71            = 452,548 USDC
+
+Compare what you would have:
+
+  HODL (100 ETH + 320,000 USDC)        = 100*6,400 + 320,000 = $960,000
+  LP   (70.71 ETH + 452,548 USDC)      = 70.71*6,400 + 452,548 = $905,097
+
+You are $54,903 (-5.72%) worse off than simply holding. The pool automatically
+sold your winners (ETH) as the price rose and accumulated the other asset
+(USDC). That gap is IMPERMANENT LOSS (IL):
+
+  V_LP / V_HODL = 2*sqrt(r) / (1 + r),  IL = that - 1
+  r = P_new / P_old
+
+For r = 2: 2*sqrt(2)/3 - 1 = -5.72%. It is symmetric in log-price: a 2x rise
+and a 2x fall give the same -5.72%.
+
+It is called *impermanent* because if the price returns to 3,200, the gap
+closes. The fees you earned along the way stay.
+
+
+3. WHERE THE "YIELD" COMES FROM -- AND WHAT IT COSTS
+---------------------------------------------------
+
+INCOME:
+  - Swap fees (typically 0.05%-1% per trade), proportional to your pool share.
+  - Sometimes EMISSIONS: a protocol paying out its own token to attract LPs.
+    Emissions are not real yield; they are usually a bribe paid in a token that
+    sells off, and the sellers are often the farmers themselves.
+
+COST -- you are SHORT VOLATILITY, LONG VOLUME. You make money when price chops
+in a range and lots of people trade. You lose to:
+
+  - Divergence (IL), shown above, whenever price trends.
+  - Inventory depreciation: if the token goes to zero, your pool share goes to
+    zero too, and you end up holding mostly the dead token. You cannot
+    "withdraw into the asset you originally wanted."
+  - Adverse selection: the traders most eager to swap against you usually know
+    more than you do (snipers, insiders, bots). On a fresh launch, you are
+    literally their exit liquidity.
+  - Contract / operator risk: privileged owner functions, transfer taxes,
+    blacklists, pause switches, proxy upgrades, LP drain.
+  - Gas and active management, especially on Ethereum mainnet.
+
+The single most useful number in `--lp-inspect` is BREAK-EVEN TURNOVER:
+
+  break-even pool volume = |IL| * TVL / feeRate
+
+For the 2x ETH move above at a 0.3% fee: 0.0572 * TVL / 0.003 ~= 19 * TVL.
+The pool must do 19 times its own TVL in trading volume during that move just
+for fees to catch up to simply holding. On a thin, newly launched pool that is
+optimistic; on a major pair it is plausible. That is why "200% APR" pools are
+usually a trap.
+
+
+4. THE THREE TIERS, IN PLAIN TERMS
+----------------------------------
+
+These are SCREENS ON RISK, not promises of return:
+
+  low      Stable-to-stable (USDC/USDT) or tight stable pair, deep pool
+           ($250k+), steady volume. Expect low single-digit % fee APR. Main
+           residual risks: depeg and contract failure.
+
+  medium   Established token + major native (e.g. WETH/PEPE), deep pool, real
+           organic volume. Fee income beats holding only in choppy markets;
+           moderate IL applies.
+
+  high     Fresh launch, thin pool, narrow range, high emission "APR",
+           privileged token functions. Headline APR is mostly paid in the
+           pool's own token; capped upside, full downside.
+
+  unknown  Missing price / TVL / volume data. Refuse to rank -- do not provide
+           liquidity on a guess.
+
+
+5. ONE EXTRA WRINKLE: CONCENTRATED LIQUIDITY (V3)
+------------------------------------------------
+
+V2 spreads your money across ALL prices from 0 to infinity, so most of your
+capital sits idle. V3 lets you pick a PRICE RANGE (tick bounds):
+
+  - Inside the range, your capital works much harder -- you earn a larger share
+    of fees per dollar deposited.
+  - Outside the range, your position converts 100% into one of the two tokens
+    and earns ZERO fees until price comes back.
+  - You must monitor and rebalance, paying gas each time.
+
+That is why `--lp-inspect` prints a FULL-RANGE BASELINE and explicitly refuses
+to present a v3 concentrated return as a fact.
+
+
+6. WHAT LP IS GOOD FOR VS. BAD FOR
+----------------------------------
+
+Good:
+  - Earning fees on a pair you would hold anyway in a sideways market.
+  - Distributing a large bag over a price range instead of dumping it into one
+    bid.
+  - Market-making when you have a genuine inventory edge.
+
+Bad:
+  - Treating it as passive high yield.
+  - Auto-LPing a token you just sniped: that is DOUBLING DOWN, not hedging. You
+    cap your upside at fee income while keeping full downside.
+  - Trusting a DEX UI's trailing or emission APR.
+
+
+7. READING THE `--lp-inspect` OUTPUT
+------------------------------------
+
+Live example from Uniswap V2 WETH/USDC on Ethereum:
+
+  Version:  Uniswap V2-style · fee 0.3% (v2 assumed)
+  Token0:   USDC · price $1
+  Token1:   WETH · price $1,554.46
+  Spot:     1 USDC = 0.000642341 WETH (pool v2 state)
+  TVL:      $16,174,497.46 (8099460 USDC / 5202.61 WETH)
+  Volume (15m): $0 (0 swaps)
+  Fee APR:  0.00% annualised
+  Risk:     HIGH -- speculative / thin / privileged contracts
+            · token/pool capability warnings: warn:owner-privileges, warn:upgrade-selector
+  Full-range scenario
+    Position: $1000.00 · price move 20% up (-0.41%) / -16.67% down (-0.41%)
+    Divergence loss vs HODL: -0.41% ($4.14 on position)
+    Fee income over 15m: $0 · break-even pool turnover: $22,325,144 (1.38x TVL)
+
+Reading it: this is a real, $16M pool with ZERO swaps in 15 minutes, so the
+trailing fee APR is 0% and the risk screen calls it HIGH (low turnover). A
++/-log(1.2) price move costs ~0.41% vs holding, which needs 1.38x TVL in
+turnover to overcome at 0.3% fees. The `notice:` flags (upgrade/owner) are
+USDC's proxy, not a rug signal -- `warn:` flags would be. No wallet was touched.
+
+
+BOTTOM LINE
+-----------
+
+LP is a MARKET-MAKING POSITION, not a savings account. You are paid fees for
+taking the other side of trades, and you are exposed to price divergence, token
+failure, and informed counterparties. The math in `--lp-inspect` exists to make
+that trade-off visible BEFORE you deposit anything.
+
+See also: docs/tokens.md (section "Liquidity provision: read-only inspection")
+for flags, tier thresholds, and data sources.
