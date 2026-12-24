@@ -49,6 +49,8 @@ import { runRevealScanCli } from "./reveal-scan-cli";
 import { runSnipeCli } from "./snipe-cli";
 import { runScanCli } from "./scan-cli";
 import { runHotCli } from "./hot-cli";
+import { runTokenHotCli } from "./token-hot";
+import { runTokenBuyCli } from "./token-buy";
 import { runMintsCli } from "./mints-cli";
 import { runDropUriCli } from "./dropuri-cli";
 import { runWizard, runFcfsBranchCli, runEligibilityCheck } from "./wizard";
@@ -79,10 +81,15 @@ function isWalletFileCommand(arg: string | undefined): boolean {
 const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowlist/OVR stages, plus any\n  contract with a discoverable mint function (ERC721/ERC1155, Manifold,\n  Zora, Scatter, or a bespoke mint).\n  Public mints need no OpenSea account; FCFS stages fetch a signed\n  payload from OpenSea (free API key, auto-managed).\n\nUsage\n  npm start                          run the interactive wizard\n  npm start -- --fcfs <target>       run the FCFS/allowlist/OVR branch directly\n  npm start -- --scatter <target>    mint a Scatter.art collection directly\n  npm start -- --eligibility <ca>   poll eligibility + gas for a contract (no mint)\n  npm start -- --doctor             health report: keys, wallets, sessions, RPC per chain\n  npm start -- --hot --window 15m  rank contracts by distinct minters, then target one or several (--target 1,3 or all)
                                 --chain bnb,ethereum scans several chains (or repeat --chain)
                                 --wallets 1,2 --rbf picks senders and bumps a stalled mint
+  npm start -- --tokens-hot [--window 15m]   rank ERC-20s by distinct buyers + pool creation (read-only)
+  npm start -- --token-buy <erc20> --amount <eth> --chain <key>   swap via OpenSea, simulated first
   npm start -- --mints <contract>   report all mint selectors; target several serially (--quantity, --at, --watch-phase; gated selectors schedule inline)\n  npm start -- --snipe [target]      rarity + listing prices, then ask which to buy\n  npm start -- --drop-uri [--blocks n]  read SeaDrop DropURIUpdated event history\n  npm start -- --logger [file]      read a run log as a digest (newest, or - for stdin)
   npm start -- --confirm <tx…>      ask the chain whether a transaction landed
   npm start -- --confirm --last     … using the newest run log's transactions\n  npm start -- wallet <cmd>        status | encrypt | decrypt the wallet file
-  npm start -- --wallet <cmd>      same, dashed\n  npm start -- --help                show this message\n\nTarget\n  An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a contract\n  address. Chain aliases work: "0xabc… on base", "slug on arc", "slug eth".\n\nOptions\n  --at <time>           ISO 8601, unix seconds/ms, "in 5m", "30s", or "HH:MM"\n                        (HH:MM is read in this machine's local timezone)\n  --when-open           poll the chain and fire the moment the stage opens\n  --rbf                 enable replace-by-fee: re-sign at a higher tip if the\n                        mint has no receipt after 2.5s (asked if omitted)\n  --max-price <price>   max total price in ETH, "free", "0.05/unit", "0.05total",\n                        or "any" (no cap)\n  --wallets <spec>      all | N | 1,3,4  (1-based; an invalid spec is refused)\n  --chain <key>         ${SUPPORTED_CHAINS}\n  --quantity <n>        NFTs per wallet (default 1)\n  --token-id <n>        hold the fire until the minted supply puts the mint on\n                        this token id (a POSITION target; needs the id -> artwork\n                        mapping from --reveal-scan)\n  --site-auth         probe a custom mint site for a SIWE login / allowlist proof\n                        (asked interactively if omitted)\n  --site <url>       custom site URL when the target is a bare contract\n  --site-browser     fallback: drive an injected wallet in headless Chrome\n                        (needs an installed Chrome/Chromium; never downloads)\n  --proof <hex,...>   merkle proof for --mints (bytes32 values, never fabricated)\n  --signature <hex>   mint signature for --mints and the wizard's selector path\n  --watch-phase <n>  wait for phase() to reach n (wizard selector path / --mints)\n  --at-grace <ms>    retry window for a scheduled mint (default 120000)\n\n  A target may also be given positionally (npm start -- <target>) when it is not\n  passed to --fcfs.\n\nExamples\n  npm start -- --fcfs de-bots\n  npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01\n  npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179\n  npm start -- --fcfs 0xabc… on base --quantity 3 --wallets all\n\nEverything not passed as a flag is asked interactively: keys, chain, quantity,\nNFT link, RPC, gas, timing and replace-by-fee. Optional defaults can be set in .env.\n`;
+  npm start -- --wallet <cmd>      same, dashed\n  npm start -- --help                show this message\n\nTarget\n  An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a contract\n  address. Chain aliases work: "0xabc… on base", "slug on arc", "slug eth".\n\nOptions\n  --at <time>           ISO 8601, unix seconds/ms, "in 5m", "30s", or "HH:MM"\n                        (HH:MM is read in this machine's local timezone)\n  --when-open           poll the chain and fire the moment the stage opens\n  --rbf                 enable replace-by-fee: re-sign at a higher tip if the\n                        mint has no receipt after 2.5s (asked if omitted)\n  --max-price <price>   max total price in ETH, "free", "0.05/unit", "0.05total",\n                        or "any" (no cap)\n  --wallets <spec>      all | N | 1,3,4  (1-based; an invalid spec is refused)\n  --chain <key>         ${SUPPORTED_CHAINS}\n  --quantity <n>        NFTs per wallet (default 1)\n  --token-id <n>        hold the fire until the minted supply puts the mint on\n                        this token id (a POSITION target; needs the id -> artwork\n                        mapping from --reveal-scan)\n  --site-auth         probe a custom mint site for a SIWE login / allowlist proof\n                        (asked interactively if omitted)\n  --site <url>       custom site URL when the target is a bare contract\n  --site-browser     fallback: drive an injected wallet in headless Chrome\n                        (needs an installed Chrome/Chromium; never downloads)\n  --proof <hex,...>   merkle proof for --mints (bytes32 values, never fabricated)\n  --signature <hex>   mint signature for --mints and the wizard's selector path\n  --watch-phase <n>  wait for phase() to reach n (wizard selector path / --mints)\n  --at-grace <ms>    retry window for a scheduled mint (default 120000)
+  --slippage-bps <n> max swap slippage for --token-buy (default 50 = 0.5%)
+  --min-out <raw>    minimum token base units for --token-buy (checked against calldata)
+  --dry-run          simulate --token-buy and print the quote without signing\n\n  A target may also be given positionally (npm start -- <target>) when it is not\n  passed to --fcfs.\n\nExamples\n  npm start -- --fcfs de-bots\n  npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01\n  npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179\n  npm start -- --fcfs 0xabc… on base --quantity 3 --wallets all\n\nEverything not passed as a flag is asked interactively: keys, chain, quantity,\nNFT link, RPC, gas, timing and replace-by-fee. Optional defaults can be set in .env.\n`;
 
 interface CliFlags {
   fcfs: string | null;
@@ -313,6 +320,30 @@ async function main(): Promise<void> {
       process.exit(code);
     } catch (e: any) {
       console.error(chalk.red(`\n❌ hot failed: ${e?.message ?? e}\n`));
+      closePrompts();
+      process.exit(1);
+    }
+  }
+
+  // On-chain fungible-token discovery (read-only) and OpenSea swap buy.
+  if (args.includes("--tokens-hot")) {
+    try {
+      const code = await runTokenHotCli(args.filter((a) => a !== "--tokens-hot"));
+      closePrompts();
+      process.exit(code);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ tokens-hot failed: ${e?.message ?? e}\n`));
+      closePrompts();
+      process.exit(1);
+    }
+  }
+  if (args.includes("--token-buy")) {
+    try {
+      const code = await runTokenBuyCli(args.filter((a) => a !== "--token-buy"));
+      closePrompts();
+      process.exit(code);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ token-buy failed: ${e?.message ?? e}\n`));
       closePrompts();
       process.exit(1);
     }

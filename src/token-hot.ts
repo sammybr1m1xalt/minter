@@ -1,0 +1,450 @@
+// ── On-chain fungible-token discovery (layer 1) ──────────────────────────────
+//
+// Read-only discovery of newly active ERC-20 tokens, using the same chunked
+// eth_getLogs engine as --hot. Three signals, all observed on-chain:
+//
+//   1. ERC-20 Transfer(address,address,uint256) from the zero address. This
+//      shares topic0 with ERC-721 Transfer, so we require EXACTLY 3 topics —
+//      ERC-721 mints carry 4 (the tokenId is indexed). topic2 is the buyer.
+//   2. Uniswap V2 PairCreated — token0/token1 in topics 1/2, pair in data.
+//   3. Uniswap V3 PoolCreated — token0/token1/fee in topics 1/2/3, pool in data.
+//
+// Ranking is by distinct buyers, then pool presence, then transfer count.
+// Known currencies and shared infrastructure are excluded using the exact same
+// sentinels as the site scanner. Every contract field is read through one
+// Multicall3 aggregate3 call fanned out to all endpoints (highest block wins);
+// unreadable fields stay `unknown`, never zero or "open". This module never
+// signs or broadcasts.
+
+import chalk from "chalk";
+import { AbiCoder, id, Interface } from "ethers";
+import { CHAINS, resolveChain, type ChainProfile } from "./chains";
+import { deriveBlockRange, resolveHotChains } from "./hot-cli";
+import { MULTICALL3 } from "./hot-multicall";
+import { resolveRpcsForChain } from "./rpc-resolver";
+import {
+  isJunkAddress, CURRENCY_SENTINELS, SHARED_INFRASTRUCTURE_SENTINELS,
+} from "./site-scanner";
+
+const ZERO_TOPIC = "0x" + "0".repeat(64);
+const ERC20_TRANSFER = id("Transfer(address,address,uint256)");
+const PAIR_CREATED = id("PairCreated(address,address,address,uint256)");
+const POOL_CREATED = id("PoolCreated(address,address,uint24,int24,address)");
+const CHUNK_BLOCKS = 2000;
+const MAX_CHUNKS = 150;
+const LOG_TIMEOUT_MS = Math.max(30_000, Number(process.env.RPC_TIMEOUT_MS || 8_000));
+const SCREEN_TIMEOUT_MS = Math.min(10_000, Math.max(3000, Number(process.env.RPC_TIMEOUT_MS || 8_000)));
+
+const WINDOW_SECONDS: Record<string, number> = {
+  "5m": 300, "15m": 900, "30m": 1800, "1h": 3600,
+  "4h": 14400, "6h": 21600, "12h": 43200,
+};
+const WINDOW_LIST = Object.keys(WINDOW_SECONDS).join(", ");
+
+const MC = new Interface([
+  "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)",
+]);
+const TOKEN = new Interface([
+  "function name() view returns (string)",
+  "function symbol() view returns (string)",
+  "function decimals() view returns (uint8)",
+  "function totalSupply() view returns (uint256)",
+  "function owner() view returns (address)",
+  "function getReserves() view returns (uint112 reserve0, uint112 reserve1, uint32 blockTimestampLast)",
+  "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)",
+  "function liquidity() view returns (uint128)",
+]);
+
+// Selectors whose presence in runtime bytecode is worth flagging. Presence is
+// an observation, not proof of behaviour — reported as `warn:<cap>`.
+const CAPABILITY_SELECTORS: Record<string, string> = {
+  mint: TOKEN.getFunction("mint")?.selector ?? "0x40c10f19",
+  "owner-only-fee": id("setTaxFeePercent(uint256)").slice(0, 10),
+  "liquidity-fee": id("setLiquidityFeePercent(uint256)").slice(0, 10),
+  "fee-exemption": id("excludeFromFee(address)").slice(0, 10),
+  blacklist: id("blacklist(address,bool)").slice(0, 10),
+  pause: id("pause()").slice(0, 10),
+};
+
+export interface TokenHotArgs {
+  windows: string[];
+  chains: string[];
+  top: number;
+  rpc: string[];
+}
+
+export function parseTokenHotArgs(argv: string[]): TokenHotArgs {
+  const out: TokenHotArgs = { windows: ["15m"], chains: [], top: 10, rpc: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const value = (flag: string): string => {
+      const raw = argv[++i];
+      if (raw === undefined || raw === "" || raw.startsWith("-")) {
+        throw new Error(`${flag} requires a value.`);
+      }
+      return raw;
+    };
+    if (a === "--window") out.windows = value(a).split(",").map((s) => s.trim().toLowerCase());
+    else if (a === "--chain" || a === "--chains") {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith("-")) throw new Error(`${a} requires a value.`);
+      const picked: string[] = [];
+      while (i + 1 < argv.length && !argv[i + 1].startsWith("-")) picked.push(...argv[++i].split(","));
+      const keys = picked.map((s) => s.trim().toLowerCase()).filter(Boolean);
+      if (!keys.length) throw new Error(`${a} requires at least one chain key.`);
+      out.chains.push(...keys);
+    } else if (a === "--top") {
+      const n = Number(value(a));
+      if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error(`--top must be 1..100.`);
+      out.top = n;
+    } else if (a === "--rpc") out.rpc.push(value(a));
+    else throw new Error(`Unknown --tokens-hot option: ${a}`);
+  }
+  for (const w of out.windows) {
+    if (!(w in WINDOW_SECONDS)) throw new Error(`Unknown --window "${w}". Use ${WINDOW_LIST}.`);
+  }
+  return out;
+}
+
+const hexNum = (h: unknown): number | null => {
+  if (typeof h !== "string" || !/^0x[0-9a-f]+$/i.test(h)) return null;
+  const n = Number(BigInt(h));
+  return Number.isSafeInteger(n) ? n : null;
+};
+
+async function rpcCall<T>(
+  url: string, method: string, params: unknown[], timeoutMs: number
+): Promise<T> {
+  const raw = await fetch(
+    url.startsWith("wss://") ? `https://${url.slice(5)}`
+      : url.startsWith("ws://") ? `http://${url.slice(4)}` : url,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      signal: AbortSignal.timeout(timeoutMs),
+    }
+  );
+  if (!raw.ok) throw new Error(`HTTP ${raw.status}`);
+  const j: any = await raw.json();
+  if (j?.error) throw new Error(j.error.message ?? "RPC error");
+  if (j?.result === undefined) throw new Error("empty RPC result");
+  return j.result as T;
+}
+
+const addressOfTopic = (t: unknown): string | null =>
+  typeof t === "string" && /^0x[0-9a-fA-F]{64}$/.test(t)
+    ? `0x${t.slice(-40).toLowerCase()}` : null;
+
+const cleanToken = (a: string | null): string | null => {
+  if (!a) return null;
+  const lower = a.toLowerCase();
+  if (isJunkAddress(lower) || CURRENCY_SENTINELS.has(lower) ||
+      SHARED_INFRASTRUCTURE_SENTINELS.has(lower)) return null;
+  return lower;
+};
+
+export interface TokenCandidate {
+  address: string;
+  buyers: Set<string>;
+  transfers: number;
+  pools: Set<string>;
+  firstBlock: number;
+}
+
+export interface TokenScanResult {
+  ok: boolean;
+  candidates: TokenCandidate[];
+  detail: string;
+  chunks: number;
+}
+
+/** Scan one chain's RPCs for ERC-20 mints and newly created liquidity pools. */
+export async function scanTokenChain(
+  urls: string[], windowSec: number, chainKey: string
+): Promise<TokenScanResult> {
+  const { from, to, rate, timestampsKnown } = await deriveBlockRange(urls, windowSec);
+  if (!timestampsKnown) {
+    return { ok: false, candidates: [], detail: "UNKNOWN — no RPC returned usable block timestamps", chunks: 0 };
+  }
+  const chunks = Math.ceil((to - from + 1) / CHUNK_BLOCKS);
+  if (chunks > MAX_CHUNKS) {
+    return {
+      ok: false, candidates: [], chunks,
+      detail: `window needs ${chunks} log pages (cap ${MAX_CHUNKS}) at ${rate.toFixed(2)} blocks/s — use a shorter window`,
+    };
+  }
+  const byAddr = new Map<string, TokenCandidate>();
+  const touch = (addr: string, block: number): TokenCandidate => {
+    let c = byAddr.get(addr);
+    if (!c) {
+      c = { address: addr, buyers: new Set(), transfers: 0, pools: new Set(), firstBlock: block };
+      byAddr.set(addr, c);
+    }
+    c.firstBlock = Math.min(c.firstBlock, block);
+    return c;
+  };
+  const shapes = [
+    { sig: ERC20_TRANSFER, topics: [ERC20_TRANSFER, ZERO_TOPIC, null] },
+    { sig: PAIR_CREATED, topics: [PAIR_CREATED, null, null] },
+    { sig: POOL_CREATED, topics: [POOL_CREATED, null, null, null] },
+  ];
+  const errors: string[] = [];
+  for (let start = from; start <= to; start += CHUNK_BLOCKS) {
+    const end = Math.min(to, start + CHUNK_BLOCKS - 1);
+    for (const shape of shapes) {
+      let logs: any[] | null = null;
+      let lastErr = "no RPC answered";
+      for (const url of urls) {
+        try {
+          logs = await rpcCall<any[]>(url, "eth_getLogs", [{
+            fromBlock: `0x${start.toString(16)}`,
+            toBlock: `0x${end.toString(16)}`,
+            topics: shape.topics,
+          }], LOG_TIMEOUT_MS);
+          break;
+        } catch (e: any) {
+          lastErr = e?.message ?? String(e);
+        }
+      }
+      if (!logs) {
+        errors.push(`blocks ${start}-${end} ${shape.sig.slice(0, 10)}: ${lastErr}`);
+        continue;
+      }
+      for (const l of logs) {
+        const block = hexNum(l.blockNumber) ?? 0;
+        const topics: string[] = Array.isArray(l.topics) ? l.topics : [];
+        if (shape.sig === ERC20_TRANSFER) {
+          // ERC-721 Transfer has 4 indexed topics; ERC-20 has exactly 3.
+          if (topics.length !== 3 || topics[1].toLowerCase() !== ZERO_TOPIC) continue;
+          const addr = cleanToken(l.address ?? null);
+          const buyer = addressOfTopic(topics[2]);
+          if (!addr || !buyer) continue;
+          const c = touch(addr, block);
+          c.transfers++;
+          c.buyers.add(buyer);
+        } else {
+          const t0 = cleanToken(addressOfTopic(topics[1]));
+          const t1 = cleanToken(addressOfTopic(topics[2]));
+          let pool: string | null = null;
+          try {
+            const decoded = shape.sig === PAIR_CREATED
+              ? AbiCoder.defaultAbiCoder().decode(["address", "uint256"], l.data ?? "0x")[0]
+              : AbiCoder.defaultAbiCoder().decode(["int24", "address"], l.data ?? "0x")[1];
+            pool = String(decoded).toLowerCase();
+          } catch { /* pool address optional */ }
+          for (const t of [t0, t1]) {
+            if (!t) continue;
+            const c = touch(t, block);
+            if (pool) c.pools.add(pool);
+          }
+        }
+      }
+    }
+  }
+  const candidates = [...byAddr.values()].sort(
+    (a, b) => b.buyers.size - a.buyers.size || b.pools.size - a.pools.size ||
+      b.transfers - a.transfers || a.firstBlock - b.firstBlock
+  );
+  return {
+    ok: true,
+    candidates,
+    chunks,
+    detail: errors.length ? `partial scan — ${errors.length} log page(s) failed` : "ok",
+  };
+}
+
+export interface TokenScreen {
+  name: string | null;
+  symbol: string | null;
+  decimals: number | null;
+  supply: bigint | null;
+  owner: string | null;
+  reserves: string | null;
+  liquidity: string | null;
+  flags: string[];
+  coverage: string;
+}
+
+interface BatchAnswer { raw: string; block: number | null; url: string }
+
+async function postBatch(url: string, payload: unknown, timeoutMs: number): Promise<BatchAnswer | null> {
+  try {
+    const res = await fetch(
+      url.startsWith("wss://") ? `https://${url.slice(5)}`
+        : url.startsWith("ws://") ? `http://${url.slice(4)}` : url,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs),
+      }
+    );
+    if (!res.ok) return null;
+    const body: any = await res.json();
+    if (!Array.isArray(body)) return null;
+    const call = body.find((r: any) => r.id === 1);
+    const head = body.find((r: any) => r.id === 2);
+    if (!call?.result || typeof call.result !== "string") return null;
+    return { raw: call.result, block: hexNum(head?.result), url };
+  } catch {
+    return null;
+  }
+}
+
+/** Batch all getter reads for one token into one Multicall3 eth_call. */
+export async function screenToken(
+  address: string, chain: ChainProfile, urls: string[], pools: string[] = []
+): Promise<TokenScreen> {
+  const makeCall = (fn: string, to = address) =>
+    ({ target: to, allowFailure: true, callData: TOKEN.encodeFunctionData(fn) });
+  const fns = ["name", "symbol", "decimals", "totalSupply", "owner"];
+  const poolFns: Array<{ pool: string; fn: string }> = [];
+  for (const pool of pools.slice(0, 2)) {
+    poolFns.push({ pool, fn: "getReserves" }, { pool, fn: "slot0" }, { pool, fn: "liquidity" });
+  }
+  const calls = [
+    ...fns.map((f) => makeCall(f)),
+    ...poolFns.map((p) => makeCall(p.fn, p.pool)),
+  ];
+  const data = MC.encodeFunctionData("aggregate3", [calls]);
+  const payload = [
+    { jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: MULTICALL3, data }, "latest"] },
+    { jsonrpc: "2.0", id: 2, method: "eth_blockNumber", params: [] },
+  ];
+  const attempts = urls.map((u) => postBatch(u, payload, SCREEN_TIMEOUT_MS));
+  const first = await Promise.race([
+    ...attempts.map((p) => p.then((v) => v || new Promise<never>(() => {}))),
+    new Promise<null>((r) => setTimeout(() => r(null), SCREEN_TIMEOUT_MS)),
+  ]);
+  if (!first) return emptyScreen(urls.length);
+  await new Promise((r) => setTimeout(r, 400));
+  const answers = (await Promise.all(attempts)).filter((a): a is BatchAnswer => a != null);
+  answers.sort((a, b) => (b.block ?? -1) - (a.block ?? -1));
+  let out: any[];
+  try {
+    out = MC.decodeFunctionResult("aggregate3", answers[0].raw)?.[0];
+  } catch {
+    return emptyScreen(urls.length);
+  }
+  const read = (i: number, fn: string): any => {
+    try {
+      return out[i]?.success ? TOKEN.decodeFunctionResult(fn, out[i].returnData) : null;
+    } catch { return null; }
+  };
+  const dec = read(2, "decimals");
+  const decimals = dec != null ? Number(dec[0]) : null;
+  const supplyRaw = read(3, "totalSupply");
+  let supply: bigint | null = null;
+  try { supply = supplyRaw != null ? BigInt(supplyRaw[0]) : null; } catch {}
+  const ownerRaw = read(4, "owner");
+  const owner = ownerRaw?.[0] ? String(ownerRaw[0]).toLowerCase() : null;
+  const nameRaw = read(0, "name");
+  const symbolRaw = read(1, "symbol");
+  const name = typeof nameRaw?.[0] === "string" && nameRaw[0].trim()
+    ? nameRaw[0].trim().slice(0, 24) : null;
+  const symbol = typeof symbolRaw?.[0] === "string" && symbolRaw[0].trim()
+    ? symbolRaw[0].trim().slice(0, 12) : null;
+
+  let reserves: string | null = null;
+  let liquidity: string | null = null;
+  poolFns.forEach((p, i) => {
+    const r = read(5 + i, p.fn);
+    if (!r) return;
+    if (p.fn === "getReserves") reserves = `${r[0].toString()}/${r[1].toString()}`;
+    if (p.fn === "liquidity") liquidity = r[0].toString();
+  });
+
+  const flags: string[] = [];
+  if (owner && owner !== "0x0000000000000000000000000000000000000000") flags.push("warn:owner-privileges");
+  if (pools.length) flags.push(`pool:${pools.length}`);
+  if (reserves) flags.push("reserves:read");
+  if (answers.length < urls.length) flags.push(`rpc:${answers.length}/${urls.length} answered`);
+  if (new Set(answers.map((a) => a.raw)).size > 1) flags.push("rpc-disagreement");
+
+  // Bytecode capability check — one eth_getCode per row, bounded.
+  try {
+    const code = await rpcCall<string>(urls[0], "eth_getCode", [address, "latest"], SCREEN_TIMEOUT_MS);
+    if (typeof code === "string" && code.length > 2) {
+      const lower = code.toLowerCase();
+      for (const [label, sel] of Object.entries(CAPABILITY_SELECTORS)) {
+        if (lower.includes(sel.slice(2))) flags.push(`warn:${label}-selector`);
+      }
+    }
+  } catch { /* code unreadable — never claim safety */ }
+
+  return {
+    name, symbol, decimals, supply, owner, reserves, liquidity, flags,
+    coverage: `${answers.length}/${urls.length} answered`,
+  };
+}
+
+function emptyScreen(urls: number): TokenScreen {
+  return {
+    name: null, symbol: null, decimals: null, supply: null, owner: null,
+    reserves: null, liquidity: null, flags: [`rpc:0/${urls} answered`], coverage: `0/${urls} answered`,
+  };
+}
+
+function pad(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s.padEnd(n);
+}
+
+export async function runTokenHotCli(args: string[]): Promise<number> {
+  const opts = parseTokenHotArgs(args);
+  const chainKeys = opts.chains.length
+    ? opts.chains : [process.env.CHAIN?.trim().toLowerCase() || "ethereum"];
+  const { chains: resolved, unknown } = resolveHotChains(chainKeys);
+  if (unknown) {
+    console.error(chalk.red(`❌ Unknown chain "${unknown}". Known: ${CHAINS.map((c) => c.key).join(", ")}`));
+    return 2;
+  }
+  for (const window of opts.windows) {
+    for (const chain of resolved) {
+      const urls = resolveRpcsForChain(chain.key, opts.rpc).urls;
+      if (!urls.length) {
+        console.log(chalk.yellow(`\n${chain.key} / ${window}: UNKNOWN — no RPC configured.`));
+        continue;
+      }
+      let result: TokenScanResult;
+      try {
+        result = await scanTokenChain(urls, WINDOW_SECONDS[window], chain.key);
+      } catch (e: any) {
+        console.log(chalk.yellow(`\n${chain.key} / ${window}: UNKNOWN — ${e?.message ?? e}`));
+        continue;
+      }
+      if (!result.ok) {
+        console.log(chalk.yellow(`\n${chain.key} / ${window}: UNKNOWN — ${result.detail}`));
+        continue;
+      }
+      if (!result.candidates.length) {
+        console.log(chalk.yellow(`\n${chain.key} / ${window}: no ERC-20 activity found (scan ok, ${result.chunks} pages).`));
+        continue;
+      }
+      if (result.detail !== "ok") {
+        console.log(chalk.yellow(`\n${chain.key} / ${window}: partial scan — ${result.detail}`));
+      }
+      console.log(chalk.bold.white(`\n${chain.key} — ${window} — top ${opts.top} by distinct buyers`));
+      console.log(
+        chalk.gray(
+          "  #  token                                    sym    name                  buyers  xfers  decimals  flags"
+        )
+      );
+      for (const [i, c] of result.candidates.slice(0, opts.top).entries()) {
+        const s = await screenToken(c.address, chain, urls, [...c.pools]);
+        const supply = s.supply != null && s.decimals != null
+          ? `${(Number(s.supply) / 10 ** s.decimals).toFixed(0)}` : "unknown";
+        console.log(
+          `  ${String(i + 1).padEnd(2)} ${pad(c.address, 40)} ${pad(s.symbol ?? "unknown", 6)} ` +
+          `${pad(s.name ?? "unknown", 20)} ${String(c.buyers.size).padEnd(6)} ` +
+          `${String(c.transfers).padEnd(6)} ${pad(s.decimals != null ? String(s.decimals) : "unknown", 8)} ` +
+          `${s.flags.join(", ")}`
+        );
+        if (s.reserves || s.liquidity) {
+          console.log(chalk.gray(`     supply ${supply} · reserves ${s.reserves ?? "unknown"} · liquidity ${s.liquidity ?? "unknown"}`));
+        }
+      }
+      console.log(chalk.gray("  flags are observations, not safety verdicts — verify liquidity and contract code before buying."));
+    }
+  }
+  return 0;
+}

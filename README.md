@@ -207,6 +207,7 @@ neither loses your keys nor scatters logs:
 | `npm start -- --doctor` | Read-only health report — config, wallets, key pool, SIWE sessions, and RPC latency/chain-id per chain. Exits 1 if anything will stop a run |
 | `npm start -- --mints <target>` | Report every mint selector, then target several serially — proof, quantity, limits, `--at` / `--watch-phase`, RBF (see [All mint selectors](docs/selectors.md#all-mint-selectors---mints)) |
 | `npm start -- --hot` | Rank contracts by distinct minters with a per-wallet limit column, then target several serially across chains; an exhausted target warns and is skipped (see [Hot contracts](docs/hot.md#hot-contracts---hot)) |
+| `npm start -- --tokens-hot` / `--token-buy <erc20>` | Rank newly active ERC-20s on-chain by distinct buyers + pool creation, then swap via an OpenSea quote that is simulated and min-out-checked before signing (see [Fungible tokens](docs/tokens.md#fungible-tokens---tokens-hot---token-buy)) |
 | `npm start -- --scan <url>` | Exploratory any-site scan — list candidate contract addresses and their evidence |
 | `npm start -- --reveal-scan <contract>` | Check whether a drop's token-id → artwork mapping is public; `--rarity` scores the metadata (see [Reveal scan](docs/marketplace.md#reveal-scan---reveal-scan)) |
 | `npm start -- --snipe [target]` / `--buy <id>` | Rarity + listing prices, then buy one or several listed tokens in one transaction (see [Listings](docs/marketplace.md#listings---listings---snipe---buy)) |
@@ -444,6 +445,7 @@ The README covers setup, the wizard and the CLI. Detailed behaviour lives in `do
 - [Adding a chain](docs/adding-a-chain.md) — chain profile, aliases, RPC endpoints, site-scanner sentinels and how to verify a new chain.
 - [Mint selectors, site scan and custom-site login](docs/selectors.md) — `--mints`, selector classes and status, quantity and limit checks, `--at` / `--watch-phase`, proof and signature, SIWE login and the headless-browser fallback.
 - [Hot contracts](docs/hot.md) — `--hot` ranking, multi-chain and multi-target selection, wallet round-robin and the fast SeaDrop-public executor.
+- [Fungible tokens](docs/tokens.md) — `--tokens-hot` on-chain ERC-20 + pool discovery and screening, and `--token-buy` via OpenSea swap quotes with independent min-out, calldata and simulation gates.
 - [Marketplace and reveal tools](docs/marketplace.md) — `--drop-uri`, `--reveal-scan`, `--rarity`, `--listings` / `--snipe` / `--buy`, and late-mint confirmation.
 - [Sell-after-mint](docs/sell-after-mint.md) — how the sell plan is made before the mint and why offers are re-read after it.
 - [Wallet files and encryption](docs/wallets.md) — formats, passphrases and what encryption does and does not protect.
