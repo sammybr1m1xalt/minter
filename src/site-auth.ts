@@ -54,8 +54,13 @@ export interface SiteSession {
   /** A bearer/access token if the site returned one, for reporting only. */
   token?: string;
   exp: number;
+  /** When the session was established, for expiry when the site states none. */
+  savedAt?: number;
   /** The exact message that was signed, so a retry can reuse it if needed. */
   message?: string;
+  /** Endpoints that worked last time, tried first on the next run. */
+  proofUrl?: string;
+  verifyUrls?: string[];
 }
 
 export interface SiteProof {
@@ -105,9 +110,16 @@ interface PersistedSiteSessions {
     cookies: Record<string, string>;
     token?: string;
     exp: number;
+    savedAt?: number;
     message?: string;
+    proofUrl?: string;
+    verifyUrls?: string[];
   }>;
 }
+
+// A session with no stated expiry is NOT immortal. Re-validate it with a cheap
+// authenticated GET, and force a login after this TTL.
+const CACHED_SESSION_TTL_SEC = 300;
 
 function siteSessionsFile(): string {
   return `${sessionDir()}/site_sessions.json`;
@@ -129,7 +141,10 @@ function loadSessions(): void {
         cookies: new Map(Object.entries(s.cookies)),
         token: s.token,
         exp: Number(s.exp) || 0,
+        savedAt: s.savedAt != null ? Number(s.savedAt) : undefined,
         message: s.message,
+        proofUrl: s.proofUrl,
+        verifyUrls: s.verifyUrls,
       });
     }
   } catch {
@@ -145,7 +160,10 @@ function persistSessions(): void {
         cookies: Object.fromEntries(s.cookies),
         token: s.token,
         exp: s.exp,
+        savedAt: s.savedAt,
         message: s.message,
+        proofUrl: s.proofUrl,
+        verifyUrls: s.verifyUrls,
       };
     }
     fs.mkdirSync(sessionDir(), { recursive: true, mode: 0o700 });
@@ -159,15 +177,68 @@ function persistSessions(): void {
 const sessionKey = (origin: string, address: string): string =>
   `${origin.toLowerCase()}|${address.toLowerCase()}`;
 
+// Working endpoints survive cookie invalidation: a session can expire while
+// the nonce/verify/proof URLs that served it are still the right ones.
+const endpointHints = new Map<string, { proofUrl?: string; verifyUrls?: string[] }>();
+
 /** A cached, still-valid session for this site + wallet, or null. */
 export function getCachedSiteSession(origin: string, address: string): SiteSession | null {
   loadSessions();
   const s = sessions.get(sessionKey(origin, address));
   if (!s) return null;
-  // No stated expiry, or still valid with a 60s margin.
-  if (s.exp === 0 || s.exp > Math.floor(Date.now() / 1000) + 60) return s;
-  return null;
+  const now = Math.floor(Date.now() / 1000);
+  // An explicit expiry wins, with a 60s safety margin.
+  if (s.exp > 0) return s.exp > now + 60 ? s : null;
+  // No stated expiry is NOT "forever": trust it for a short window only.
+  return s.savedAt != null && s.savedAt + CACHED_SESSION_TTL_SEC > now ? s : null;
 }
+
+/** Cheap authenticated GET to check that cached cookies still work. */
+async function validateCachedSession(
+  profile: SiteAuthProfile,
+  session: SiteSession,
+  deadline: number
+): Promise<boolean> {
+  const paths = profile.proofPaths.length
+    ? [session.proofUrl ?? "", ...profile.proofPaths]
+    : [profile.uri];
+  for (const full of expandCandidates(paths, profile.uri).slice(0, 5)) {
+    if (Date.now() >= deadline) return false;
+    try {
+      const target = new URL(full);
+      target.searchParams.set("address", session.address);
+      const res = await fetch(target.toString(), {
+        method: "GET",
+        headers: { accept: "application/json", "user-agent": UA, cookie: cookieHeader(session.cookies) },
+        signal: AbortSignal.timeout(Math.max(500, deadline - Date.now())),
+        redirect: "manual",
+      });
+      if (res.status === 401 || res.status === 403 || (res.status >= 300 && res.status < 400)) {
+        return false; // redirected to a login page — session died
+      }
+      if (res.ok) return true;
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return false;
+}
+
+/** Expand relative, absolute, and previously-successfully-used endpoint URLs. */
+function expandCandidates(paths: string[], pageUrl: string): string[] {
+  const out: string[] = [];
+  for (const p of paths) {
+    if (!p) continue;
+    for (const u of /^https?:\/\//i.test(p) ? [p] : resolvePath(p, pageUrl)) {
+      if (!out.includes(u)) out.push(u);
+    }
+  }
+  return out;
+}
+
+/** EIP-4361 nonces are non-empty alphanumeric challenges, never arbitrary text. */
+const validNonce = (v: unknown): v is string =>
+  typeof v === "string" && /^[A-Za-z0-9_-]{8,128}$/.test(v.trim()) && !/[\r\n]/.test(v);
 
 /** Report cached site sessions without touching the network. */
 export function inspectSiteSessions(): { origin: string; address: string; cookieCount: number; exp: number }[] {
@@ -338,19 +409,17 @@ async function readNonce(res: Response): Promise<{ nonce?: string; message?: str
     if (typeof j?.message === "string" && /wants you to sign in/i.test(j.message)) {
       return { message: j.message };
     }
-    if (typeof j?.message === "string" && j.message.length < 200) {
+    if (typeof j?.message === "string" && validNonce(j.message)) {
       return { nonce: j.message };
     }
     for (const k of ["nonce", "challenge", "token", "value"]) {
-      if (typeof j?.[k] === "string") return { nonce: j[k] };
+      if (validNonce(j?.[k])) return { nonce: j[k].trim() };
     }
     if (j?.data && typeof j.data === "object") {
       for (const k of ["nonce", "challenge", "message"]) {
-        if (typeof j.data[k] === "string") {
-          return /wants you to sign in/i.test(j.data[k])
-            ? { message: j.data[k] }
-            : { nonce: j.data[k] };
-        }
+        const v = j.data[k];
+        if (typeof v === "string" && /wants you to sign in/i.test(v)) return { message: v };
+        if (validNonce(v)) return { nonce: v.trim() };
       }
     }
   } catch {
@@ -373,8 +442,14 @@ export async function loginSiteSiwe(
   profile: SiteAuthProfile,
   opts: { chainId?: number; timeoutMs?: number } = {}
 ): Promise<SiteSession | null> {
+  // Never bind a signature to an assumed chain. Every caller knows the target's
+  // chain; defaulting to 1 could sign an Ethereum SIWE message for a mint on
+  // another network.
+  if (!opts.chainId || !Number.isSafeInteger(opts.chainId) || opts.chainId <= 0) {
+    throw new Error("loginSiteSiwe requires an explicit chainId — refusing to default to 1");
+  }
   const deadline = Date.now() + (opts.timeoutMs ?? 15_000);
-  const chainId = opts.chainId ?? 1;
+  const chainId = opts.chainId;
   const jar = new Map<string, string>();
   const address = wallet.address;
 
@@ -408,6 +483,10 @@ export async function loginSiteSiwe(
     if (nonce || serverMessage) break;
   }
   if (!nonce && !serverMessage) return null;
+  if (nonce && !validNonce(nonce)) {
+    console.log("  ⚠ Site returned a malformed nonce — refusing to construct a SIWE message.");
+    return null;
+  }
 
   // 2. Build or reuse the message, then sign. The server's exact string wins.
   const issuedAt = new Date().toISOString();
@@ -421,6 +500,11 @@ export async function loginSiteSiwe(
     issuedAt,
   };
   const message = serverMessage ?? buildSiweMessage(fields);
+  // Consent was given to "log in"; show exactly what personal_sign will sign.
+  console.log(
+    `  Signing SIWE (personal_sign): domain=${profile.domain} · URI=${profile.uri} · ` +
+    `chain=${chainId} · ${serverMessage ? "server-supplied message" : `nonce ${nonce}`}`
+  );
   let signature: string;
   try {
     signature = await wallet.signMessage(message);
@@ -438,8 +522,16 @@ export async function loginSiteSiwe(
     { message: obj, signature },
   ];
   let verified = false;
-  for (const p of profile.verifyPaths) {
-    for (const full of resolvePath(p, url)) {
+  let verifiedUrl: string | undefined;
+  // Endpoints that succeeded for this origin + wallet last time come first.
+  const hintKey = sessionKey(profile.origin, address);
+  const cachedVerify = (
+    endpointHints.get(hintKey)?.verifyUrls ??
+    getCachedSiteSession(profile.origin, address)?.verifyUrls ??
+    []
+  ).filter((u) => /^https?:\/\//i.test(u));
+  for (const group of [cachedVerify, profile.verifyPaths]) {
+    for (const full of expandCandidates(group, url)) {
       if (Date.now() >= deadline) break;
       if (nonceUrl && full === nonceUrl) continue;
       for (const body of bodies) {
@@ -456,6 +548,7 @@ export async function loginSiteSiwe(
           absorbCookies(jar, extractSetCookie(res));
           if (res.ok) {
             verified = true;
+            verifiedUrl = full;
             break;
           }
         } catch {
@@ -471,9 +564,14 @@ export async function loginSiteSiwe(
   const token = jar.get("access_token") ?? jar.get("token") ?? jar.get("session") ?? jar.get("jwt");
   const session: SiteSession = {
     origin: profile.origin, address, cookies: jar,
-    token, exp: token ? jwtExp(token) : 0, message,
+    token, exp: token ? jwtExp(token) : 0,
+    savedAt: Math.floor(Date.now() / 1000), message,
+    verifyUrls: verifiedUrl ? [verifiedUrl] : undefined,
   };
   sessions.set(sessionKey(profile.origin, address), session);
+  if (verifiedUrl) {
+    endpointHints.set(hintKey, { ...endpointHints.get(hintKey), verifyUrls: [verifiedUrl] });
+  }
   persistSessions();
   return session;
 }
@@ -501,6 +599,12 @@ export async function loginAndDiscover(
     };
   }
   let session = getCachedSiteSession(profile.origin, wallet.address);
+  if (session && !(await validateCachedSession(profile, session, Date.now() + (opts.timeoutMs ?? 12_000)))) {
+    // Cached cookies are no longer accepted — drop them and log in fresh.
+    sessions.delete(sessionKey(profile.origin, wallet.address));
+    persistSessions();
+    session = null;
+  }
   if (!session) session = await loginSiteSiwe(url, wallet, profile, opts);
   if (!session) return { session: null, note: "SIWE login did not yield a session" };
   const found = await discoverSiteProof(url, wallet.address, session, profile, opts);
@@ -559,8 +663,12 @@ export async function discoverSiteProof(
   opts: { timeoutMs?: number } = {}
 ): Promise<SiteProof | null> {
   const deadline = Date.now() + (opts.timeoutMs ?? 12_000);
-  for (const p of profile.proofPaths) {
-    for (const full of resolvePath(p, url)) {
+  // Try the endpoint that produced proof on the last run first (HTTP before browser).
+  const hintUrl = endpointHints.get(sessionKey(session.origin, session.address))?.proofUrl
+    ?? session.proofUrl;
+  const cachedProof = hintUrl ? [hintUrl] : [];
+  for (const group of [cachedProof, profile.proofPaths]) {
+    for (const full of expandCandidates(group, url)) {
       if (Date.now() >= deadline) break;
       try {
         // GET with the wallet in the query; many sites also accept POST JSON.
@@ -584,7 +692,13 @@ export async function discoverSiteProof(
         }
         const found: SiteProof = { source: full };
         findProof(json, found);
-        if (found.proof?.length || found.signature) return found;
+        if (found.proof?.length || found.signature) {
+          session.proofUrl = full;
+          const hk = sessionKey(session.origin, session.address);
+          endpointHints.set(hk, { ...endpointHints.get(hk), proofUrl: full });
+          persistSessions();
+          return found;
+        }
       } catch {
         // Try the next endpoint.
       }

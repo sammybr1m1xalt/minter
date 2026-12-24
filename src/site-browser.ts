@@ -60,6 +60,10 @@ export interface BrowserProbeResult {
   clicks: string[];
   /** POST bodies seen on proof-like endpoints (address correlation only). */
   requests: string[];
+  /** Top-N ranked proof candidates, for diagnostics even when the best failed. */
+  candidates?: string[];
+  /** True when a captcha/Cloudflare challenge blocked the page. */
+  blocked?: boolean;
   error?: string;
 }
 
@@ -80,10 +84,27 @@ export async function probeInjectedSite(
 ): Promise<BrowserProbeResult | null> {
   const exe = opts.executablePath ?? findBrowserExecutable();
   if (!exe) return null;
-  const chainId = opts.chainId ?? 1;
-  const key = chainKeyFromId(chainId) ?? "ethereum";
-  const rpcUrl =
-    opts.rpcUrl ?? resolveRpcsForChain(key, []).urls[0] ?? "https://cloudflare-eth.com";
+  // Never sign or resolve against an assumed chain. The caller always knows the
+  // selected chain; defaulting to 1 risks binding a login to the wrong network.
+  const chainId = opts.chainId;
+  if (!chainId || !Number.isSafeInteger(chainId) || chainId <= 0) {
+    return {
+      source: "(browser)",
+      note: "probeInjectedSite requires an explicit chainId — refusing to default to chain 1",
+      observed: [], connected: false, clickAttempted: false, clicks: [], requests: [],
+      error: "missing chainId",
+    };
+  }
+  const key = chainKeyFromId(chainId);
+  const rpcUrl = opts.rpcUrl ?? (key ? resolveRpcsForChain(key, []).urls[0] : undefined);
+  if (!key || !rpcUrl) {
+    return {
+      source: "(browser)",
+      note: `no configured RPC for chain ${chainId} — refusing to fall back to an Ethereum endpoint`,
+      observed: [], connected: false, clickAttempted: false, clicks: [], requests: [],
+      error: `no RPC for chain ${chainId}`,
+    };
+  }
   const deadline = Date.now() + (opts.timeoutMs ?? 30_000);
   const provider = new JsonRpcProvider(rpcUrl, chainId, { staticNetwork: true });
   let browser: Browser | null = null;
@@ -204,8 +225,18 @@ export async function probeInjectedSite(
                 (listeners["chainChanged"] ?? []).forEach((fn) => fn(hexChain()));
                 return null;
               }
-              case "wallet_addEthereumChain":
+              case "wallet_addEthereumChain": {
+                // Accept known chains and emit chainChanged so the site's UI
+                // proceeds; the shim still refuses every broadcast method.
+                const raw = params?.[0]?.chainId;
+                const n = typeof raw === "string" ? Number.parseInt(raw, 16) : Number(raw);
+                if (Number.isFinite(n) && n > 0 && chainKeyFromId(n)) {
+                  currentChain = n;
+                  shim.networkVersion = String(n);
+                  (listeners["chainChanged"] ?? []).forEach((fn) => fn(hexChain()));
+                }
                 return null;
+              }
               case "eth_sendTransaction":
                 throw new Error("minter: browser transaction broadcast is disabled");
               default:
@@ -244,7 +275,8 @@ export async function probeInjectedSite(
     const page = await context.newPage();
     const observed: string[] = [];
     const requests: string[] = [];
-    const bodyTasks: Promise<{ url: string; body: string }>[] = [];
+    const bodies: { url: string; body: string }[] = [];
+    const bodyTasks: Promise<void>[] = [];
     const interesting = /api|eligib|proof|allowlist|whitelist|merkle|claim|mint/i;
 
     page.on("request", (req) => {
@@ -256,16 +288,73 @@ export async function probeInjectedSite(
     });
     page.on("response", (res) => {
       const u = res.url();
-      if (!interesting.test(u) || bodyTasks.length >= 80) return;
+      if (!interesting.test(u) || bodies.length >= 80) return;
       bodyTasks.push(
-        res.text().then((t) => ({ url: u, body: t.slice(0, 1_000_000) })).catch(() => ({ url: u, body: "" }))
+        res.text().then((t) => {
+          bodies.push({ url: u, body: t.slice(0, 1_000_000) });
+        }).catch(() => {})
       );
     });
+
+    // Rank as responses land so we can stop waiting the moment a strong proof
+    // appears, instead of always burning a fixed 1.2s + 4s.
+    let rankedAt = -1;
+    let rankedCache: SiteProof[] = [];
+    const rankBodies = (): SiteProof[] => {
+      if (rankedAt === bodies.length) return rankedCache;
+      rankedAt = bodies.length;
+      const hits: SiteProof[] = [];
+      for (const { url: u, body } of bodies) {
+        if (!body) continue;
+        let json: any;
+        try {
+          json = JSON.parse(body);
+        } catch {
+          continue;
+        }
+        const found: SiteProof = { source: u };
+        findProof(json, found);
+        if (found.proof?.length || found.signature) hits.push(found);
+      }
+      // A longer bytes32 array is stronger evidence than a lone signature; both
+      // are still verified on-chain by the caller before any broadcast.
+      hits.sort(
+        (a, b) =>
+          (b.proof?.length ?? 0) - (a.proof?.length ?? 0) ||
+          (b.signature ? 1 : 0) - (a.signature ? 1 : 0)
+      );
+      rankedCache = hits;
+      return hits;
+    };
+    const strongProof = () => rankBodies().some((h) => (h.proof?.length ?? 0) > 0);
+    const waitForHitOr = async (budgetMs: number): Promise<void> => {
+      const until = Math.min(deadline, Date.now() + budgetMs);
+      while (Date.now() < until) {
+        if (strongProof()) return;
+        await page.waitForTimeout(150);
+      }
+    };
 
     await page.goto(url, {
       waitUntil: "domcontentloaded",
       timeout: Math.max(1000, deadline - Date.now()),
     });
+
+    // A Cloudflare/captcha interstitial will never yield proof. Say so rather
+    // than reporting a misleading "no proof found".
+    const challenged = await page.evaluate(() => {
+      const doc: any = (globalThis as any).document;
+      const text = `${doc?.title ?? ""} ${String(doc?.body?.innerText ?? "").slice(0, 3000)}`;
+      return /just a moment|checking your browser|cf-browser-verification|cloudflare ray id|attention required!|verify you are human|pardon our interruption|access denied/i.test(text);
+    }).catch(() => false);
+    if (challenged) {
+      return {
+        source: "(browser)",
+        note: "blocked by a bot/captcha challenge — no proof could be harvested; supply --proof/--signature or use a non-challenged site route",
+        observed: [], connected: false, clickAttempted: false, clicks: [], requests,
+        blocked: true,
+      };
+    }
 
     // Connect is often only the first step. Click a bounded sequence of the
     // controls that lead to an eligibility/allowlist check. We deliberately do
@@ -275,6 +364,7 @@ export async function probeInjectedSite(
       /connect|sign in|log in|login/i,
       /verify|check eligibility|check allowlist|eligibility|allowlist|whitelist|check access/i,
     ]) {
+      if (strongProof()) break;
       try {
         const control = page
           .locator('button, a, [role="button"]')
@@ -283,32 +373,17 @@ export async function probeInjectedSite(
         if (await control.count()) {
           await control.click({ timeout: 2500 });
           clicks.push(String(pattern));
-          await page.waitForTimeout(1200);
+          await waitForHitOr(1200);
         }
       } catch {
         // A control that does not respond says nothing; continue the sequence.
       }
     }
-    await page.waitForTimeout(Math.min(4000, Math.max(0, deadline - Date.now())));
+    if (!strongProof()) await waitForHitOr(4000);
+    await Promise.all(bodyTasks);
+    for (const { url: u } of bodies) if (!observed.includes(u)) observed.push(u);
 
-    // Collect EVERY candidate and rank them, rather than returning the first
-    // hex-looking JSON. A longer bytes32 array is better evidence than a lone
-    // signature; both are still verified on-chain by the caller.
-    const hits: { source: string; proof?: string[]; signature?: string }[] = [];
-    const bodies = await Promise.all(bodyTasks);
-    for (const { url: u, body } of bodies) {
-      observed.push(u);
-      if (!body) continue;
-      let json: any;
-      try {
-        json = JSON.parse(body);
-      } catch {
-        continue;
-      }
-      const found: SiteProof = { source: u };
-      findProof(json, found);
-      if (found.proof?.length || found.signature) hits.push(found);
-    }
+    const hits = rankBodies();
 
     const state = await page.evaluate(() => {
       const g: any = globalThis;
@@ -328,6 +403,9 @@ export async function probeInjectedSite(
         (b.proof?.length ?? 0) - (a.proof?.length ?? 0) ||
         (b.signature ? 1 : 0) - (a.signature ? 1 : 0)
     );
+    const candidates = hits.slice(0, 5).map(
+      (h) => `${h.source} (${h.proof?.length ?? 0} proof value(s)${h.signature ? ", signature" : ""})`
+    );
     const best = hits[0];
     if (best) {
       return {
@@ -335,7 +413,7 @@ export async function probeInjectedSite(
         signature: best.signature,
         source: best.source,
         note: `injected-provider connect produced proof data from ${best.source}`,
-        observed, connected: true, clickAttempted: clicks.length > 0, clicks, requests,
+        observed, connected: true, clickAttempted: clicks.length > 0, clicks, requests, candidates,
       };
     }
 
@@ -344,7 +422,7 @@ export async function probeInjectedSite(
       note: observed.length
         ? `connected, observed ${observed.length} API response(s), no proof found`
         : "connected, but no proof-like API response was observed",
-      observed, connected: true, clickAttempted: clicks.length > 0, clicks, requests,
+      observed, connected: true, clickAttempted: clicks.length > 0, clicks, requests, candidates,
     };
   } catch (e: any) {
     return {
