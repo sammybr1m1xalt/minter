@@ -57,7 +57,7 @@ const TOKEN = new Interface([
 
 // Selectors whose presence in runtime bytecode is worth flagging. Presence is
 // an observation, not proof of behaviour — reported as `warn:<cap>`.
-const CAPABILITY_SELECTORS: Record<string, string> = {
+export const CAPABILITY_SELECTORS: Record<string, string> = {
   mint: TOKEN.getFunction("mint")?.selector ?? "0x40c10f19",
   "owner-only-fee": id("setTaxFeePercent(uint256)").slice(0, 10),
   "liquidity-fee": id("setLiquidityFeePercent(uint256)").slice(0, 10),
@@ -111,7 +111,7 @@ const hexNum = (h: unknown): number | null => {
   return Number.isSafeInteger(n) ? n : null;
 };
 
-async function rpcCall<T>(
+export async function rpcCall<T>(
   url: string, method: string, params: unknown[], timeoutMs: number
 ): Promise<T> {
   const raw = await fetch(

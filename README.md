@@ -208,6 +208,7 @@ neither loses your keys nor scatters logs:
 | `npm start -- --mints <target>` | Report every mint selector, then target several serially — proof, quantity, limits, `--at` / `--watch-phase`, RBF (see [All mint selectors](docs/selectors.md#all-mint-selectors---mints)) |
 | `npm start -- --hot` | Rank contracts by distinct minters with a per-wallet limit column, then target several serially across chains; an exhausted target warns and is skipped (see [Hot contracts](docs/hot.md#hot-contracts---hot)) |
 | `npm start -- --tokens-hot` / `--token-buy <erc20>` | Rank newly active ERC-20s on-chain by distinct buyers + pool creation, then swap via an OpenSea quote that is simulated and min-out-checked before signing (see [Fungible tokens](docs/tokens.md#fungible-tokens---tokens-hot---token-buy)) |
+| `npm start -- --lp-inspect <pool> --chain <key>` | Read-only ERC-20 liquidity-pool screen (v2/v3): depth, window volume, fee APR, divergence loss and break-even turnover (see [Liquidity provision](docs/tokens.md#liquidity-provision-read-only-inspection---lp-inspect)) |
 | `npm start -- --scan <url>` | Exploratory any-site scan — list candidate contract addresses and their evidence |
 | `npm start -- --reveal-scan <contract>` | Check whether a drop's token-id → artwork mapping is public; `--rarity` scores the metadata (see [Reveal scan](docs/marketplace.md#reveal-scan---reveal-scan)) |
 | `npm start -- --snipe [target]` / `--buy <id>` | Rarity + listing prices, then buy one or several listed tokens in one transaction (see [Listings](docs/marketplace.md#listings---listings---snipe---buy)) |
@@ -271,6 +272,7 @@ target. Aliases are in parentheses; `npm start -- --help` prints the short list.
 | Flag | Effect |
 |---|---|
 | `--eligibility <target>` | Dry run: all active phases, whether each wallet can target them and how many tokens it can mint. Sends nothing. |
+| `--lp-inspect <pool> --chain <key>` | Read-only v2/v3 pool screen: `--window 15m\|1h\|4h\|24h`, `--position-usd <n>`, `--price-move <pct>`. Reports TVL, volume, fee APR, IL and break-even turnover; never signs. |
 | `--scan <url> [--timeout ms] [--no-bundles]` | Exploratory any-site scan — candidate contracts ranked with their evidence. `--timeout` defaults to `15000` ms; `--no-bundles` skips linked JS chunks. |
 | `--reveal-scan <contract> …` | `--chain`, `--rpc` (repeatable), `--blocks <n>` (default `2000`), `--ids 1,2,3` (default `1..5`), `--gateway <url>`, `--no-deep`, `--ipfs <link>`, `--opensea`, `--rarity`, `--limit <n>` (default `100`, `0` = all), `--concurrency <n>` (default `8`), `--top <n>`, `--pick <n>`, `--listings`, `--verify-ipfs`, `--slug <slug>`. See [Marketplace and reveal tools](docs/marketplace.md). |
 | `--drop-uri [--from-block n] [--to-block n] [--blocks n] [--top n]` | Read SeaDrop's `DropURIUpdated` log history. `--blocks` defaults to `50000`, `--top` to `50`; `--from-block` must not exceed `--to-block`. |
@@ -445,7 +447,7 @@ The README covers setup, the wizard and the CLI. Detailed behaviour lives in `do
 - [Adding a chain](docs/adding-a-chain.md) — chain profile, aliases, RPC endpoints, site-scanner sentinels and how to verify a new chain.
 - [Mint selectors, site scan and custom-site login](docs/selectors.md) — `--mints`, selector classes and status, quantity and limit checks, `--at` / `--watch-phase`, proof and signature, SIWE login and the headless-browser fallback.
 - [Hot contracts](docs/hot.md) — `--hot` ranking, multi-chain and multi-target selection, wallet round-robin and the fast SeaDrop-public executor.
-- [Fungible tokens](docs/tokens.md) — `--tokens-hot` on-chain ERC-20 + pool discovery and screening, and `--token-buy` via OpenSea swap quotes with independent min-out, calldata and simulation gates.
+- [Fungible tokens](docs/tokens.md) — `--tokens-hot` on-chain ERC-20 + pool discovery, `--token-buy` via OpenSea swap quotes with min-out/calldata/simulation gates, profit gate + `--auto-sell`, and read-only `--lp-inspect` liquidity-pool screening.
 - [Marketplace and reveal tools](docs/marketplace.md) — `--drop-uri`, `--reveal-scan`, `--rarity`, `--listings` / `--snipe` / `--buy`, and late-mint confirmation.
 - [Sell-after-mint](docs/sell-after-mint.md) — how the sell plan is made before the mint and why offers are re-read after it.
 - [Wallet files and encryption](docs/wallets.md) — formats, passphrases and what encryption does and does not protect.

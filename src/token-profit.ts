@@ -76,6 +76,17 @@ async function getJson(path: string, apiKey: string, timeoutMs = 8_000): Promise
   }
 }
 
+/** OpenSea's reported USD spot price for one ERC-20, or null when unavailable. */
+export async function fetchTokenUsdPrice(
+  chainKey: string, token: string, apiKey: string, timeoutMs = 8_000
+): Promise<number | null> {
+  const data = await getJson(
+    `/api/v2/chain/${encodeURIComponent(chainKey)}/token/${encodeURIComponent(token)}`,
+    apiKey, timeoutMs
+  );
+  return num(data?.usd_price);
+}
+
 export async function fetchTokenMarketData(
   chainKey: string, token: string, apiKey: string,
   timeoutMs = 8_000

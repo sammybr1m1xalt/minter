@@ -69,3 +69,36 @@ npm start -- --token-buy 0x… --amount 0.01 --chain ethereum --dry-run \
 - `PENDING`/`TIMEOUT` prints the hash and never triggers a blind re-buy or second sell.
 
 **Honest limits:** `eth_call` simulation cannot detect hidden sell taxes or honeypots that depend on holding a balance, and public RPC blasts remain exposed to sandwiching. Tight slippage, `--max-price-impact` and private/protected RPC endpoints reduce but do not remove those risks.
+
+## Liquidity provision: read-only inspection (`--lp-inspect`)
+
+```bash
+npm start -- --lp-inspect 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc \
+  --chain ethereum --window 1h --position-usd 1000 --price-move 20
+npm start -- --lp-inspect 0xabc… on base --window 15m
+```
+
+**Read-only** — no wallet is loaded, nothing is signed or broadcast. Detects Uniswap V2-style (`getReserves`) and V3-style (`slot0`/`fee`/`liquidity`) pools; v4 (singleton `PoolManager`, no ERC-20 LP token) and unrecognised contracts are refused as `UNKNOWN`.
+
+How the numbers are produced:
+
+- All pool getters and both tokens' `symbol`/`decimals`/`owner`/`balanceOf(pool)` go through one Multicall3 `aggregate3` call fanned out to the chain's RPCs (highest block wins; `rpc:x/y answered` and `rpc-disagreement` reported).
+- USD prices come from OpenSea (`/api/v2/chain/{chain}/token/{address}`) when `OPENSEA_API_KEY` is set. If one side is priced, the other is **implied from the pool's own spot price** and labelled as such (manipulable in thin pools). With neither price, TVL, volume, APR and the risk tier are `unknown` — never zero or fabricated.
+- Window volume is read from bounded `Swap` logs (`eth_getLogs`, max 15 pages of 2000 blocks; over-cap windows refuse rather than truncate) and halved from the two-sided token sums as an approximation.
+- Fee APR is trailing window volume × fee rate ÷ TVL, annualised. It is noisy and **excludes divergence loss and gas**. V2's 0.30% fee tier is assumed and labelled; V3 reads `fee()`.
+- Dangerous token/pool capability selectors (`warn:*`) force `HIGH`; common proxy/admin patterns (`notice:owner-privileges`, `notice:upgrade-selector`, e.g. USDC's proxy) are reported separately without being conflated with a malicious token.
+
+**Full-range scenario:** `--position-usd <n>` and `--price-move <pct>` print divergence (impermanent) loss vs simply holding (`2√r/(1+r) − 1`), expected fee income over the window, and the **break-even pool turnover** needed for fees to cover that loss. Break-even turnover is `|IL| × TVL / feeRate` — independent of position size for a passive full-range position.
+
+**Risk screen (not a yield target):**
+
+| Tier | Criteria | Still exposed to |
+|---|---|---|
+| `low` | stable-to-stable pair, TVL ≥ $250k, window turnover ≥ 20%, no `warn:*` flags | depeg, smart-contract failure |
+| `medium` | both USD prices known, TVL ≥ $100k, turnover ≥ 5%, no `warn:*` flags | directional IL, emission-token dump |
+| `high` | thin liquidity / low turnover / `warn:*` capability flags | capped upside, full downside |
+| `unknown` | any required price, TVL, volume or fee tier missing | **refuse to rank or provide liquidity** |
+
+**Why LP is not free yield:** a constant-product LP only beats holding when price chops in a range with high volume. In a strong uptrend holding wins (LP sells winners along the way); in a dump cash wins and LP catches the falling knife. Providing liquidity on a token you just sniped is doubling down, not hedging — you cap your upside at fee income while taking full inventory downside, and on a fresh launch you are usually the exit liquidity for insiders. Displayed "APR" on DEX UIs is typically a short trailing fee window and/or emissions paid in a volatile token, net of neither IL nor gas.
+
+**Full-range baseline only:** v3 concentrated positions earn a larger fee share *in range* but suffer larger IL and stop earning entirely once price exits their tick bounds. `--lp-inspect` does not model a specific tick range; it will never present a concentrated-range return as a fact.
