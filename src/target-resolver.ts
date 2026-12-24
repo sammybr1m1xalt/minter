@@ -23,6 +23,8 @@ import { getScatterCollection, ScatterCollection } from "./scatter";
 import { CHAINS, chainKeyFromId, resolveChain } from "./chains";
 import { scanWithBundles } from "./site-scanner";
 import { isContract } from "./contract-verify";
+import { probeInjectedSite, findBrowserExecutable } from "./site-browser";
+import { Wallet } from "ethers";
 import chalk from "chalk";
 
 const ADDR = "0x[a-fA-F0-9]{40}";
@@ -452,24 +454,48 @@ async function resolveTargetUnchecked(
       console.log(chalk.gray(`  ↳ Custom site: scanning ${target.url} for a mint contract…`));
       const scan = await scanWithBundles(target.url, 8000, 5, 10);
       const candidates = scan?.candidates ?? [];
-      for (const c of candidates.slice(0, 8)) {
-        if (await isContract(c.address, chain.chainId)) {
-          console.log(
-            chalk.gray(
-              `  ✓ Site scan found verified contract ${c.address} (score ${c.score}, ${c.source}).`
-            )
+      const firstVerified = async (
+        list: { address: string; score: number; source: string }[]
+      ) => {
+        for (const c of list.slice(0, 8)) {
+          if (await isContract(c.address, chain.chainId)) return c;
+        }
+        return null;
+      };
+      let winner = await firstVerified(candidates);
+      // Layer 2: a contract that only appears after hydration (in an API JSON
+      // response, not in the HTML or bundles) is invisible to static scanning.
+      // Open installed Chrome read-only, harvest same-origin XHR addresses and
+      // verify them on-chain before trusting any of them.
+      if (!winner && findBrowserExecutable()) {
+        console.log(
+          chalk.gray("  ↳ Static scan found no verified contract — trying dynamic browser discovery…")
+        );
+        const probe = await probeInjectedSite(target.url, new Wallet(Wallet.createRandom().privateKey), {
+          chainId: chain.chainId, timeoutMs: 12_000, discoveryOnly: true,
+        });
+        if (probe?.addresses?.length) {
+          winner = await firstVerified(
+            probe.addresses.map((address, i) => ({
+              address, score: 100 - i, source: "browser-xhr",
+            }))
           );
-          return {
-            platform: "direct",
-            contract: c.address,
-            chainKey,
-            amount: target.amount,
-            resolvedViaFallback: true,
-            viaSite: true,
-          };
         }
       }
-      return null;
+      if (!winner) return null;
+      console.log(
+        chalk.gray(
+          `  ✓ Site scan found verified contract ${winner.address} (score ${winner.score}, ${winner.source}).`
+        )
+      );
+      return {
+        platform: "direct",
+        contract: winner.address,
+        chainKey,
+        amount: target.amount,
+        resolvedViaFallback: true,
+        viaSite: true,
+      };
     }
 
     case "direct": {

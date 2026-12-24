@@ -19,6 +19,9 @@ import { chromium, type Browser } from "playwright-core";
 import { chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { findProof, type SiteProof } from "./site-auth";
+import {
+  isJunkAddress, CURRENCY_SENTINELS, SHARED_INFRASTRUCTURE_SENTINELS,
+} from "./site-scanner";
 
 const BROWSER_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -60,6 +63,8 @@ export interface BrowserProbeResult {
   clicks: string[];
   /** POST bodies seen on proof-like endpoints (address correlation only). */
   requests: string[];
+  /** Contract addresses harvested from same-origin API responses (unverified). */
+  addresses: string[];
   /** Top-N ranked proof candidates, for diagnostics even when the best failed. */
   candidates?: string[];
   /** True when a captcha/Cloudflare challenge blocked the page. */
@@ -80,10 +85,13 @@ export async function probeInjectedSite(
     executablePath?: string;
     rpcUrl?: string;
     timeoutMs?: number;
+    /** Read-only contract discovery: never sign, even if the page asks. */
+    discoveryOnly?: boolean;
   } = {}
 ): Promise<BrowserProbeResult | null> {
   const exe = opts.executablePath ?? findBrowserExecutable();
   if (!exe) return null;
+  const discoveryOnly = opts.discoveryOnly === true;
   // Never sign or resolve against an assumed chain. The caller always knows the
   // selected chain; defaulting to 1 risks binding a login to the wrong network.
   const chainId = opts.chainId;
@@ -92,7 +100,7 @@ export async function probeInjectedSite(
       source: "(browser)",
       note: "probeInjectedSite requires an explicit chainId — refusing to default to chain 1",
       observed: [], connected: false, clickAttempted: false, clicks: [], requests: [],
-      error: "missing chainId",
+      addresses: [], error: "missing chainId",
     };
   }
   const key = chainKeyFromId(chainId);
@@ -102,7 +110,7 @@ export async function probeInjectedSite(
       source: "(browser)",
       note: `no configured RPC for chain ${chainId} — refusing to fall back to an Ethereum endpoint`,
       observed: [], connected: false, clickAttempted: false, clicks: [], requests: [],
-      error: `no RPC for chain ${chainId}`,
+      addresses: [], error: `no RPC for chain ${chainId}`,
     };
   }
   const deadline = Date.now() + (opts.timeoutMs ?? 30_000);
@@ -144,7 +152,7 @@ export async function probeInjectedSite(
     });
 
     await context.addInitScript(
-      ({ address, chainId: cid }) => {
+      ({ address, chainId: cid, discoveryOnly: readOnly }) => {
         const g: any = globalThis;
         const listeners: Record<string, Function[]> = {};
         let currentChain = cid;
@@ -163,6 +171,11 @@ export async function probeInjectedSite(
             listeners[ev] = (listeners[ev] ?? []).filter((f) => f !== fn);
           },
           request: async ({ method, params }: any = {}) => {
+            // Contract discovery needs no signature. Refuse sign requests even
+            // with a throwaway wallet so the page can never coerce one.
+            if (readOnly && /^(personal_sign|eth_sign|eth_signTypedData)/i.test(String(method ?? ""))) {
+              throw new Error("minter: signing is disabled during contract discovery");
+            }
             switch (method) {
               case "eth_requestAccounts":
               case "eth_accounts":
@@ -269,7 +282,7 @@ export async function probeInjectedSite(
           (listeners["chainChanged"] ?? []).forEach((fn) => fn(hexChain()));
         }, 50);
       },
-      { address: wallet.address, chainId }
+      { address: wallet.address, chainId, discoveryOnly }
     );
 
     const page = await context.newPage();
@@ -278,6 +291,7 @@ export async function probeInjectedSite(
     const bodies: { url: string; body: string }[] = [];
     const bodyTasks: Promise<void>[] = [];
     const interesting = /api|eligib|proof|allowlist|whitelist|merkle|claim|mint/i;
+    const pageOrigin = new URL(url).origin;
 
     page.on("request", (req) => {
       if (req.method() !== "POST" || !interesting.test(req.url())) return;
@@ -287,8 +301,16 @@ export async function probeInjectedSite(
       } catch {}
     });
     page.on("response", (res) => {
+      // Capture XHR/fetch bodies from this origin (plus keyword-matched API
+      // hosts) so hydration-only proof AND contract-address responses are seen.
+      // Capped; JSON-only parsing downstream keeps noise out.
       const u = res.url();
-      if (!interesting.test(u) || bodies.length >= 80) return;
+      const type = res.request().resourceType();
+      let sameOrigin = false;
+      try { sameOrigin = new URL(u).origin === pageOrigin; } catch {}
+      if (type !== "xhr" && type !== "fetch") return;
+      if (!sameOrigin && !interesting.test(u)) return;
+      if (bodies.length >= 100) return;
       bodyTasks.push(
         res.text().then((t) => {
           bodies.push({ url: u, body: t.slice(0, 1_000_000) });
@@ -326,11 +348,42 @@ export async function probeInjectedSite(
       rankedCache = hits;
       return hits;
     };
+    // Layer-2 contract discovery: addresses that only appear in post-hydration
+    // same-origin API responses. Reuse the static scanner's junk and sentinel
+    // filters; callers still verify on-chain before targeting anything.
+    const harvestAddresses = (): string[] => {
+      const score = new Map<string, { count: number; keyed: number }>();
+      const keyedRe = /"([A-Za-z_][A-Za-z0-9_]*)"\s*:\s*"(0x[a-fA-F0-9]{40})"/g;
+      for (const { url: u, body } of bodies) {
+        let origin = "";
+        try { origin = new URL(u).origin; } catch { continue; }
+        if (origin !== pageOrigin) continue;
+        const keyedKeys = new Map<string, string>();
+        for (const m of body.matchAll(keyedRe)) keyedKeys.set(m[2].toLowerCase(), m[1].toLowerCase());
+        for (const a of body.match(/0x[a-fA-F0-9]{40}/g) ?? []) {
+          const lower = a.toLowerCase();
+          if (isJunkAddress(lower) || CURRENCY_SENTINELS.has(lower) ||
+              SHARED_INFRASTRUCTURE_SENTINELS.has(lower)) continue;
+          const cur = score.get(lower) ?? { count: 0, keyed: 0 };
+          cur.count++;
+          const key = keyedKeys.get(lower) ?? "";
+          if (/contract|collection|nft|token|address|mint/.test(key)) cur.keyed++;
+          score.set(lower, cur);
+        }
+      }
+      return [...score.entries()]
+        .sort((a, b) =>
+          (b[1].keyed * 10 + b[1].count) - (a[1].keyed * 10 + a[1].count) ||
+          a[0].localeCompare(b[0]))
+        .slice(0, 12)
+        .map(([a]) => a);
+    };
     const strongProof = () => rankBodies().some((h) => (h.proof?.length ?? 0) > 0);
+    const hasSignal = () => discoveryOnly ? harvestAddresses().length > 0 : strongProof();
     const waitForHitOr = async (budgetMs: number): Promise<void> => {
       const until = Math.min(deadline, Date.now() + budgetMs);
       while (Date.now() < until) {
-        if (strongProof()) return;
+        if (hasSignal()) return;
         await page.waitForTimeout(150);
       }
     };
@@ -352,7 +405,7 @@ export async function probeInjectedSite(
         source: "(browser)",
         note: "blocked by a bot/captcha challenge — no proof could be harvested; supply --proof/--signature or use a non-challenged site route",
         observed: [], connected: false, clickAttempted: false, clicks: [], requests,
-        blocked: true,
+        addresses: [], blocked: true,
       };
     }
 
@@ -364,7 +417,7 @@ export async function probeInjectedSite(
       /connect|sign in|log in|login/i,
       /verify|check eligibility|check allowlist|eligibility|allowlist|whitelist|check access/i,
     ]) {
-      if (strongProof()) break;
+      if (hasSignal()) break;
       try {
         const control = page
           .locator('button, a, [role="button"]')
@@ -379,7 +432,7 @@ export async function probeInjectedSite(
         // A control that does not respond says nothing; continue the sequence.
       }
     }
-    if (!strongProof()) await waitForHitOr(4000);
+    if (!hasSignal()) await waitForHitOr(4000);
     await Promise.all(bodyTasks);
     for (const { url: u } of bodies) if (!observed.includes(u)) observed.push(u);
 
@@ -413,7 +466,8 @@ export async function probeInjectedSite(
         signature: best.signature,
         source: best.source,
         note: `injected-provider connect produced proof data from ${best.source}`,
-        observed, connected: true, clickAttempted: clicks.length > 0, clicks, requests, candidates,
+        observed, connected: true, clickAttempted: clicks.length > 0, clicks, requests,
+        addresses: harvestAddresses(), candidates,
       };
     }
 
@@ -422,13 +476,14 @@ export async function probeInjectedSite(
       note: observed.length
         ? `connected, observed ${observed.length} API response(s), no proof found`
         : "connected, but no proof-like API response was observed",
-      observed, connected: true, clickAttempted: clicks.length > 0, clicks, requests, candidates,
+      observed, connected: true, clickAttempted: clicks.length > 0, clicks, requests,
+      addresses: harvestAddresses(), candidates,
     };
   } catch (e: any) {
     return {
       source: "(browser)",
       note: `headless browser failed: ${e?.message ?? e}`,
-      observed: [], connected: false, clickAttempted: false, clicks: [], requests: [],
+      observed: [], connected: false, clickAttempted: false, clicks: [], requests: [], addresses: [],
       error: e?.message ?? String(e),
     };
   } finally {
