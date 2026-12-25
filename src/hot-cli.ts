@@ -28,6 +28,7 @@ import { readHotRowBatch } from "./hot-multicall";
 import { DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import { localPublicSnipe } from "./local-mint";
 import { fetchAbi, deriveMintCandidates } from "./abi-mint";
+import { planLogPages, fetchLogsWithRetry } from "./log-caps";
 import { loadEnvKeys, promptWalletPassphrase, selectFromLoaded, walletFilePath, type LoadedWallet } from "./wizard";
 
 const ZERO_TOPIC = "0x" + "0".repeat(64);
@@ -418,45 +419,41 @@ export async function scanChainRpc(
       chunks: 0,
     };
   }
-  const chunks = Math.ceil((to - from + 1) / CHUNK_BLOCKS);
+  const callLogs = (url: string, a: number, b: number, topics: (string | null)[]) =>
+    rpcCall<any[]>(url, "eth_getLogs", [
+      { fromBlock: `0x${a.toString(16)}`, toBlock: `0x${b.toString(16)}`, topics },
+    ], LOG_SCAN_TIMEOUT_MS);
+  const plan = await planLogPages({
+    urls, toBlock: to,
+    topics: mintTopics(LOG_SHAPES[0]),
+    witnessTopics: [ERC721_TRANSFER],
+    call: callLogs,
+  });
+  const chunkBlocks = plan.chunkBlocks ?? CHUNK_BLOCKS;
+  if (!plan.chunkBlocks) {
+    return { ok: false, candidates: [], detail: plan.detail, chunks: 0 };
+  }
+  const chunks = Math.ceil((to - from + 1) / chunkBlocks);
   if (chunks > MAX_CHUNKS) {
     return {
       ok: false,
       candidates: [],
       detail:
-        `window needs ${chunks} log pages (cap ${MAX_CHUNKS}) at ${rate.toFixed(2)} blocks/s ` +
-        `on ${chainKey} — refused rather than truncated; use a shorter window`,
+        `window needs ${chunks} pages of ${chunkBlocks} blocks (cap ${MAX_CHUNKS}) at ${rate.toFixed(2)} blocks/s ` +
+        `on ${chainKey} — refused rather than truncated; use a shorter window or an RPC with a higher ` +
+        `eth_getLogs range (${plan.detail})`,
       chunks,
     };
   }
   const raw: RawMintLog[] = [];
   const errors: string[] = [];
-  for (let start = from; start <= to; start += CHUNK_BLOCKS) {
-    const end = Math.min(to, start + CHUNK_BLOCKS - 1);
+  for (let start = from; start <= to; start += chunkBlocks) {
+    const end = Math.min(to, start + chunkBlocks - 1);
     const shape = LOG_SHAPES.find((s) => s.sig === ERC721_TRANSFER)!;
     const topics = mintTopics(shape);
-    let got: any[] | null = null;
-    let lastErr = "";
-    for (const url of urls) {
-      try {
-        const all = await rpcCall<any[]>(
-          url,
-          "eth_getLogs",
-          [
-            {
-              fromBlock: `0x${start.toString(16)}`,
-              toBlock: `0x${end.toString(16)}`,
-              topics,
-            },
-          ],
-          LOG_SCAN_TIMEOUT_MS
-        );
-        got = all;
-        break;
-      } catch (e: any) {
-        lastErr = e?.message ?? String(e);
-      }
-    }
+    const { logs: got, error: lastErr } = await fetchLogsWithRetry(
+      plan.urls, start, end, topics, callLogs
+    );
     if (!got) {
       errors.push(`blocks ${start}-${end}: ${lastErr || "no RPC answered"}`);
       continue;
@@ -474,30 +471,20 @@ export async function scanChainRpc(
   // ERC-1155 uses a different indexed position for `from`; scan those too.
   for (const shape of LOG_SHAPES.slice(1)) {
     const topics = mintTopics(shape);
-    for (let start = from; start <= to; start += CHUNK_BLOCKS) {
-      const end = Math.min(to, start + CHUNK_BLOCKS - 1);
-      for (const url of urls) {
-        try {
-          const all = await rpcCall<any[]>(url, "eth_getLogs", [
-            {
-              fromBlock: `0x${start.toString(16)}`,
-              toBlock: `0x${end.toString(16)}`,
-              topics,
-            },
-          ]);
-          for (const l of all) {
-            const bn = hexNum(l.blockNumber);
-            raw.push({
-              address: l.address ?? "",
-              topics: Array.isArray(l.topics) ? l.topics : [],
-              blockNumber: bn ?? 0,
-              shape: shape.label,
-            });
-          }
-          break;
-        } catch {
-          continue;
-        }
+    for (let start = from; start <= to; start += chunkBlocks) {
+      const end = Math.min(to, start + chunkBlocks - 1);
+      const { logs: all } = await fetchLogsWithRetry(
+        plan.urls, start, end, topics, callLogs
+      );
+      if (!all) continue;
+      for (const l of all) {
+        const bn = hexNum(l.blockNumber);
+        raw.push({
+          address: l.address ?? "",
+          topics: Array.isArray(l.topics) ? l.topics : [],
+          blockNumber: bn ?? 0,
+          shape: shape.label,
+        });
       }
     }
   }

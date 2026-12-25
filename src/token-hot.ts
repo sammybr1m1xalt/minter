@@ -27,6 +27,7 @@ import {
 } from "./site-scanner";
 import { getValidApiKey } from "./opensea-key";
 import { scanSwapVolume } from "./lp-swap-volume";
+import { planLogPages, fetchLogsWithRetry } from "./log-caps";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 
@@ -138,6 +139,26 @@ export async function rpcCall<T>(
   return j.result as T;
 }
 
+// Established stablecoins mint from the zero address every few blocks (they are
+// the biggest source of ERC-20 mint events on Ethereum) and are currencies, not
+// newly active token launches. Excluded from discovery ranking only — a user can
+// still --token-buy or --lp-inspect any of them directly. All addresses verified
+// live via symbol()/name() on their chain.
+const ROUTINE_MINT_CURRENCIES: ReadonlySet<string> = new Set([
+  // Ethereum
+  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", // USDC
+  "0xdac17f958d2ee523a2206206994597c13d831ec7", // USDT
+  "0xdc035d45d973e3ec169d2276ddab16f1e407384f", // USDS
+  "0x6b175474e89094c44da98b954eedeac495271d0f", // DAI
+  "0xc5f0f7b66764f6ec8c8dff7ba683102295e16409", // FDUSD
+  // BNB Chain
+  "0x55d398326f99059ff775485246999027b3197955", // USDT
+  "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", // USDC
+  "0xe9e7cea3dedca5984780bafc599bd69add087d56", // BUSD
+  // Base
+  "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", // USDC
+]);
+
 const addressOfTopic = (t: unknown): string | null =>
   typeof t === "string" && /^0x[0-9a-fA-F]{64}$/.test(t)
     ? `0x${t.slice(-40).toLowerCase()}` : null;
@@ -146,6 +167,7 @@ const cleanToken = (a: string | null): string | null => {
   if (!a) return null;
   const lower = a.toLowerCase();
   if (isJunkAddress(lower) || CURRENCY_SENTINELS.has(lower) ||
+      ROUTINE_MINT_CURRENCIES.has(lower) ||
       SHARED_INFRASTRUCTURE_SENTINELS.has(lower)) return null;
   return lower;
 };
@@ -163,6 +185,7 @@ export interface TokenScanResult {
   candidates: TokenCandidate[];
   detail: string;
   chunks: number;
+  pageBlocks: number;
 }
 
 /** Scan one chain's RPCs for ERC-20 mints and newly created liquidity pools. */
@@ -171,13 +194,29 @@ export async function scanTokenChain(
 ): Promise<TokenScanResult> {
   const { from, to, rate, timestampsKnown } = await deriveBlockRange(urls, windowSec);
   if (!timestampsKnown) {
-    return { ok: false, candidates: [], detail: "UNKNOWN — no RPC returned usable block timestamps", chunks: 0 };
+    return { ok: false, candidates: [], detail: "UNKNOWN — no RPC returned usable block timestamps", chunks: 0, pageBlocks: 0 };
   }
-  const chunks = Math.ceil((to - from + 1) / CHUNK_BLOCKS);
+  const callLogs = (url: string, a: number, b: number, topics: (string | null)[]) =>
+    rpcCall<any[]>(url, "eth_getLogs", [{
+      fromBlock: `0x${a.toString(16)}`,
+      toBlock: `0x${b.toString(16)}`,
+      topics,
+    }], LOG_TIMEOUT_MS);
+  const plan = await planLogPages({
+    urls, toBlock: to,
+    topics: [ERC20_TRANSFER, ZERO_TOPIC, null],
+    witnessTopics: [ERC20_TRANSFER],
+    call: callLogs,
+  });
+  const chunkBlocks = plan.chunkBlocks ?? CHUNK_BLOCKS;
+  if (!plan.chunkBlocks) {
+    return { ok: false, candidates: [], chunks: 0, pageBlocks: 0, detail: plan.detail };
+  }
+  const chunks = Math.ceil((to - from + 1) / chunkBlocks);
   if (chunks > MAX_CHUNKS) {
     return {
-      ok: false, candidates: [], chunks,
-      detail: `window needs ${chunks} log pages (cap ${MAX_CHUNKS}) at ${rate.toFixed(2)} blocks/s — use a shorter window`,
+      ok: false, candidates: [], chunks, pageBlocks: chunkBlocks,
+      detail: `window needs ${chunks} pages of ${chunkBlocks} blocks (cap ${MAX_CHUNKS}) at ${rate.toFixed(2)} blocks/s on ${chainKey} — refused rather than truncated; use a shorter window or an RPC with a higher eth_getLogs range (${plan.detail})`,
     };
   }
   const byAddr = new Map<string, TokenCandidate>();
@@ -196,25 +235,14 @@ export async function scanTokenChain(
     { sig: POOL_CREATED, topics: [POOL_CREATED, null, null, null] },
   ];
   const errors: string[] = [];
-  for (let start = from; start <= to; start += CHUNK_BLOCKS) {
-    const end = Math.min(to, start + CHUNK_BLOCKS - 1);
+  for (let start = from; start <= to; start += chunkBlocks) {
+    const end = Math.min(to, start + chunkBlocks - 1);
     for (const shape of shapes) {
-      let logs: any[] | null = null;
-      let lastErr = "no RPC answered";
-      for (const url of urls) {
-        try {
-          logs = await rpcCall<any[]>(url, "eth_getLogs", [{
-            fromBlock: `0x${start.toString(16)}`,
-            toBlock: `0x${end.toString(16)}`,
-            topics: shape.topics,
-          }], LOG_TIMEOUT_MS);
-          break;
-        } catch (e: any) {
-          lastErr = e?.message ?? String(e);
-        }
-      }
+      const { logs, error } = await fetchLogsWithRetry(
+        plan.urls, start, end, shape.topics, callLogs
+      );
       if (!logs) {
-        errors.push(`blocks ${start}-${end} ${shape.sig.slice(0, 10)}: ${lastErr}`);
+        errors.push(`blocks ${start}-${end} ${shape.sig.slice(0, 10)}: ${error}`);
         continue;
       }
       for (const l of logs) {
@@ -256,7 +284,8 @@ export async function scanTokenChain(
     ok: true,
     candidates,
     chunks,
-    detail: errors.length ? `partial scan — ${errors.length} log page(s) failed` : "ok",
+    pageBlocks: chunkBlocks,
+    detail: errors.length ? `${errors.length} log page(s) failed (${plan.detail})` : "ok",
   };
 }
 
@@ -551,13 +580,17 @@ export async function runTokenHotCli(args: string[]): Promise<number> {
         continue;
       }
       if (!result.candidates.length) {
-        console.log(chalk.yellow(`\n${chain.key} / ${window}: no ERC-20 activity found (scan ok, ${result.chunks} pages).`));
+        console.log(chalk.yellow(
+          `\n${chain.key} / ${window}: no ERC-20 activity found (scan ok, ` +
+          `${result.chunks} pages × ${result.pageBlocks} blocks).`
+        ));
         continue;
       }
       if (result.detail !== "ok") {
         console.log(chalk.yellow(`\n${chain.key} / ${window}: partial scan — ${result.detail}`));
       }
-      console.log(chalk.bold.white(`\n${chain.key} — ${window} — top ${opts.top} by distinct buyers`));
+      console.log(chalk.bold.white(`\n${chain.key} — ${window} — top ${opts.top} by distinct buyers ` +
+        chalk.gray(`(${result.chunks} × ${result.pageBlocks}-block pages)`)));
       console.log(
         chalk.gray(
           "  #  token                                    sym    name                  buyers  xfers  decimals  flags"
