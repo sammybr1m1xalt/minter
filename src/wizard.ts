@@ -32,9 +32,8 @@ import { parseNftLink } from "./nft-link";
 import { resolveSlug, resolveContractToSlug, isSlug } from "./slug-resolver";
 import {
   isBenignProbeError,
-  maskRpc,
   planRpcs,
-  privateRpcsFromEnv,
+  promptRpc,
   resolveRpcsForChain,
 } from "./rpc-resolver";
 import { parseRpcEndpoints } from "./rpc-blast";
@@ -93,6 +92,7 @@ import { ScatterCollection, getScatterCollection } from "./scatter";
 import { getMintMechanisms } from "./seadrop-public";
 import { verifyContract } from "./contract-verify";
 import { classifyContract, buildClassification, formatClassification } from "./classify";
+import { runTokenWizard } from "./token-wizard";
 import { simulateTx, classifyRevert, type SimulateResult } from "./simulate";
 import { formatRemaining, formatLocalTime } from "./time-format";
 import { blastToAll, waitForReceipt, type RpcEndpoint } from "./rpc-blast";
@@ -174,6 +174,10 @@ export interface WizardOptions {
   watchPhase?: number | null;
   /** Grace window for a scheduled selector, in ms. */
   atGraceMs?: number;
+  /** Operation domain chosen at step 2b: NFT mint (default) or fungible token. */
+  mode?: "nft" | "token";
+  /** Optional RPC override forwarded to the token branch. */
+  rpc?: string[];
 }
 
 export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promise<void> {
@@ -243,6 +247,27 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   rememberChain(chainKey);
   console.log(chalk.gray(`  CHAIN=${chainKey} saved to .env`));
   let chainProfile = resolveChain(chainKey)!;
+
+  // ── 2b. Operation domain: NFTs vs fungible tokens ──────────────────────
+  // Asked right after the chain so the correct handlers are called before
+  // anything NFT-specific (quantity, target, phases, mint) is prompted.
+  const domain = opts.mode ?? (await askChoice<"nft" | "token">(
+    "What are you operating on?",
+    [
+      { label: "NFT mint", value: "nft", hint: "drops, allowlists, SeaDrop / custom mint sites" },
+      { label: "Fungible token (ERC-20 / BEP-20)", value: "token", hint: "swap, LP inspect/create, sweep, classify" },
+    ],
+    0
+  ));
+  log.field("operation_domain", domain);
+  if (domain === "token") {
+    const outcome = await runTokenWizard(log, chainProfile, { rpc: opts.rpc });
+    if (outcome === "done") {
+      closePrompts();
+      return;
+    }
+    console.log(chalk.gray("  Continuing with NFT minting…"));
+  }
 
   // ── 3. Quantity ───────────────────────────────────────────────────────
   let quantity = opts.quantity ?? (await promptQuantity(walletKeys.length));
@@ -2755,19 +2780,6 @@ async function promptTarget(
       simulateLogin,
     };
   }
-}
-
-async function promptRpc(chainProfile: ChainProfile): Promise<string[]> {
-  const envUrls = privateRpcsFromEnv(chainProfile.key);
-  if (envUrls.length > 0) {
-    console.log(chalk.gray(`  Using ${envUrls.length} endpoint(s) from .env (RPC_URL_${chainProfile.key.toUpperCase()}):`));
-    for (const u of envUrls) console.log(chalk.gray(`    ${maskRpc(u)}`));
-    return envUrls;
-  }
-
-  // No .env RPCs — use the public endpoints from chains.ts, silently.
-  console.log(chalk.gray(`  No .env RPC configured for ${chainProfile.name} — using public endpoints.`));
-  return chainProfile.rpc.public;
 }
 
 function printBanner(): void {

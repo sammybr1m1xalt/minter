@@ -172,6 +172,7 @@ neither loses your keys nor scatters logs:
 |---|---|
 | **1. Private keys** | Paste one per line, hidden as you type. Blank line to finish. Each key is confirmed back to you by its wallet address, so you can check you pasted the right one. |
 | **2. Chain** | Ethereum, Base, Robinhood Chain, Arc, Soneium, Ink, Longyu or BNB Chain. |
+| **2b. NFT vs token** | Asks whether this run is about **NFT mints** or **fungible tokens (ERC-20 / BEP-20)** so the right handlers are called. Token mode runs a sub-menu over `--tokens-hot`, `--volume-sweep`, `--classify`, `--lp-inspect`, `--token-buy` and `--lp-create` (broadcast paths always `--dry-run` first); NFT mode continues to step 3. `--mode nft\|token` skips the question. |
 | **3. Quantity** | How many NFTs **per wallet**. Checked against the phase's real cap at step 11b. |
 | **4. NFT link** | An OpenSea / Scatter / Zora / Manifold link, a collection slug, a raw `0x` contract address, or a **custom mint site URL**. Chain aliases work too: `0xabc… on base`, `slug on arc`, `0xabc… on bnb`, `slug bsc`, `slug eth`. A contract address or item link always works with no API key. A site URL is scanned to a verified contract and then offers a choice: probe it directly, or simulate a web login for an allowlist proof. |
 | **4b. Custom-site login** | Only for a site URL. Read-only probe reports `siwe` / `injected-only` / `walletconnect` / `unknown`. Choosing *simulate web login* (or `--site-auth` / `--site-browser`) fetches an allowlist proof before selector probing. A bare contract can be given a site URL later, when a gated selector is picked. |
@@ -248,7 +249,8 @@ target. Aliases are in parentheses; `npm start -- --help` prints the short list.
 | `--quantity <n>` (`-q`, `--amount`) | integer `1..10000`, default `1` | wizard, `--fcfs`, `--mints` | NFTs per wallet. `--mints` also accepts `1:2,3:4` to set a quantity per **table rank** (unlisted ranks stay at 1). Checked against `walletLimit()` / `allowlistLimit()` / `mintedBy()` **before** any `--at` or `--watch-phase` wait. |
 | `--max-price <price>` (`-p`, `--maxprice`) | ETH decimal, `free`, `any` (`none` / `unlimited`), `0.05/unit`, `0.05total`; default no cap | wizard, `--fcfs` | Refuse a mint above the cap. A plain number is per NFT; `/unit` states that explicitly and `total` caps the whole mint. |
 | `--chain <key>` (`--chains` in `--hot`) | `ethereum`, `base`, `robinhood`, `arc`, `soneium`, `ink`, `longyu`, `bnb` (`bsc` alias) | every command | Chain to mint or read on. `--hot` additionally accepts comma-separated, space-separated and repeated keys plus `all`; aliases collapse to one scan each. |
-| `--rpc <url>` | repeatable | `--mints`, `--hot`, `--reveal-scan`, `--snipe` | Add an endpoint, overriding `.env` and the public fallbacks. Every endpoint is chain-id checked; ones on the wrong chain are dropped, not blasted at. |
+| `--mode <nft\|token>` | `nft` (default flow) or `token` | wizard | Answer to step 2b, skipping the prompt: `nft` continues to quantity/target/mint, `token` enters the fungible-token handler menu. |
+| `--rpc <url>` | repeatable | `--mints`, `--hot`, `--reveal-scan`, `--snipe`, wizard token branch | Add an endpoint, overriding `.env` and the public fallbacks. Every endpoint is chain-id checked; ones on the wrong chain are dropped, not blasted at. |
 
 #### Target, site and off-chain mint data
 
@@ -309,6 +311,9 @@ npm start -- --mints 0xabc… --site https://example.com/mint/ \
 
 # Per-rank quantities: rank 1 mints 1, rank 3 mints 4
 npm start -- --mints 0xabc… --select 1,3 --quantity 1:1,3:4 --yes
+
+# Interactive wizard in fungible-token mode (or omit --mode to be asked at step 2b)
+npm start -- --mode token --chain bnb
 
 # Hot: two chains, numbered targets 1 and 3, two senders, RBF
 npm start -- --hot --window 15m --chain bnb,ethereum --target 1,3 \

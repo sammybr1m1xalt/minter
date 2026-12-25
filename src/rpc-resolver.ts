@@ -11,7 +11,9 @@
 // Chain confirmation happens inline: planRpcs() probes every endpoint for
 // eth_chainId and drops any that report a different network.
 
-import { resolveChain } from "./chains";
+import chalk from "chalk";
+import { resolveChain, type ChainProfile } from "./chains";
+import { maskRpc } from "./logger";
 
 interface ResolvedRpcs {
   urls: string[];
@@ -83,6 +85,22 @@ export function resolveRpcsForChain(chainKey: string, manual: string[] = []): Re
     urls: dedupe(profile.rpc.public),
     source: "public endpoints only — too slow for a contested FCFS",
   };
+}
+
+/**
+ * Resolve the endpoints the wizard uses for a chain: private RPC_URL_<CHAIN>
+ * when configured, otherwise the chain's public endpoints. Shared by the NFT
+ * and token branches so both see the same RPCs.
+ */
+export async function promptRpc(chainProfile: ChainProfile): Promise<string[]> {
+  const envUrls = privateRpcsFromEnv(chainProfile.key);
+  if (envUrls.length > 0) {
+    console.log(chalk.gray(`  Using ${envUrls.length} endpoint(s) from .env (RPC_URL_${chainProfile.key.toUpperCase()}):`));
+    for (const u of envUrls) console.log(chalk.gray(`    ${maskRpc(u)}`));
+    return envUrls;
+  }
+  console.log(chalk.gray(`  No .env RPC configured for ${chainProfile.name} — using public endpoints.`));
+  return chainProfile.rpc.public;
 }
 
 // Hide the key segment so a shoulder-surf or screenshot doesn't leak it.

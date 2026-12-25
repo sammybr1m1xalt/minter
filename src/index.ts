@@ -95,7 +95,7 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   npm start -- --mints <contract>   report all mint selectors; target several serially (--quantity, --at, --watch-phase; gated selectors schedule inline)\n  npm start -- --snipe [target]      rarity + listing prices, then ask which to buy\n  npm start -- --drop-uri [--blocks n]  read SeaDrop DropURIUpdated event history\n  npm start -- --logger [file]      read a run log as a digest (newest, or - for stdin)
   npm start -- --confirm <tx…>      ask the chain whether a transaction landed
   npm start -- --confirm --last     … using the newest run log's transactions\n  npm start -- wallet <cmd>        status | encrypt | decrypt the wallet file
-  npm start -- --wallet <cmd>      same, dashed\n  npm start -- --help                show this message\n\nTarget\n  An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a contract\n  address. Chain aliases work: "0xabc… on base", "slug on arc", "slug eth".\n\nOptions\n  --at <time>           ISO 8601, unix seconds/ms, "in 5m", "30s", or "HH:MM"\n                        (HH:MM is read in this machine's local timezone)\n  --when-open           poll the chain and fire the moment the stage opens\n  --rbf                 enable replace-by-fee: re-sign at a higher tip if the\n                        mint has no receipt after 2.5s (asked if omitted)\n  --max-price <price>   max total price in ETH, "free", "0.05/unit", "0.05total",\n                        or "any" (no cap)\n  --wallets <spec>      all | N | 1,3,4  (1-based; an invalid spec is refused)\n  --chain <key>         ${SUPPORTED_CHAINS}\n  --quantity <n>        NFTs per wallet (default 1)\n  --token-id <n>        hold the fire until the minted supply puts the mint on\n                        this token id (a POSITION target; needs the id -> artwork\n                        mapping from --reveal-scan)\n  --site-auth         probe a custom mint site for a SIWE login / allowlist proof\n                        (asked interactively if omitted)\n  --site <url>       custom site URL when the target is a bare contract\n  --site-browser     fallback: drive an injected wallet in headless Chrome\n                        (needs an installed Chrome/Chromium; never downloads)\n  --proof <hex,...>   merkle proof for --mints (bytes32 values, never fabricated)\n  --signature <hex>   mint signature for --mints and the wizard's selector path\n  --watch-phase <n>  wait for phase() to reach n (wizard selector path / --mints)\n  --at-grace <ms>    retry window for a scheduled mint (default 120000)
+  npm start -- --wallet <cmd>      same, dashed\n  npm start -- --help                show this message\n\nTarget\n  An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a contract\n  address. Chain aliases work: "0xabc… on base", "slug on arc", "slug eth".\n\nOptions\n  --at <time>           ISO 8601, unix seconds/ms, "in 5m", "30s", or "HH:MM"\n                        (HH:MM is read in this machine's local timezone)\n  --when-open           poll the chain and fire the moment the stage opens\n  --rbf                 enable replace-by-fee: re-sign at a higher tip if the\n                        mint has no receipt after 2.5s (asked if omitted)\n  --max-price <price>   max total price in ETH, "free", "0.05/unit", "0.05total",\n                        or "any" (no cap)\n  --wallets <spec>      all | N | 1,3,4  (1-based; an invalid spec is refused)\n  --chain <key>         ${SUPPORTED_CHAINS}\n  --mode <nft|token>    operation domain asked after chain in the wizard (default: ask)\n  --rpc <url>           repeatable endpoint override for the wizard's token branch\n  --quantity <n>        NFTs per wallet (default 1)\n  --token-id <n>        hold the fire until the minted supply puts the mint on\n                        this token id (a POSITION target; needs the id -> artwork\n                        mapping from --reveal-scan)\n  --site-auth         probe a custom mint site for a SIWE login / allowlist proof\n                        (asked interactively if omitted)\n  --site <url>       custom site URL when the target is a bare contract\n  --site-browser     fallback: drive an injected wallet in headless Chrome\n                        (needs an installed Chrome/Chromium; never downloads)\n  --proof <hex,...>   merkle proof for --mints (bytes32 values, never fabricated)\n  --signature <hex>   mint signature for --mints and the wizard's selector path\n  --watch-phase <n>  wait for phase() to reach n (wizard selector path / --mints)\n  --at-grace <ms>    retry window for a scheduled mint (default 120000)
   --slippage-bps <n> max swap slippage for --token-buy (default 50 = 0.5%)
   --min-out <raw>    minimum token base units for --token-buy (checked against calldata)
   --dry-run          simulate --token-buy and print the quote without signing
@@ -138,6 +138,9 @@ interface CliFlags {
   signature: string | null;
   watchPhase: number | null;
   atGraceMs: number;
+  /** Operation domain at wizard step 2b (nft | token); asked when omitted. */
+  mode: "nft" | "token" | null;
+  rpc: string[];
   rest: string[];
 }
 
@@ -158,6 +161,7 @@ function parseFlags(argv: string[]): CliFlags {
     site: null,
     siteBrowser: false,
     proof: null, signature: null, watchPhase: null, atGraceMs: 120_000,
+    mode: null, rpc: [],
     rest: [],
   };
 
@@ -182,6 +186,12 @@ function parseFlags(argv: string[]): CliFlags {
     else if (a === "--eligibility") out.eligibility = value(a, argv[++i]);
     else if (a === "--at") out.at = value(a, argv[++i]);
     else if (a === "--when-open" || a === "--open") out.whenOpen = true;
+    else if (a === "--mode") {
+      const m = value(a, argv[++i]).toLowerCase();
+      if (m !== "nft" && m !== "token") throw new Error("--mode must be nft or token.");
+      out.mode = m;
+    }
+    else if (a === "--rpc") out.rpc.push(value(a, argv[++i]));
     else if (a === "--rbf") out.rbf = true;
     else if (a === "--site-auth") out.siteAuth = true;
     else if (a === "--site") out.site = value(a, argv[++i]);
@@ -643,6 +653,8 @@ async function main(): Promise<void> {
       signature: flags.signature,
       watchPhase: flags.watchPhase,
       atGraceMs: flags.atGraceMs,
+      mode: flags.mode ?? undefined,
+      rpc: flags.rpc,
       target: flags.rest.length > 0 ? flags.rest.join(" ") : null,
     });
     log.info("Wizard completed successfully");
