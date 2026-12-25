@@ -92,6 +92,7 @@ import {
 import { ScatterCollection, getScatterCollection } from "./scatter";
 import { getMintMechanisms } from "./seadrop-public";
 import { verifyContract } from "./contract-verify";
+import { classifyContract, buildClassification, formatClassification } from "./classify";
 import { simulateTx, classifyRevert, type SimulateResult } from "./simulate";
 import { formatRemaining, formatLocalTime } from "./time-format";
 import { blastToAll, waitForReceipt, type RpcEndpoint } from "./rpc-blast";
@@ -495,6 +496,13 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
     // The selector query stays LAST — it is the expensive probe and should only
     // run when no platform has claimed the contract.
     if (!isSlug(nftInput)) {
+      // Classify first so a pasted ERC-20/BEP-20, EOA or callable script is
+      // named plainly before any mint flow is attempted.
+      const tagsReads = await classifyContract(nftInput, chainProfile, rpcUrls);
+      const tagsVerdict = buildClassification(tagsReads);
+      for (const line of formatClassification(tagsReads, tagsVerdict)) console.log(line);
+      log.field("contract_family", tagsVerdict.family);
+      log.field("contract_tags", tagsVerdict.tags.join(","));
       const verification = await verifyContract(nftInput, chainProfile.chainId);
       if (!verification.isContract) {
         console.log(

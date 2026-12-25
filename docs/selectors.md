@@ -24,6 +24,36 @@ candidate and its evidence rather than have one chosen for you. Once a site is
 used as a target, the wizard also offers to probe it for a wallet login and an
 allowlist proof — see [Allowlist data and custom-site login](#allowlist-data-and-custom-site-login).
 
+## Contract classification (`--classify`)
+
+```bash
+npm start -- --classify 0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48 --chain ethereum
+npm start -- --classify 0xabc… on bnb
+```
+
+**Read-only** — no wallet loaded, nothing signed. The same classifier now runs at
+wizard step 6 before any mint flow, so a pasted fungible token, EOA or callable
+script is named plainly instead of failing deep inside a mint probe.
+
+Two tag families are reported explicitly:
+
+| Family | Tags | How determined |
+|---|---|---|
+| **Fungible** | `ERC-20` everywhere; on `bnb` also `BEP-20`, `B20`, `BNB20`, `BSC20`; `ERC-5679-ERC20` if declared | ERC-165 `supportsInterface(0x36372b07)` = **confirmed**; otherwise `decimals()` + `balanceOf(address)` + `totalSupply()` = **inferred** |
+| **NFT** | `ERC-721`, `ERC-1155`, `ERC-165`, `ERC-5679-ERC721` / `ERC-5679-ERC1155` | ERC-165 interface IDs = **confirmed**; otherwise `ownerOf(uint256)`, `balanceOf(address,uint256)`, `tokenURI`/`uri` = **inferred** |
+
+`B20` / `BNB20` / `BSC20` are informal names for BEP-20 (the ERC-20-shaped
+standard on BNB Chain) — **not** separate on-chain standards. Other tags: `EOA`,
+`EIP-7702 delegated EOA`, `EIP-1967 proxy`, `callable (non-standard)`,
+`notice:owner-privileges` and `warn:*` capability selectors.
+
+Routing suggestions follow the tags: fungible → `--token-buy`,
+`--volume-sweep`, `--lp-inspect`; NFT → `--mints` / wizard; non-standard
+contract → list of detected mutating selectors with the warning that bytecode
+presence is an observation, not an ABI or a safety verdict. A contract answering
+both fungible and NFT interfaces is flagged as `both` so it can be verified
+before any transaction.
+
 ## All mint selectors (`--mints`)
 
     minter --mints <contract|link|site-url> [--chain key] [--select N,M|N-M|all]
