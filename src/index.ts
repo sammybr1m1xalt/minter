@@ -87,7 +87,7 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
                                 --wallets 1,2 --rbf picks senders and bumps a stalled mint
   npm start -- --tokens-hot [--window 15m]   rank ERC-20s by distinct buyers + pool creation (read-only)
   npm start -- --token-buy <erc20> --amount <eth> --chain <key>   swap via OpenSea, simulated first
-  npm start -- --lp-inspect <pool> --chain <key>  read-only pool depth, fees, IL and break-even turnover
+  npm start -- --lp-inspect <pool|token> --chain <key>   pool depth, fees, IL, break-even turnover (token CA auto-finds its pools)
   npm start -- --lp-create <erc20> --chain <key> --initial-price <n> --amount0 <n> --dry-run
                                  create the first v2/v3 pool (you set the initial price)
   npm start -- --volume-sweep [--chain ethereum]   rank high-volume ERC-20s with thin liquidity vs mcap
@@ -105,7 +105,7 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
                      liquidity, 1h volume and OpenSea verification gates
   --max-candle-drop <pct>  refuse if the last 1m candle dropped more than this
   --auto-sell        after the buy receipt, swap the received tokens back to native
-                     (--target-roi <pct> / --allow-loss; opt-in only)\n  --lp-inspect <pool> --chain <key>   v2/v3 pool depth, fees, IL and break-even turnover\n                     (--window 15m|1h|4h|24h, --position-usd <n>, --price-move <pct>)
+                     (--target-roi <pct> / --allow-loss; opt-in only)\n  --lp-inspect <pool|token> --chain <key>   v2/v3 pool depth, fees, IL and break-even turnover\n                     (a token CA discovers its pools via verified factories; --window 15m|1h|4h|24h,\n                      --position-usd <n>, --price-move <pct>, --scan-blocks <n>, --top <1..10>)
   --lp-create <erc20> --chain <key>   seed the first v2/v3 pool for an LP-less token
                      (--initial-price <n>, --amount0/--amount1, --fee <pct> for v3, --dex,
                       --factory/--npm/--router for unverified chains, --dry-run, --yes, --rbf)

@@ -143,7 +143,7 @@ export function buildClassification(r: ClassificationReads): Classification {
     routing.push(
       `npm start -- --token-buy ${address} --chain ${chain} --amount <native> --dry-run`,
       `npm start -- --volume-sweep --tokens ${address} --chain ${chain}`,
-      `npm start -- --lp-inspect <pool> --chain ${chain}  (find a pool first)`
+      `npm start -- --lp-inspect ${address} --chain ${chain}  (auto-finds its pools)`
     );
   }
   if (nft) {

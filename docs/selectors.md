@@ -48,7 +48,7 @@ standard on BNB Chain) — **not** separate on-chain standards. Other tags: `EOA
 `notice:owner-privileges` and `warn:*` capability selectors.
 
 Routing suggestions follow the tags: fungible → `--token-buy`,
-`--volume-sweep`, `--lp-inspect`; NFT → `--mints` / wizard; non-standard
+`--volume-sweep`, `--lp-inspect <token CA>` (auto-finds its pools); NFT → `--mints` / wizard; non-standard
 contract → list of detected mutating selectors with the warning that bytecode
 presence is an observation, not an ABI or a safety verdict. A contract answering
 both fungible and NFT interfaces is flagged as `both` so it can be verified

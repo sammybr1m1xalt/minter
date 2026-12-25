@@ -21,7 +21,8 @@ import chalk from "chalk";
 import { AbiCoder, id, Interface } from "ethers";
 import { resolveChain, type ChainProfile } from "./chains";
 import { deriveBlockRange } from "./hot-cli";
-import { MULTICALL3 } from "./hot-multicall";
+import { mcAggregate, type CallSpec } from "./lp-multicall";
+import { findTokenPools } from "./lp-find";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { rpcCall, CAPABILITY_SELECTORS } from "./token-hot";
 import { fetchTokenUsdPrice } from "./token-profit";
@@ -34,9 +35,6 @@ const WINDOW_SECONDS: Record<string, number> = {
   "15m": 900, "1h": 3600, "4h": 14400, "24h": 86400,
 };
 const WINDOW_LIST = Object.keys(WINDOW_SECONDS).join(", ");
-const MC = new Interface([
-  "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)",
-]);
 const POOL = new Interface([
   "function token0() view returns (address)",
   "function token1() view returns (address)",
@@ -84,11 +82,16 @@ export interface LpInspectArgs {
   window: string;
   positionUsd: number | null;
   priceMovePct: number;
+  /** When target is a token CA: how many recent blocks to scan for creation logs. */
+  scanBlocks: number;
+  /** When target is a token CA: how many discovered pools to inspect, top depth first. */
+  top: number;
 }
 
 export function parseLpInspectArgs(argv: string[]): LpInspectArgs {
   const out: LpInspectArgs = {
     target: "", chain: null, rpc: [], window: "1h", positionUsd: null, priceMovePct: 20,
+    scanBlocks: 50_000, top: 3,
   };
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -103,6 +106,17 @@ export function parseLpInspectArgs(argv: string[]): LpInspectArgs {
     if (a === "--chain") out.chain = value(a);
     else if (a === "--rpc") out.rpc.push(value(a));
     else if (a === "--window") out.window = value(a).toLowerCase();
+    else if (a === "--scan-blocks") {
+      const n = Number(value(a));
+      if (!Number.isInteger(n) || n < 1000 || n > 2_000_000) {
+        throw new Error("--scan-blocks must be 1000..2000000.");
+      }
+      out.scanBlocks = n;
+    } else if (a === "--top") {
+      const n = Number(value(a));
+      if (!Number.isInteger(n) || n < 1 || n > 10) throw new Error("--top must be 1..10.");
+      out.top = n;
+    }
     else if (a === "--position-usd") {
       const n = Number(value(a));
       if (!Number.isFinite(n) || n <= 0) throw new Error("--position-usd must be positive.");
@@ -123,106 +137,16 @@ export function parseLpInspectArgs(argv: string[]): LpInspectArgs {
   }
   out.target = positional[0] ?? "";
   if (!/^0x[0-9a-fA-F]{40}$/.test(out.target)) {
-    throw new Error("--lp-inspect requires a pool contract address (0x + 40 hex).");
+    throw new Error("--lp-inspect requires a pool or ERC-20 contract address (0x + 40 hex).");
   }
   if (!(out.window in WINDOW_SECONDS)) {
     throw new Error(`Unknown --window "${out.window}". Use ${WINDOW_LIST}.`);
   }
   out.chain ??= process.env.CHAIN?.trim().toLowerCase() || null;
   if (!out.chain) {
-    throw new Error("--lp-inspect requires an explicit --chain <key> (or \"<pool> on <chain>\"); never guessed.");
+    throw new Error("--lp-inspect requires an explicit --chain <key> (or \"<address> on <chain>\"); never guessed.");
   }
   return out;
-}
-
-const hexNum = (h: unknown): number | null => {
-  if (typeof h !== "string" || !/^0x[0-9a-f]+$/i.test(h)) return null;
-  const n = Number(BigInt(h));
-  return Number.isSafeInteger(n) ? n : null;
-};
-
-const sleep = (ms: number): Promise<null> =>
-  new Promise((r) => setTimeout(() => r(null), ms));
-
-interface CallSpec {
-  key: string;
-  to: string;
-  iface: Interface;
-  fn: string;
-  args?: unknown[];
-}
-
-interface Aggregated {
-  reads: Record<string, any[]>;
-  coverage: string;
-  disagreement: boolean;
-}
-
-async function mcAggregate(
-  urls: string[], specs: CallSpec[], timeoutMs: number
-): Promise<Aggregated> {
-  const calls = specs.map((s) => ({
-    target: s.to, allowFailure: true, callData: s.iface.encodeFunctionData(s.fn, s.args ?? []),
-  }));
-  const payload = [
-    { jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: MULTICALL3, data: MC.encodeFunctionData("aggregate3", [calls]) }, "latest"] },
-    { jsonrpc: "2.0", id: 2, method: "eth_blockNumber", params: [] },
-  ];
-  const attempts = urls.map(async (url) => {
-    try {
-      const res = await fetch(
-        url.startsWith("wss://") ? `https://${url.slice(5)}`
-          : url.startsWith("ws://") ? `http://${url.slice(4)}` : url,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(timeoutMs),
-        }
-      );
-      if (!res.ok) return null;
-      const body: any = await res.json();
-      if (!Array.isArray(body)) return null;
-      const call = body.find((r: any) => r.id === 1);
-      const head = body.find((r: any) => r.id === 2);
-      if (!call?.result || typeof call.result !== "string") return null;
-      return { raw: call.result, block: hexNum(head?.result), url };
-    } catch {
-      return null;
-    }
-  });
-  const timeout = new Promise<null>((r) => setTimeout(() => r(null), timeoutMs));
-  if (typeof (timeout as any).unref === "function") (timeout as any).unref?.();
-  // `attempts` are tracked via .allSettled below so a rejected endpoint never
-  // becomes an unhandled rejection once race() has already settled.
-  attempts.forEach((p) => p.catch(() => null));
-  const first = await Promise.race([
-    ...attempts.map((p) => p.then((v) => v || new Promise<never>(() => {}))),
-    timeout,
-  ]);
-  if (!first) return { reads: {}, coverage: `0/${urls.length} answered`, disagreement: false };
-  await sleep(350); // short grace so slower endpoints can be compared
-  const answers = (await Promise.all(attempts)).filter((a): a is { raw: string; block: number | null; url: string } => a != null);
-  answers.sort((a, b) => (b.block ?? -1) - (a.block ?? -1));
-  let out: any[];
-  try {
-    out = MC.decodeFunctionResult("aggregate3", answers[0].raw)?.[0];
-  } catch {
-    return { reads: {}, coverage: `${answers.length}/${urls.length} answered`, disagreement: true };
-  }
-  const reads: Record<string, any[]> = {};
-  specs.forEach((s, i) => {
-    try {
-      if (out[i]?.success && typeof out[i].returnData === "string") {
-        reads[s.key] = s.iface.decodeFunctionResult(s.fn, out[i].returnData) as any[];
-      }
-    } catch { /* allowFailure: one missing getter must not lose the others */ }
-  });
-  return {
-    reads,
-    coverage: `${answers.length}/${urls.length} answered`,
-    disagreement: new Set(answers.map((a) => a.raw)).size > 1,
-  };
 }
 
 async function capabilityFlags(code: string, owner: string | null): Promise<string[]> {
@@ -308,28 +232,12 @@ const pct = (n: number | null, digits = 2): string =>
 const compact = (n: number | null, digits = 6): string =>
   n == null ? "unknown" : Number(n.toPrecision(digits)).toString();
 
-export async function runLpInspectCli(args: string[]): Promise<number> {
-  let opts: LpInspectArgs;
-  try {
-    opts = parseLpInspectArgs(args);
-  } catch (e: any) {
-    console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`));
-    return 2;
-  }
-  const chain: ChainProfile | undefined = resolveChain(opts.chain);
-  if (!chain) {
-    console.error(chalk.red(`❌ Unknown chain "${opts.chain}".\n`));
-    return 2;
-  }
-  const urls = resolveRpcsForChain(chain.key, opts.rpc).urls;
-  if (!urls.length) {
-    console.error(chalk.red(`❌ No RPC endpoints for ${chain.key}.\n`));
-    return 2;
-  }
-  const pool = opts.target.toLowerCase();
-  console.log(chalk.bold.white(`\nLP inspect — ${chain.name} (${chain.key})`));
-  console.log(chalk.gray(`  Pool: ${pool}  ·  window ${opts.window}  ·  read-only`));
+interface PoolProbe {
+  version: "v2" | "v3" | null;
+  first: Awaited<ReturnType<typeof mcAggregate>>;
+}
 
+async function probePoolVersion(pool: string, urls: string[]): Promise<PoolProbe> {
   const poolSpecs: CallSpec[] = [
     { key: "token0", to: pool, iface: POOL, fn: "token0" },
     { key: "token1", to: pool, iface: POOL, fn: "token1" },
@@ -351,6 +259,21 @@ export async function runLpInspectCli(args: string[]): Promise<number> {
     t0 && t1 && t0 !== t1 && t0 !== ZERO && t1 !== ZERO
       ? (hasSlot0 && !hasReserves ? "v3" : hasReserves && !hasSlot0 ? "v2" : null)
       : null;
+  return { version, first };
+}
+
+/** Full read-only report for one known pool; returns 0 on success. */
+async function inspectPool(
+  pool: string, opts: LpInspectArgs, chain: ChainProfile, urls: string[],
+  preProbe?: PoolProbe, headerNote?: string
+): Promise<number> {
+  console.log(chalk.gray(`  Pool: ${pool}  ·  window ${opts.window}  ·  read-only${headerNote ? `  ·  ${headerNote}` : ""}`));
+  const { version, first } = preProbe ?? await probePoolVersion(pool, urls);
+  const addr = (key: string): string | null => {
+    const v = first.reads[key]?.[0];
+    return typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v) ? v.toLowerCase() : null;
+  };
+  const t0 = addr("token0"), t1 = addr("token1");
   if (!version) {
     console.log(chalk.red(`  ✗ UNKNOWN — pool version not recognised (v4 / non-pool / unreadable).`));
     console.log(chalk.gray(`    RPC: ${first.coverage}${first.disagreement ? " · rpc-disagreement" : ""}`));
@@ -495,4 +418,64 @@ export async function runLpInspectCli(args: string[]): Promise<number> {
   console.log(chalk.gray("  LP beats HODL only in choppy, high-volume markets; in a trend HODL wins, in a dump cash wins."));
   console.log(chalk.gray("  Figures are a full-range baseline; concentrated v3 ranges earn more in-range but suffer larger IL and stop earning outside their ticks.\n"));
   return 0;
+}
+
+export async function runLpInspectCli(args: string[]): Promise<number> {
+  let opts: LpInspectArgs;
+  try {
+    opts = parseLpInspectArgs(args);
+  } catch (e: any) {
+    console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`));
+    return 2;
+  }
+  const chain: ChainProfile | undefined = resolveChain(opts.chain);
+  if (!chain) {
+    console.error(chalk.red(`❌ Unknown chain "${opts.chain}".\n`));
+    return 2;
+  }
+  const urls = resolveRpcsForChain(chain.key, opts.rpc).urls;
+  if (!urls.length) {
+    console.error(chalk.red(`❌ No RPC endpoints for ${chain.key}.\n`));
+    return 2;
+  }
+  const target = opts.target.toLowerCase();
+  console.log(chalk.bold.white(`\nLP inspect — ${chain.name} (${chain.key})`));
+
+  // 1. Direct pool address: unchanged behaviour.
+  const probe = await probePoolVersion(target, urls);
+  if (probe.version) return inspectPool(target, opts, chain, urls, probe);
+
+  // 2. Token CA: discover its v2/v3 pools on-chain, then inspect the deepest.
+  console.log(chalk.gray(`  ${target} is not a recognised v2/v3 pool — discovering pools for this token CA…`));
+  const found = await findTokenPools(target, chain, urls, { scanBlocks: opts.scanBlocks });
+  if (!found.pools.length) {
+    console.log(chalk.yellow(`\n  UNKNOWN — no v2/v3 pools found for token ${target} on ${chain.key}.`));
+    console.log(chalk.gray(`    ${found.detail} · ${found.coverage}${found.partial ? " · partial" : ""}`));
+    console.log(chalk.gray(`    To seed the first pool: npm start -- --lp-create ${target} --chain ${chain.key} … --dry-run\n`));
+    return 1;
+  }
+  console.log(chalk.bold.white(`\n  Found ${found.pools.length} pool(s) on-chain for ${target}`));
+  console.log(chalk.gray(`    ${found.detail} · ${found.coverage}${found.partial ? " · PARTIAL (window capped or failed pages)" : ""}`));
+  for (const [i, c] of found.pools.entries()) {
+    console.log(chalk.gray(
+      `    ${i + 1}) ${c.address} · ${c.dex} v${c.version} · ` +
+      `fee ${c.feePips == null ? "unknown" : `${c.feePips / 10_000}%`} · ` +
+      `${c.sources.join("+")} · depth ${c.depthScore == null ? "unknown" : c.depthScore.toExponential(2)}`
+    ));
+  }
+  const picked = found.pools.slice(0, opts.top);
+  let code = 0;
+  for (const [i, c] of picked.entries()) {
+    console.log(chalk.bold.white(`\n[${i + 1}/${picked.length}] ${c.dex} (${c.version})`));
+    const r = await inspectPool(c.address, opts, chain, urls, undefined,
+      `token CA ${target.slice(0, 10)}… · ${c.sources.join("+")}`);
+    if (r !== 0) code = r;
+  }
+  if (found.pools.length > picked.length) {
+    console.log(chalk.gray(
+      `\n  ${found.pools.length - picked.length} more pool(s) not inspected; ` +
+      `raise --top (max 10) or run --lp-inspect <pool> --chain ${chain.key}.\n`
+    ));
+  }
+  return code;
 }

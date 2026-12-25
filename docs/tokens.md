@@ -76,9 +76,16 @@ npm start -- --token-buy 0x… --amount 0.01 --chain ethereum --dry-run \
 npm start -- --lp-inspect 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc \
   --chain ethereum --window 1h --position-usd 1000 --price-move 20
 npm start -- --lp-inspect 0xabc… on base --window 15m
+# Pass a TOKEN CA instead of a pool CA to auto-discover and inspect its pools:
+npm start -- --lp-inspect 0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48 --chain ethereum --top 3
 ```
 
 **Read-only** — no wallet is loaded, nothing is signed or broadcast. Detects Uniswap V2-style (`getReserves`) and V3-style (`slot0`/`fee`/`liquidity`) pools; v4 (singleton `PoolManager`, no ERC-20 LP token) and unrecognised contracts are refused as `UNKNOWN`.
+
+**Token CA → pool discovery (`src/lp-find.ts`):** if the address is not a recognised v2/v3 pool, `--lp-inspect` treats it as an ERC-20/BEP-20 CA and finds its pools on-chain (no API key):
+- **Factory getters** in one Multicall3 call: `getPair(token, quote)` (V2) and `getPool(token, quote, fee)` (V3) across the live-verified factories in `src/lp-dexes.ts` × wrapped native + known stable probe tokens × enabled fee tiers.
+- **Creation logs** (`PairCreated` / `PoolCreated`) with the CA in topic1 **or** topic2, over a bounded block window (`--scan-blocks`, default `50,000`, max `25 × 2000` blocks scanned), catching pools paired with *any* token. Truncation or failed pages are reported as `PARTIAL`, never as a complete history.
+- Discovered pools are ranked by an on-chain depth signal (V2 `reserve0×reserve1`, V3 active `liquidity` — **not** USD) and the deepest `--top` (default `3`, max `10`) are inspected serially. If none are found, the command prints `UNKNOWN` and points to `--lp-create`.
 
 How the numbers are produced:
 
