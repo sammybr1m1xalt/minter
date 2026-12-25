@@ -33,6 +33,9 @@ export interface TokenMarketData {
   isVerified: boolean | null;
   status: string | null;
   holdersCount: number | null;
+  /** `details.stats.market_cap_usd` — never fabricated when absent. */
+  marketCapUsd: number | null;
+  fdvUsd: number | null;
   volume24hUsd: number | null;
   priceChange1h: number | null;
   liquidityUsd: number | null;
@@ -115,6 +118,8 @@ export async function fetchTokenMarketData(
     isVerified: typeof details?.is_verified === "boolean" ? details.is_verified : null,
     status: typeof details?.status === "string" ? details.status : null,
     holdersCount: details?.holders_count != null ? Number(details.holders_count) : null,
+    marketCapUsd: num(details?.stats?.market_cap_usd),
+    fdvUsd: num(details?.stats?.fdv_usd),
     volume24hUsd: num(details?.stats?.volume_24h),
     priceChange1h: num(details?.stats?.price_change_1h),
     liquidityUsd: reserves.length ? Math.max(...reserves) : null,

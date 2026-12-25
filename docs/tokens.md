@@ -94,8 +94,8 @@ How the numbers are produced:
 
 | Tier | Criteria | Still exposed to |
 |---|---|---|
-| `low` | stable-to-stable pair, TVL ≥ $250k, window turnover ≥ 20%, no `warn:*` flags | depeg, smart-contract failure |
-| `medium` | both USD prices known, TVL ≥ $100k, turnover ≥ 5%, no `warn:*` flags | directional IL, emission-token dump |
+| `low` | stable-to-stable pair, TVL ≥ $250k, daily turnover ≥ 100%, no `warn:*` flags | depeg, smart-contract failure |
+| `medium` | both USD prices known, TVL ≥ $100k, daily turnover ≥ 25%, no `warn:*` flags | directional IL, emission-token dump |
 | `high` | thin liquidity / low turnover / `warn:*` capability flags | capped upside, full downside |
 | `unknown` | any required price, TVL, volume or fee tier missing | **refuse to rank or provide liquidity** |
 

@@ -328,6 +328,10 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
   }
 
   console.log(chalk.bold.white(`\nLP create — ${chain.name} (${chain.key})`));
+  if (opts.factory && !opts.version) {
+    console.error(chalk.red("\n❌ --factory requires --version v2 or v3.\n"));
+    return 2;
+  }
   const dex = resolveDex({
     chain: chain.key, dex: opts.dex, version: opts.version,
     factory: opts.factory, spender: opts.npm ?? opts.router,
@@ -341,10 +345,6 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
     ));
     if (known.length) console.error(chalk.gray(`   Verified here: ${known.map((d) => `${d.dex} (${d.version})`).join(", ")}`));
     console.error(chalk.gray("   Nothing was sent.\n"));
-    return 2;
-  }
-  if (opts.factory && !opts.version) {
-    console.error(chalk.red("\n❌ --factory requires --version v2 or v3.\n"));
     return 2;
   }
   if (opts.npm && opts.router) {
@@ -520,8 +520,11 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
   let tickLower = -887272, tickUpper = 887272;
   if (version === "v3") {
     const s = tickSpacing!;
-    tickLower = Math.floor(MIN_TICK / s) * s;
-    tickUpper = Math.ceil(MAX_TICK / s) * s;
+    // V3 requires MIN_TICK <= tickLower < tickUpper <= MAX_TICK AND multiples
+    // of tickSpacing. Rounding inward (ceil for lower, floor for upper) keeps
+    // full-range ticks inside the valid bound; rounding outward would revert.
+    tickLower = Math.ceil(MIN_TICK / s) * s;
+    tickUpper = Math.floor(MAX_TICK / s) * s;
     if (opts.tickLower != null) {
       if (opts.tickLower % s !== 0 || opts.tickLower < tickLower || opts.tickUpper != null && opts.tickLower >= opts.tickUpper) {
         console.error(chalk.red(`\n❌ --tick-lower must be a multiple of ${s} and >= ${tickLower}.\n`));

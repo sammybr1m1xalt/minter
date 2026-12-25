@@ -191,9 +191,14 @@ async function mcAggregate(
       return null;
     }
   });
+  const timeout = new Promise<null>((r) => setTimeout(() => r(null), timeoutMs));
+  if (typeof (timeout as any).unref === "function") (timeout as any).unref?.();
+  // `attempts` are tracked via .allSettled below so a rejected endpoint never
+  // becomes an unhandled rejection once race() has already settled.
+  attempts.forEach((p) => p.catch(() => null));
   const first = await Promise.race([
     ...attempts.map((p) => p.then((v) => v || new Promise<never>(() => {}))),
-    new Promise<null>((r) => setTimeout(() => r(null), timeoutMs)),
+    timeout,
   ]);
   if (!first) return { reads: {}, coverage: `0/${urls.length} answered`, disagreement: false };
   await sleep(350); // short grace so slower endpoints can be compared
@@ -253,8 +258,10 @@ async function scanSwapVolume(
   }
   const topic = version === "v2" ? SWAP_V2 : SWAP_V3;
   const coder = AbiCoder.defaultAbiCoder();
+  // V2 Swap(sender indexed, amount0In, amount1In, amount0Out, amount1Out, to indexed)
+  // has 2 indexed params, so data holds exactly 4 uint256 words (no trailing address).
   const types = version === "v2"
-    ? ["uint256", "uint256", "uint256", "uint256", "address"]
+    ? ["uint256", "uint256", "uint256", "uint256"]
     : ["int256", "int256", "uint160", "uint128", "int24"];
   let sum0 = 0n, sum1 = 0n, swaps = 0, failed = 0;
   for (let start = from; start <= to; start += CHUNK_BLOCKS) {

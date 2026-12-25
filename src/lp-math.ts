@@ -96,6 +96,7 @@ export interface LpRiskVerdict {
   /** A SCREEN, not a yield promise; `unknown` refuses to claim low/medium risk. */
   tier: "low" | "medium" | "high" | "unknown";
   reasons: string[];
+  /** Daily turnover = (window volume / window days) / TVL, window-independent. */
   turnoverRatio: number | null;
 }
 
@@ -126,7 +127,10 @@ export function classifyLpRisk(input: LpRiskInput): LpRiskVerdict {
 
   const tvl = input.tvlUsd!;
   const volume = input.volumeUsd!;
-  const turnoverRatio = tvl > 0 ? volume / tvl : null;
+  // Normalise to daily turnover so --window (15m vs 24h) cannot change the
+  // tier verdict for the same underlying pool activity.
+  const turnoverRatio = tvl > 0 && input.windowDays > 0
+    ? (volume / input.windowDays) / tvl : null;
   if (turnoverRatio == null) {
     reasons.push("TVL is not positive");
     return { tier: "high", reasons, turnoverRatio: null };
@@ -134,23 +138,23 @@ export function classifyLpRisk(input: LpRiskInput): LpRiskVerdict {
 
   // Low = stable-to-stable, deep, active. Still carries depeg + range risk.
   if (isStableish(input.token0) && isStableish(input.token1) &&
-      tvl >= 250_000 && turnoverRatio >= 0.2) {
+      tvl >= 250_000 && turnoverRatio >= 1.0) {
     reasons.push(
       `deep stable pair (TVL $${Math.round(tvl).toLocaleString()}, ` +
-      `${(turnoverRatio * 100).toFixed(1)}% window turnover); residual depeg and smart-contract risk`
+      `${(turnoverRatio * 100).toFixed(1)}% daily turnover); residual depeg and smart-contract risk`
     );
     return { tier: "low", reasons, turnoverRatio };
   }
   // Medium = established, priced pair with real depth and activity.
-  if (tvl >= 100_000 && turnoverRatio >= 0.05) {
+  if (tvl >= 100_000 && turnoverRatio >= 0.25) {
     reasons.push(
       `established depth (TVL $${Math.round(tvl).toLocaleString()}) with ` +
-      `${(turnoverRatio * 100).toFixed(1)}% window turnover; directional IL applies`
+      `${(turnoverRatio * 100).toFixed(1)}% daily turnover; directional IL applies`
     );
     return { tier: "medium", reasons, turnoverRatio };
   }
   reasons.push(
-    `thin liquidity (TVL $${Math.round(tvl).toLocaleString()}) or low turnover ` +
+    `thin liquidity (TVL $${Math.round(tvl).toLocaleString()}) or low daily turnover ` +
     `(${(turnoverRatio * 100).toFixed(1)}%); high slippage and LP-return risk`
   );
   return { tier: "high", reasons, turnoverRatio };
