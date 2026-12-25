@@ -129,6 +129,33 @@ export async function fetchTokenMarketData(
   };
 }
 
+export interface OhlcvCandle {
+  time: number | null;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  volume: number | null;
+}
+
+/** Recent 1m OHLCV candles from OpenSea, or [] when unavailable. */
+export async function fetchTokenOhlcv(
+  chainKey: string, token: string, apiKey: string, minutes = 30, timeoutMs = 8_000
+): Promise<OhlcvCandle[]> {
+  const start = new Date(Date.now() - minutes * 60_000).toISOString();
+  const data = await getJson(
+    `/api/v2/chain/${encodeURIComponent(chainKey)}/token/${encodeURIComponent(token)}` +
+    `/ohlcv?start_time=${encodeURIComponent(start)}&bucket_size=1m`,
+    apiKey, timeoutMs
+  );
+  const candles = Array.isArray(data?.candles) ? data.candles : [];
+  return candles.map((c: any) => ({
+    time: num(c?.time) ?? num(c?.timestamp),
+    open: num(c?.open), high: num(c?.high), low: num(c?.low),
+    close: num(c?.close), volume: num(c?.volume),
+  }));
+}
+
 /** Pure profit + risk decision. Reads nothing. */
 export function assertTokenProfit(
   totals: QuoteUsdTotals,

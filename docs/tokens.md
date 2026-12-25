@@ -21,7 +21,25 @@ Known currencies and shared infrastructure are excluded with the same sentinels 
 
 **Flags are observations, not safety verdicts.** A token can still be a honeypot or have a removable tax. `--tokens-hot` never signs or broadcasts.
 
-Flags: `--window` (default `15m`; `5m`/`15m`/`30m`/`1h`/`4h`/`6h`/`12h`), `--chain` (repeatable, comma- or space-separated), `--top` (default `10`), `--rpc` (repeatable). Unreadable block timestamps, over-cap windows or dead log pages are reported as `UNKNOWN` / `partial`, never as an empty "no tokens" verdict.
+Flags: `--window` (default `15m`; `5m`/`15m`/`30m`/`1h`/`4h`/`6h`/`12h`), `--chain` (repeatable, comma- or space-separated), `--top` (default `10`), `--rpc` (repeatable), `--no-enrich` (skip OpenSea). Unreadable block timestamps, over-cap windows or dead log pages are reported as `UNKNOWN` / `partial`, never as an empty "no tokens" verdict.
+
+**Richer enrichment (`src/token-hot.ts:enrichHotToken`):** each top row now adds **on-chain swap count and approximate USD volume** from its discovered pools' `Swap` logs over the scan window (bounded, 4-word V2 / signed V3 decoding), plus OpenSea market data when a key is available (auto-managed key pool if `.env` has none): `usd_price`, `market_cap_usd`, `volume_24h`, `liquidity`, `liquidity/mcap`, `1h price change`, `status`, `is_verified`, `holders_count`, multi-window volumes and last 1m candle drop. Any unreadable datum prints `unknown` — never a fabricated zero.
+
+## Interactive ape flow (`--tokens-ape`)
+
+```bash
+npm start -- --tokens-ape --window 15m --chain bnb,ethereum --top 10 --max-price-impact 5
+```
+
+Read-only until the final confirmed swap. Like `--hot`, but for ERC-20s:
+
+1. Runs the `--tokens-hot` scan + enrichment and prints a numbered multi-chain table with distinct buyers, market cap, 24h volume, `liquidity/mcap` and OpenSea `status` (plus `[warn]` on dangerous capability selectors).
+2. Asks which rank(s) to ape (`1,3` or `1-3`; max 3 per run).
+3. Prints a **per-token dossier**: on-chain supply, owner, capability flags, discovered pools and swap volume; OpenSea price, mcap/FDV, liquidity, multi-window volumes, verified/status/holders; **1m OHLCV candles** for the last 30 minutes with 30m change (`src/token-profit.ts:fetchTokenOhlcv`); and the `--lp-inspect <pool>` command to dig deeper.
+4. Refuses tokens with OpenSea `WARNING`/`SPAM`/`LOW_LIQUIDITY` status or `warn:*` capability selectors before any buy is prepared.
+5. Asks the amount to spend **in that token's own chain native gas token** (ETH / BNB / USDC on Arc), then calls `--token-buy --dry-run` first with `--max-price-impact` and optional `--rbf`. Only after an explicit confirmation does it call `--token-buy --yes` — all Phase 2 quote/calldata/simulation gates and the Phase 3 risk gate remain active.
+
+OHLCV and OpenSea market data are **indexed and can lag**; P&L comes from the live quote's own USD totals. Fresh, thin-liquidity tokens carry high price impact, sandwiching and rug risk. The same flow is available from the wizard's fungible-token menu.
 
 ## Layer 2: `--token-buy`
 

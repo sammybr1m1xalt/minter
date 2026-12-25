@@ -54,6 +54,7 @@ import { runTokenBuyCli } from "./token-buy";
 import { runLpInspectCli } from "./lp-inspect";
 import { runLpCreateCli } from "./lp-create";
 import { runVolumeSweepCli } from "./volume-sweep";
+import { runTokenApeCli } from "./token-ape";
 import { runClassifyCli } from "./classify";
 import { runMintsCli } from "./mints-cli";
 import { runDropUriCli } from "./dropuri-cli";
@@ -86,6 +87,7 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
                                 --chain bnb,ethereum scans several chains (or repeat --chain)
                                 --wallets 1,2 --rbf picks senders and bumps a stalled mint
   npm start -- --tokens-hot [--window 15m]   rank ERC-20s by distinct buyers + pool creation (read-only)
+  npm start -- --tokens-ape [--window 15m]   pick hot ERC-20s, show OHLCV/OpenSea/on-chain dossier, then ape
   npm start -- --token-buy <erc20> --amount <eth> --chain <key>   swap via OpenSea, simulated first
   npm start -- --lp-inspect <pool|token> --chain <key>   pool depth, fees, IL, break-even turnover (token CA auto-finds its pools)
   npm start -- --lp-create <erc20> --chain <key> --initial-price <n> --amount0 <n> --dry-run
@@ -112,6 +114,8 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   --volume-sweep      read-only: high 5m/1h/4h/24h volume with liquidity <= 10-20% of mcap
                       (--max-liquidity-mcap-pct 20, --min-volume-mcap-pct 10, --all-windows,
                        --min-volume-usd, --tokens <addr,...>, --top 15)
+  --tokens-ape      interactive: rank hot ERC-20s, inspect OHLCV/market/on-chain, then buy
+                      (--window, --chain, --top, --max-price-impact, --no-enrich)
   --classify <ca> --chain <key>   read-only: ERC-20 / BEP-20 (B20, BNB20, BSC20) vs ERC-721 /
                        ERC-1155 / ERC-5679, EOA, proxy, callable scripts + routing\n\n  A target may also be given positionally (npm start -- <target>) when it is not\n  passed to --fcfs.\n\nExamples\n  npm start -- --fcfs de-bots\n  npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01\n  npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179\n  npm start -- --fcfs 0xabc… on base --quantity 3 --wallets all\n\nEverything not passed as a flag is asked interactively: keys, chain, quantity,\nNFT link, RPC, gas, timing and replace-by-fee. Optional defaults can be set in .env.\n`;
 
@@ -404,6 +408,19 @@ async function main(): Promise<void> {
       process.exit(code);
     } catch (e: any) {
       console.error(chalk.red(`\n❌ classify failed: ${e?.message ?? e}\n`));
+      closePrompts();
+      process.exit(1);
+    }
+  }
+
+  // Interactive hot-ERC-20 ape flow runs alone: read-only until confirmed.
+  if (args.includes("--tokens-ape")) {
+    try {
+      const code = await runTokenApeCli(args.filter((a) => a !== "--tokens-ape"));
+      closePrompts();
+      process.exit(code);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ tokens-ape failed: ${e?.message ?? e}\n`));
       closePrompts();
       process.exit(1);
     }

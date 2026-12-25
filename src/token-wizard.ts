@@ -13,6 +13,7 @@ import type { ChainProfile } from "./chains";
 import { promptRpc } from "./rpc-resolver";
 import { askChoice, askText, askYesNo, askNumber } from "./prompt";
 import { runTokenHotCli } from "./token-hot";
+import { runTokenApeCli } from "./token-ape";
 import { runVolumeSweepCli } from "./volume-sweep";
 import { runClassifyCli } from "./classify";
 import { runTokenBuyCli } from "./token-buy";
@@ -20,11 +21,12 @@ import { runLpInspectCli } from "./lp-inspect";
 import { runLpCreateCli } from "./lp-create";
 
 type Operation =
-  | "hot" | "sweep" | "classify" | "buy" | "inspect" | "create"
+  | "hot" | "ape" | "sweep" | "classify" | "buy" | "inspect" | "create"
   | "switch-nft" | "exit";
 
 const OPERATIONS: Array<{ label: string; value: Operation; hint: string }> = [
   { label: "Discover newly active ERC-20s", value: "hot", hint: "--tokens-hot (read-only)" },
+  { label: "Ape a hot ERC-20 (rank → dossier → amount → buy)", value: "ape", hint: "--tokens-ape (dry-run first)" },
   { label: "Thin-liquidity / high-volume sweep", value: "sweep", hint: "--volume-sweep (read-only)" },
   { label: "Classify a contract address", value: "classify", hint: "--classify (ERC-20/BEP-20 vs NFT)" },
   { label: "Inspect a liquidity pool", value: "inspect", hint: "--lp-inspect (read-only)" },
@@ -48,6 +50,7 @@ async function dispatchOperation(
   chainKey: string, rpcArgs: string[]
 ): Promise<number> {
   if (op === "hot") return runTokenHotCli(["--chain", chainKey, ...rpcArgs]);
+  if (op === "ape") return runTokenApeCli(["--chain", chainKey, ...rpcArgs]);
   if (op === "sweep") return runVolumeSweepCli(["--chain", chainKey, ...rpcArgs]);
   if (op === "inspect") {
     const pool = await askAddress("Pool contract address");

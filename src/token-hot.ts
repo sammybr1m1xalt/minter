@@ -25,6 +25,10 @@ import { resolveRpcsForChain } from "./rpc-resolver";
 import {
   isJunkAddress, CURRENCY_SENTINELS, SHARED_INFRASTRUCTURE_SENTINELS,
 } from "./site-scanner";
+import { getValidApiKey } from "./opensea-key";
+import { scanSwapVolume } from "./lp-swap-volume";
+
+const OPENSEA_BASE = "https://api.opensea.io";
 
 const ZERO_TOPIC = "0x" + "0".repeat(64);
 const ERC20_TRANSFER = id("Transfer(address,address,uint256)");
@@ -45,6 +49,7 @@ const MC = new Interface([
   "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)",
 ]);
 const TOKEN = new Interface([
+  "function token0() view returns (address)",
   "function name() view returns (string)",
   "function symbol() view returns (string)",
   "function decimals() view returns (uint8)",
@@ -71,10 +76,11 @@ export interface TokenHotArgs {
   chains: string[];
   top: number;
   rpc: string[];
+  noEnrich: boolean;
 }
 
 export function parseTokenHotArgs(argv: string[]): TokenHotArgs {
-  const out: TokenHotArgs = { windows: ["15m"], chains: [], top: 10, rpc: [] };
+  const out: TokenHotArgs = { windows: ["15m"], chains: [], top: 10, rpc: [], noEnrich: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = (flag: string): string => {
@@ -97,6 +103,7 @@ export function parseTokenHotArgs(argv: string[]): TokenHotArgs {
       if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error(`--top must be 1..100.`);
       out.top = n;
     } else if (a === "--rpc") out.rpc.push(value(a));
+    else if (a === "--no-enrich") out.noEnrich = true;
     else throw new Error(`Unknown --tokens-hot option: ${a}`);
   }
   for (const w of out.windows) {
@@ -378,6 +385,129 @@ export async function screenToken(
   };
 }
 
+export interface HotMarketRow {
+  usdPrice: number | null;
+  marketCapUsd: number | null;
+  fdvUsd: number | null;
+  holdersCount: number | null;
+  isVerified: boolean | null;
+  status: string | null;
+  priceChange1h: number | null;
+  volume24hUsd: number | null;
+  liquidityUsd: number | null;
+  volumes: Record<"5m" | "1h" | "4h" | "24h", number | null>;
+  liquidityMcapPct: number | null;
+  vol24hMcapPct: number | null;
+  lastCandleDropPct: number | null;
+}
+
+export interface HotEnrichment {
+  screen: TokenScreen;
+  market: HotMarketRow | null;
+  /** On-chain swap count and approximate USD volume over the scan window. */
+  onchainSwaps: number;
+  onchainSwapUsd: number | null;
+  onchainSwapDetail: string;
+}
+
+async function osGet(path: string, apiKey: string): Promise<any | null> {
+  try {
+    const res = await fetch(`${OPENSEA_BASE}${path}`, {
+      headers: { accept: "application/json", "x-api-key": apiKey },
+      signal: AbortSignal.timeout(8_000),
+    });
+    return res.ok ? await res.json() : null;
+  } catch { return null; }
+}
+
+/** One OpenSea pass: details, multi-window activity, liquidity pools and OHLCV. */
+export async function fetchHotMarketRow(
+  chainKey: string, token: string, apiKey: string
+): Promise<HotMarketRow> {
+  const base = `/api/v2/chain/${encodeURIComponent(chainKey)}/token/${encodeURIComponent(token)}`;
+  const start = new Date(Date.now() - 15 * 60_000).toISOString();
+  const [details, stats, pools, ohlcv] = await Promise.all([
+    osGet(base, apiKey),
+    osGet(`${base}/activity/stats?windows=5m,1h,4h,24h`, apiKey),
+    osGet(`${base}/liquidity-pools`, apiKey),
+    osGet(`${base}/ohlcv?start_time=${encodeURIComponent(start)}&bucket_size=1m`, apiKey),
+  ]);
+  const st = details?.stats ?? {};
+  const reserves = Array.isArray(pools?.pools)
+    ? pools.pools.map((p: any) => Number(p?.total_reserve_usd)).filter((n: number) => Number.isFinite(n))
+    : [];
+  const liquidityUsd = reserves.length ? Math.max(...reserves) : null;
+  const marketCapUsd = Number.isFinite(Number(st.market_cap_usd)) ? Number(st.market_cap_usd) : null;
+  const volumes = {} as HotMarketRow["volumes"];
+  for (const w of ["5m", "1h", "4h", "24h"] as const) {
+    // OpenSea docs: an omitted requested window means zero trades in that window.
+    volumes[w] = stats?.windows ? (Number(stats.windows[w]?.volume_usd) || 0) : null;
+  }
+  const candles = Array.isArray(ohlcv?.candles) ? ohlcv.candles : [];
+  const last = candles[candles.length - 1];
+  const o = Number(last?.open), c = Number(last?.close);
+  return {
+    usdPrice: Number.isFinite(Number(details?.usd_price)) ? Number(details.usd_price) : null,
+    marketCapUsd,
+    fdvUsd: Number.isFinite(Number(st.fdv_usd)) ? Number(st.fdv_usd) : null,
+    holdersCount: details?.holders_count != null ? Number(details.holders_count) : null,
+    isVerified: typeof details?.is_verified === "boolean" ? details.is_verified : null,
+    status: typeof details?.status === "string" ? details.status : null,
+    priceChange1h: Number.isFinite(Number(st.price_change_1h)) ? Number(st.price_change_1h) : null,
+    volume24hUsd: Number.isFinite(Number(st.volume_24h)) ? Number(st.volume_24h) : null,
+    liquidityUsd,
+    volumes,
+    liquidityMcapPct: liquidityUsd != null && marketCapUsd != null && marketCapUsd > 0
+      ? liquidityUsd / marketCapUsd * 100 : null,
+    vol24hMcapPct: volumes["24h"] != null && marketCapUsd != null && marketCapUsd > 0
+      ? volumes["24h"] / marketCapUsd * 100 : null,
+    lastCandleDropPct: Number.isFinite(o) && o > 0 && Number.isFinite(c) ? (c - o) / o * 100 : null,
+  };
+}
+
+/** Rich per-token report: on-chain screen + swap logs + OpenSea market data. */
+export async function enrichHotToken(
+  candidate: TokenCandidate, chain: ChainProfile, urls: string[],
+  windowSec: number, apiKey: string | null
+): Promise<HotEnrichment> {
+  const screen = await screenToken(candidate.address, chain, urls, [...candidate.pools]);
+  const market = apiKey ? await fetchHotMarketRow(chain.key, candidate.address, apiKey) : null;
+  let onchainSwaps = 0, onchainSwapUsd: number | null = null;
+  let onchainSwapDetail = "no pool Swap logs read";
+  try {
+    const range = await deriveBlockRange(urls, windowSec);
+    let rawTokenSum = 0n, totalSwaps = 0, pages = 0;
+    for (const pool of [...candidate.pools].slice(0, 2)) {
+      const reserves = await rpcCall<any>(urls[0], "eth_call", [{
+        to: pool, data: TOKEN.encodeFunctionData("getReserves"),
+      }, "latest"], SCREEN_TIMEOUT_MS).catch(() => null);
+      const slot0 = await rpcCall<any>(urls[0], "eth_call", [{
+        to: pool, data: TOKEN.encodeFunctionData("slot0"),
+      }, "latest"], SCREEN_TIMEOUT_MS).catch(() => null);
+      const version: "v2" | "v3" | null =
+        typeof reserves === "string" && reserves.length > 2 ? "v2"
+          : typeof slot0 === "string" && slot0.length > 2 ? "v3" : null;
+      if (!version) continue;
+      const t0Raw = await rpcCall<string>(urls[0], "eth_call", [{
+        to: pool, data: TOKEN.encodeFunctionData("token0"),
+      }, "latest"], SCREEN_TIMEOUT_MS).catch(() => null);
+      let isToken0 = false;
+      try { isToken0 = "0x" + t0Raw!.slice(-40).toLowerCase() === candidate.address; } catch {}
+      const vol = await scanSwapVolume(urls, pool, version, range.from, range.to);
+      rawTokenSum += isToken0 ? vol.sum0 : vol.sum1;
+      totalSwaps += vol.swaps;
+      if (!vol.complete) pages++;
+    }
+    onchainSwaps = totalSwaps;
+    onchainSwapDetail = `${totalSwaps} pool swap(s)${pages ? " (partial)" : ""}`;
+    if (market?.usdPrice != null && screen.decimals != null) {
+      // Two-sided token sums halved to approximate one-sided USD volume.
+      onchainSwapUsd = Number(rawTokenSum) / 10 ** screen.decimals * market.usdPrice / 2;
+    }
+  } catch { /* on-chain swap detail stays unknown */ }
+  return { screen, market, onchainSwaps, onchainSwapUsd, onchainSwapDetail };
+}
+
 function emptyScreen(urls: number): TokenScreen {
   return {
     name: null, symbol: null, decimals: null, supply: null, owner: null,
@@ -397,6 +527,10 @@ export async function runTokenHotCli(args: string[]): Promise<number> {
   if (unknown) {
     console.error(chalk.red(`❌ Unknown chain "${unknown}". Known: ${CHAINS.map((c) => c.key).join(", ")}`));
     return 2;
+  }
+  const apiKey = opts.noEnrich ? null : (await getValidApiKey({ timeoutMs: 8_000, wallets: 1 }))?.api_key ?? null;
+  if (!apiKey && !opts.noEnrich) {
+    console.log(chalk.gray("  No usable OpenSea key — reporting on-chain fields only (--no-enrich to skip the check)."));
   }
   for (const window of opts.windows) {
     for (const chain of resolved) {
@@ -429,8 +563,17 @@ export async function runTokenHotCli(args: string[]): Promise<number> {
           "  #  token                                    sym    name                  buyers  xfers  decimals  flags"
         )
       );
-      for (const [i, c] of result.candidates.slice(0, opts.top).entries()) {
-        const s = await screenToken(c.address, chain, urls, [...c.pools]);
+      const chosen = result.candidates.slice(0, opts.top);
+      const enriched: HotEnrichment[] = new Array(chosen.length);
+      let cursor = 0;
+      await Promise.all(Array.from({ length: Math.min(4, chosen.length) }, async () => {
+        while (cursor < chosen.length) {
+          const idx = cursor++;
+          enriched[idx] = await enrichHotToken(chosen[idx], chain, urls, WINDOW_SECONDS[window], apiKey);
+        }
+      }));
+      for (const [i, e] of enriched.entries()) {
+        const c = chosen[i], s = e.screen, m = e.market;
         const supply = s.supply != null && s.decimals != null
           ? `${(Number(s.supply) / 10 ** s.decimals).toFixed(0)}` : "unknown";
         console.log(
@@ -439,9 +582,23 @@ export async function runTokenHotCli(args: string[]): Promise<number> {
           `${String(c.transfers).padEnd(6)} ${pad(s.decimals != null ? String(s.decimals) : "unknown", 8)} ` +
           `${s.flags.join(", ")}`
         );
-        if (s.reserves || s.liquidity) {
-          console.log(chalk.gray(`     supply ${supply} · reserves ${s.reserves ?? "unknown"} · liquidity ${s.liquidity ?? "unknown"}`));
+        const parts = [
+          `supply ${supply}`,
+          `reserves ${s.reserves ?? "unknown"}`,
+          `liquidity ${s.liquidity ?? "unknown"}`,
+          `onchain ${e.onchainSwapDetail}${e.onchainSwapUsd != null ? ` ≈ $${e.onchainSwapUsd.toFixed(0)}` : ""}`,
+        ];
+        if (m) {
+          parts.push(
+            `price ${m.usdPrice != null ? `$${m.usdPrice}` : "unknown"}`,
+            `mcap ${m.marketCapUsd != null ? `$${Math.round(m.marketCapUsd).toLocaleString()}` : "unknown"}`,
+            `vol24h ${m.volume24hUsd != null ? `$${Math.round(m.volume24hUsd).toLocaleString()}` : "unknown"}`,
+            `liq/mcap ${m.liquidityMcapPct != null ? `${m.liquidityMcapPct.toFixed(1)}%` : "unknown"}`,
+            `1h ${m.priceChange1h != null ? `${m.priceChange1h.toFixed(2)}%` : "unknown"}`,
+            `status ${m.status ?? "unknown"}`
+          );
         }
+        console.log(chalk.gray(`     ${parts.join(" · ")}`));
       }
       console.log(chalk.gray("  flags are observations, not safety verdicts — verify liquidity and contract code before buying."));
     }
