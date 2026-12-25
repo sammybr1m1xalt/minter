@@ -155,3 +155,36 @@ its receipt; `PENDING`/`TIMEOUT` stops with the hash and never blind-retries):
 bounds by default, `--tick-lower`/`--tick-upper` to narrow) or
 `router.addLiquidity`. `--dry-run` simulates `createPool`/`createPair` and prints
 the exact plan; later steps can only be simulated after their preceding receipt.
+
+## Thin-liquidity / high-volume sweep (`--volume-sweep`)
+
+```bash
+npm start -- --volume-sweep --chain ethereum --window 15m --top 20
+npm start -- --volume-sweep --chain base --tokens 0xabc…,0xdef… \
+  --max-liquidity-mcap-pct 15 --min-volume-mcap-pct 20 --all-windows
+```
+
+**Read-only** — no wallet, no signing. Spots actively traded ERC-20s whose
+liquidity is **at most 10–20% of market cap** (thin float) with high volume
+across `5m` / `1h` / `4h` / `24h`:
+
+- Candidates come from `--tokens-hot`'s on-chain discovery (`Transfer`-from-zero,
+  `PairCreated`, `PoolCreated`), or an explicit `--tokens <addr,…>` list.
+- OpenSea provides `stats.market_cap_usd`, `activity/stats?windows=5m,1h,4h,24h`
+  and `liquidity-pools` (`max(total_reserve_usd)`). The pure screen
+  (`screenVolumeSweep`) computes `liquidity / mcap`, `volume / mcap` per window
+  and `24h volume / liquidity` (daily liquidity turnover multiple).
+- Flags: `--max-liquidity-mcap-pct` (default `20`), `--min-volume-mcap-pct`
+  (default `10`; satisfied by **any** window, or **every** window with
+  `--all-windows`), `--min-volume-usd` (24h absolute floor), `--top` (default
+  `15`, max `50`), `--chain` (repeatable/comma-separated), `--window` (discovery
+  window), `--rpc`. Ranked by `volume/mcap ÷ liquidity/mcap`.
+- Missing market cap, reserves or stats stay `unknown` and are skipped, never
+  zero or fabricated. An *omitted requested activity window* is the documented
+  exception: OpenSea defines it as zero trades in that window.
+
+**What this signal actually is:** thin float with high turnover means high price
+impact for buyers, high potential fee APR for LPs, and elevated sandwiching,
+oracle-manipulation and rug risk. It is a **screen, not a buy signal** — OpenSea's
+indexed volume/mcap/liquidity can lag. Follow up with `--lp-inspect` on the
+pool before any trade.
