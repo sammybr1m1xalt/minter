@@ -376,7 +376,10 @@ export function parseClassifyArgs(argv: string[]): { address: string; chain: str
   return { address: address.toLowerCase(), chain, rpc };
 }
 
-export async function runClassifyCli(args: string[]): Promise<number> {
+export async function runClassifyCli(
+  args: string[],
+  onResult?: (verdict: Classification, opts: { address: string; chain: ChainProfile }) => void | Promise<void>
+): Promise<number> {
   let opts;
   try { opts = parseClassifyArgs(args); }
   catch (e: any) { console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`)); return 2; }
@@ -403,6 +406,10 @@ export async function runClassifyCli(args: string[]): Promise<number> {
   const reads = await classifyContract(opts.address, chain, [readUrl, ...urls.filter((u) => u !== readUrl)]);
   const verdict = buildClassification(reads);
   for (const line of formatClassification(reads, verdict)) console.log(line);
-  console.log(chalk.gray("  Read-only — no wallet loaded, nothing signed or sent.\n"));
+  if (onResult) {
+    await onResult(verdict, { address: opts.address, chain });
+  } else {
+    console.log(chalk.gray("  Read-only — no wallet loaded, nothing signed or sent.\n"));
+  }
   return verdict.family === "unknown" ? 1 : 0;
 }

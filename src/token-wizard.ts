@@ -2,19 +2,20 @@
 //
 // Reached from wizard step 2b when the operator says this run is about tokens
 // rather than NFT mints. It CALLS THE EXISTING CLI HANDLERS with explicit
-// --chain / --rpc rather than duplicating their gates. Screens (discovery,
-// thin-liquidity sweep, classify, pool inspection) ALWAYS end with an
-// actionable follow-up menu — buy, inspect, supply or create — and broadcast
-// paths always dry-run first and require an explicit confirmation.
+// --chain / --rpc rather than duplicating their gates. No operation dead-ends at
+// a read-only screen: discovery, sweep, classify, inspect, buy, create and
+// supply all end with an actionable follow-up menu (buy, inspect, supply or
+// create). Broadcast paths always dry-run first and require an explicit
+// confirmation before signing.
 
 import chalk from "chalk";
 import type { ChainProfile } from "./chains";
-import { promptRpc, resolveRpcsForChain } from "./rpc-resolver";
+import { promptRpc } from "./rpc-resolver";
 import { askChoice, askText, askYesNo, askNumber } from "./prompt";
 import { runTokenHotCli } from "./token-hot";
 import { runTokenApeCli } from "./token-ape";
 import { runVolumeSweepCli } from "./volume-sweep";
-import { buildClassification, classifyContract, runClassifyCli } from "./classify";
+import { runClassifyCli } from "./classify";
 import { runTokenBuyCli } from "./token-buy";
 import { runLpInspectCli } from "./lp-inspect";
 import { runLpCreateCli } from "./lp-create";
@@ -31,7 +32,7 @@ const OPERATIONS: Array<{ label: string; value: Operation; hint: string }> = [
   { label: "Ape a hot ERC-20 (rank → dossier → amount → buy)", value: "ape", hint: "--tokens-ape (dry-run first)" },
   { label: "Thin-liquidity / high-volume sweep → act on a match", value: "sweep", hint: "--volume-sweep (OpenSea + on-chain fallback)" },
   { label: "Classify a contract address → act on it", value: "classify", hint: "--classify (ERC-20/BEP-20 vs NFT)" },
-  { label: "Inspect a liquidity pool → supply/create/buy", value: "inspect", hint: "--lp-inspect (read-only report + actions)" },
+  { label: "Inspect a liquidity pool → supply/create/buy", value: "inspect", hint: "--lp-inspect (report + actions)" },
   { label: "Buy an ERC-20 via OpenSea swap", value: "buy", hint: "--token-buy (dry-run first)" },
   { label: "Create the first pool for an LP-less token", value: "create", hint: "--lp-create (v2/v3/v4, dry-run first)" },
   { label: "Supply liquidity to an existing pool", value: "supply", hint: "--lp-create --supply (v2/v3/v4, dry-run first)" },
@@ -43,6 +44,14 @@ const POOL_TYPES: Array<{ label: string; value: PoolTag; hint: string }> = [
   { label: "V2 — constant-product pair (fixed 0.30%)", value: "v2", hint: "Uniswap/PancakeSwap V2" },
   { label: "V3 — concentrated-liquidity pool", value: "v3", hint: "enabled fee tiers + tick range" },
   { label: "V4 — singleton CL pool (Infinity CL on BNB)", value: "v4", hint: "PoolKey + Permit2, no ERC-20 LP token" },
+];
+
+const FOLLOW_UPS: Array<{ label: string; value: FollowUp; hint: string }> = [
+  { label: "Buy this token (dry-run first)", value: "buy", hint: "--token-buy" },
+  { label: "Inspect its liquidity pools", value: "inspect", hint: "--lp-inspect" },
+  { label: "Supply liquidity to a pool (dry-run first)", value: "supply", hint: "--lp-supply" },
+  { label: "Create the first pool (dry-run first)", value: "create", hint: "--lp-create" },
+  { label: "Done with this target", value: "done", hint: "back to token menu" },
 ];
 
 const askAddress = async (what: string, fallback = ""): Promise<string> => {
@@ -70,7 +79,7 @@ async function buyTokenFlow(token: string, chainKey: string, rpcArgs: string[]):
 async function lpFlow(
   mode: "create" | "supply", chainKey: string, rpcArgs: string[],
   presetToken?: string | null, presetPool?: string | null
-): Promise<number> {
+): Promise<{ code: number; token: string }> {
   const poolType = await askChoice(
     mode === "create" ? "Which pool type do you want to create?" : "Which pool type do you want to supply to?",
     POOL_TYPES, 0
@@ -122,8 +131,8 @@ async function lpFlow(
   if (dry !== 0 || !(await askYesNo(
     mode === "create" ? "Dry run passed — create the pool and seed liquidity?" : "Dry run passed — supply the liquidity?",
     false
-  ))) return dry;
-  return runLpCreateCli([...common, "--yes"]);
+  ))) return { code: dry, token };
+  return { code: await runLpCreateCli([...common, "--yes"]), token };
 }
 
 async function followUp(
@@ -140,16 +149,8 @@ async function followUp(
     return runLpInspectCli([target, "--chain", chainKey, ...rpcArgs,
       ...(pos ? ["--position-usd", pos] : [])]);
   }
-  return lpFlow(action, chainKey, rpcArgs, presetToken, presetPool);
+  return (await lpFlow(action, chainKey, rpcArgs, presetToken, presetPool)).code;
 }
-
-const FOLLOW_UPS: Array<{ label: string; value: FollowUp; hint: string }> = [
-  { label: "Buy this token (dry-run first)", value: "buy", hint: "--token-buy" },
-  { label: "Inspect its liquidity pools", value: "inspect", hint: "--lp-inspect" },
-  { label: "Supply liquidity to a pool (dry-run first)", value: "supply", hint: "--lp-supply" },
-  { label: "Create the first pool (dry-run first)", value: "create", hint: "--lp-create" },
-  { label: "Done with this target", value: "done", hint: "back to token menu" },
-];
 
 async function offerFollowUp(
   chainKey: string, rpcArgs: string[],
@@ -180,16 +181,17 @@ async function dispatchOperation(
     ], 0);
     let hits: Array<{ row: { address: string; symbol: string | null; liquidityMcapPct: number | null } }> = [];
     const code = await runVolumeSweepCli(["--chain", chainKey, ...rpcArgs, "--source", source], (found) => { hits = found; });
+    let picked: string | null = null;
     if (hits.length) {
-      const picked = await askChoice("Act on a sweep match", [
+      picked = await askChoice("Act on a sweep match", [
         ...hits.slice(0, 15).map((h) => ({
           label: `${h.row.symbol ?? "unknown"} ${h.row.address.slice(0, 10)}… · liq/mcap ${h.row.liquidityMcapPct?.toFixed(1) ?? "unknown"}%`,
           value: h.row.address,
         })),
-        { label: "None — back to token menu", value: "" },
-      ], Math.min(hits.length, 15));
-      if (picked) await offerFollowUp(chainKey, rpcArgs, picked);
+        { label: "None — choose another action", value: "" },
+      ], Math.min(hits.length, 15)) || null;
     }
+    await offerFollowUp(chainKey, rpcArgs, picked);
     return code;
   }
   if (op === "inspect") {
@@ -197,25 +199,21 @@ async function dispatchOperation(
     const pos = (await askText("Position size in USD (optional, for IL scenario)", "")).trim();
     const code = await runLpInspectCli([target, "--chain", chainKey, ...rpcArgs,
       ...(pos ? ["--position-usd", pos] : [])]);
-    await offerFollowUp(chainKey, rpcArgs, null, target);
+    // Pass the inspected address as a token CA (not as a V2 pool address) so
+    // follow-up actions either inspect its pools or derive the V2 pool safely.
+    await offerFollowUp(chainKey, rpcArgs, target);
     return code;
   }
   if (op === "classify") {
     const addr = await askAddress("Contract address to classify");
-    const code = await runClassifyCli([addr, "--chain", chainKey, ...rpcArgs]);
-    try {
-      const urls = resolveRpcsForChain(chainKey, undefined).urls;
-      const reads = await classifyContract(addr, chainProfile, urls);
-      const c = buildClassification(reads);
-      if (c.family === "fungible" || c.family === "both") {
-        await offerFollowUp(chainKey, rpcArgs, addr);
-      } else {
-        console.log(chalk.gray(`  Classification: ${c.family} — no fungible-token action offered.`));
+    // onResult receives the verdict from the SAME classification reads (using
+    // the exact --rpc list), so the follow-up can never silently skip.
+    return runClassifyCli([addr, "--chain", chainKey, ...rpcArgs], async (verdict, { address }) => {
+      if (verdict.family !== "fungible" && verdict.family !== "both") {
+        console.log(chalk.yellow(`  Classification: ${verdict.family} — no fungible-specific action, but you can still act below.`));
       }
-    } catch (e: any) {
-      console.log(chalk.yellow(`  Could not read classification for follow-up: ${e?.message ?? e}`));
-    }
-    return code;
+      await offerFollowUp(chainKey, rpcArgs, address);
+    });
   }
   if (op === "buy") {
     const token = await askAddress("ERC-20 contract address to buy");
@@ -223,7 +221,8 @@ async function dispatchOperation(
     await offerFollowUp(chainKey, rpcArgs, token);
     return code;
   }
-  const code = await lpFlow(op, chainKey, rpcArgs);
+  const { code, token } = await lpFlow(op, chainKey, rpcArgs);
+  await offerFollowUp(chainKey, rpcArgs, token);
   return code;
 }
 
