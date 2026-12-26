@@ -221,7 +221,8 @@ export async function planGasFundedSupply(
   budgetWei: bigint
 ): Promise<FundPlan> {
   const p = ctx.pool;
-  const targetIs0 = ctx.opts.token.toLowerCase() === p.token0.toLowerCase();
+  // When --pool was given without a positional token, treat token0 as target.
+  const targetIs0 = !ctx.opts.token || ctx.opts.token.toLowerCase() === p.token0.toLowerCase();
   const targetToken = targetIs0 ? p.token0 : p.token1;
   const otherToken = targetIs0 ? p.token1 : p.token0;
   const reserveOther = targetIs0 ? p.reserve1 : p.reserve0;

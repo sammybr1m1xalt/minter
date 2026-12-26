@@ -56,6 +56,15 @@ npm start -- --tokens-ape --window 15m --chain bnb,ethereum --top 10 --max-price
 
 OHLCV and OpenSea market data are **indexed and can lag**; P&L comes from the live quote's own USD totals. Fresh, thin-liquidity tokens carry high price impact, sandwiching and rug risk. The same flow is available from the wizard's fungible-token menu.
 
+**Wizard follow-ups (`src/token-wizard.ts`):** no token operation dead-ends at a
+screen. Discovery (`--tokens-hot`), thin-liquidity sweep (`--volume-sweep`),
+`--classify` (for fungible families) and `--lp-inspect` all end with a numbered
+action menu — **buy the token, inspect its pools, supply liquidity to a pool, or
+create the first pool** — and each broadcast path still runs `--dry-run` and
+asks for explicit confirmation before signing. CLI screens remain read-only
+unless you opt into an action (`--no-buy` keeps `--tokens-hot` strictly
+read-only).
+
 ## Layer 2: `--token-buy`
 
 ```bash

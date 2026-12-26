@@ -244,7 +244,9 @@ const usd = (n: number | null): string =>
 const p = (n: number | null): string => n == null ? "unknown" : `${n.toFixed(1)}%`;
 const pad = (s: string, n: number) => s.length >= n ? s.slice(0, n - 1) + "…" : s.padEnd(n);
 
-export async function runVolumeSweepCli(args: string[]): Promise<number> {
+export async function runVolumeSweepCli(
+  args: string[], onResult?: (hits: Array<{ row: SweepRow; verdict: SweepVerdict }>) => void
+): Promise<number> {
   let opts: VolumeSweepArgs;
   try {
     opts = parseVolumeSweepArgs(args);
@@ -329,6 +331,7 @@ export async function runVolumeSweepCli(args: string[]): Promise<number> {
   }));
   verdicts.sort((a, b) => (b.v.score ?? -1) - (a.v.score ?? -1));
   const hits = verdicts.filter((e) => e.v.ok);
+  onResult?.(hits.map((e) => ({ row: e.row, verdict: e.v })));
 
   console.log(chalk.bold.white(
     `\nThin-liquidity / high-volume sweep — liquidity <= ${opts.maxLiquidityMcapPct}% of mcap, ` +

@@ -210,7 +210,7 @@ export function parseLpCreateArgs(argv: string[]): LpCreateArgs {
     out.chain ??= positional[2];
     positional.splice(1, 2);
   }
-  out.token = checkAddr(positional[0] ?? "", "token address");
+  out.token = positional[0] ? checkAddr(positional[0], "token address") : (out.pool ? "" : checkAddr("", "token address"));
   out.chain ??= process.env.CHAIN?.trim().toLowerCase() || null;
   if (!out.chain) throw new Error("--lp-create requires an explicit --chain <key> (or \"<token> on <chain>\").");
   if (out.fundFromGas && !out.supply) {
