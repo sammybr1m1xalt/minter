@@ -169,7 +169,9 @@ export async function runTokenApePicks(
     try { ranks = parseTargetRanks(opts.target, picks.length, "--target"); }
     catch (e: any) { console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`)); return 2; }
   } else if (process.stdin.isTTY) {
-    const spec = (await askText("Which rank(s) do you want to ape? e.g. 1,3 (blank = none)", "")).trim();
+    const spec = (await askText(
+      "Which rank(s) do you want to ape? in order, e.g. 3,1,2 (blank = none)", ""
+    )).trim();
     if (!spec) { console.log(chalk.gray("  No selection — nothing was sent.\n")); return 0; }
     try { ranks = parseTargetRanks(spec, picks.length, "rank"); }
     catch (e: any) { console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`)); return 2; }

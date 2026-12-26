@@ -67,10 +67,11 @@ Discovery (`--tokens-hot`), thin-liquidity sweep (`--volume-sweep`), `--classify
 and `--lp-inspect` all end with a numbered action menu — **buy the token,
 inspect its pools, supply liquidity to a pool, or create the first pool** — and
 each broadcast path still runs `--dry-run` and asks for explicit confirmation
-before signing. The main token-operation menu, sweep-match picker and follow-up
-menu all accept **multiple choices in one answer**, executed in the **exact
-order entered** (e.g. `3,1,2` → supply, then buy, then inspect; ranges like
-`1-3` are supported and duplicates are ignored). CLI screens remain read-only
+before signing. The main token-operation menu, sweep-match picker, follow-up
+menu, `--tokens-hot`/`--tokens-ape` rank picker and interactive wallet picker
+all accept **multiple choices in one answer**, executed in the **exact order
+entered** (e.g. `3,1,2` → supply, then buy, then inspect; ranges like `1-3` are
+supported and duplicates are ignored). CLI screens remain read-only
 unless you opt into an action (`--no-buy` keeps `--tokens-hot` strictly
 read-only).
 

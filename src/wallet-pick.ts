@@ -11,7 +11,7 @@ import {
   loadEnvKeys, promptWalletPassphrase, selectFromLoaded, walletFilePath,
   type LoadedWallet,
 } from "./wizard";
-import { askText } from "./prompt";
+import { askChoices } from "./prompt";
 
 export interface WalletChoice {
   /** Selected wallets, in order (round-robin across picked tokens). */
@@ -59,32 +59,17 @@ export async function promptWalletChoice(spec?: string | null): Promise<WalletCh
       chalk.gray(`  Using first loaded wallet ${picked[0].address} (non-interactive; pass --wallets to choose).`)
     );
   } else {
-    console.log(chalk.bold.white("\nLoaded wallets"));
-    all.forEach((w, i) => {
-      console.log(`    ${chalk.bold.cyan(`${i + 1})`)} ${w.address}`);
-    });
-    for (;;) {
-      const answer = (await askText(
-        "Which wallet(s) should buy? (1 = first wallet, 1,3, all)", "1"
-      )).trim() || "1";
-      // In this numbered list a lone number means THAT wallet, not "first N"
-      // (the shared --wallets spec uses count semantics for headless runs).
-      if (/^\d+$/.test(answer)) {
-        const idx = Number(answer);
-        if (idx >= 1 && idx <= all.length) {
-          picked = [all[idx - 1]];
-          break;
-        }
-        console.log(chalk.red(`  ✗ Enter a number between 1 and ${all.length}, or 1,3 / all.`));
-        continue;
-      }
-      try {
-        picked = selectFromLoaded(all, answer);
-        break;
-      } catch (e: any) {
-        console.log(chalk.red(`  ✗ ${e?.message ?? e}`));
-      }
-    }
+    // In this numbered menu a lone number means THAT wallet (not "first N" as
+    // in the headless --wallets spec); multiple choices run in the typed order.
+    const indices = await askChoices<string>(
+      "Which wallet(s) should buy?",
+      [...all.map((w, i) => ({ label: w.address, value: String(i + 1) })),
+        { label: "All wallets", value: "all" }],
+      { defaultIndex: 0 }
+    );
+    picked = indices.includes("all")
+      ? all
+      : indices.map((s) => all[Number(s) - 1]);
   }
   const chosenSpec = picked.map((w) => all.indexOf(w) + 1).join(",");
   return { wallets: picked, all, spec: chosenSpec };

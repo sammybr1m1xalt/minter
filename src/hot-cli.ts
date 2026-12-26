@@ -195,7 +195,7 @@ export function parseTargetRanks(spec: string, count: number, label = "--target"
   }
   if (!raw) bad("empty spec");
   const ranks = new Set<number>();
-  for (const part of raw.split(",")) {
+  for (const part of raw.split(/[\s,]+/)) {
     const p = part.trim();
     if (!p) bad("empty entry");
     if (/^\d+$/.test(p)) {
@@ -211,10 +211,11 @@ export function parseTargetRanks(spec: string, count: number, label = "--target"
       if (b > count) bad(`range ${a}-${b} is outside 1..${count}`);
       for (let n = a; n <= b; n++) ranks.add(n);
     } else {
-      bad(`unrecognised entry "${p}" — use N, N-M, a comma list or all`);
+      bad(`unrecognised entry "${p}" — use N, N-M, a comma/space list in order, or all`);
     }
   }
-  return [...ranks].sort((a, b) => a - b);
+  // Preserve the exact order the operator typed (Set keeps first-seen order).
+  return [...ranks];
 }
 
 /**

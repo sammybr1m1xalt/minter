@@ -147,7 +147,7 @@ async function followUp(
     const target = presetPool ?? presetToken ?? await askAddress("Pool contract address or token CA");
     const pos = (await askText("Position size in USD (optional, for IL scenario)", "")).trim();
     return runLpInspectCli([target, "--chain", chainKey, ...rpcArgs,
-      ...(pos ? ["--position-usd", pos] : [])]);
+      ...(pos ? ["--position-usd", pos] : [])], { wizard: true });
   }
   return (await lpFlow(action, chainKey, rpcArgs, presetToken, presetPool)).code;
 }
@@ -163,7 +163,11 @@ async function offerFollowUp(
   const selected = await askChoices("What would you like to do next?", FOLLOW_UPS, {
     defaultIndex: 4, allowEmpty: true, emptyHint: "Done with this target",
   });
-  const actions = selected.filter((a) => a !== "done");
+  const actions: Exclude<FollowUp, "done">[] = [];
+  for (const a of selected) {
+    if (a === "done") break;
+    actions.push(a);
+  }
   for (const [i, action] of actions.entries()) {
     console.log(chalk.gray(`  Follow-up ${i + 1}/${actions.length}: ${FOLLOW_UPS.find((f) => f.value === action)?.label}`));
     try {
@@ -180,8 +184,13 @@ async function dispatchOperation(
   chainProfile: ChainProfile, rpcArgs: string[]
 ): Promise<number> {
   const chainKey = chainProfile.key;
-  if (op === "hot") return runTokenHotCli(["--chain", chainKey, ...rpcArgs]);
-  if (op === "ape") return runTokenApeCli(["--chain", chainKey, ...rpcArgs]);
+  if (op === "hot" || op === "ape") {
+    const code = op === "hot"
+      ? await runTokenHotCli(["--chain", chainKey, ...rpcArgs])
+      : await runTokenApeCli(["--chain", chainKey, ...rpcArgs]);
+    await offerFollowUp(chainKey, rpcArgs);
+    return code;
+  }
   if (op === "sweep") {
     const source = await askChoice("Sweep data source", [
       { label: "Auto — OpenSea first, bounded on-chain fallback", value: "auto", hint: "recommended" },
@@ -207,7 +216,7 @@ async function dispatchOperation(
     const target = await askAddress("Pool contract address or token CA");
     const pos = (await askText("Position size in USD (optional, for IL scenario)", "")).trim();
     const code = await runLpInspectCli([target, "--chain", chainKey, ...rpcArgs,
-      ...(pos ? ["--position-usd", pos] : [])]);
+      ...(pos ? ["--position-usd", pos] : [])], { wizard: true });
     // Pass the inspected address as a token CA (not as a V2 pool address) so
     // follow-up actions either inspect its pools or derive the V2 pool safely.
     await offerFollowUp(chainKey, rpcArgs, target);

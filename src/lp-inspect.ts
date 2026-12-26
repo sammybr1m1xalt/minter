@@ -198,7 +198,7 @@ async function probePoolVersion(pool: string, urls: string[]): Promise<PoolProbe
 /** Full read-only report for one known pool; returns 0 on success. */
 async function inspectPool(
   pool: string, opts: LpInspectArgs, chain: ChainProfile, urls: string[],
-  preProbe?: PoolProbe, headerNote?: string
+  preProbe?: PoolProbe, headerNote?: string, showReadOnlyNote = true
 ): Promise<number> {
   console.log(chalk.gray(`  Pool: ${pool}  ·  window ${opts.window}  ·  read-only${headerNote ? `  ·  ${headerNote}` : ""}`));
   const { version, first } = preProbe ?? await probePoolVersion(pool, urls);
@@ -347,13 +347,15 @@ async function inspectPool(
     if (notices.length) console.log(chalk.gray(`  Notices: ${notices.join(", ")}`));
   }
   if (notes.length) for (const n of notes) console.log(chalk.gray(`  Note: ${n}`));
-  console.log(chalk.gray("  Read-only — no wallet loaded, nothing signed or sent."));
+  if (showReadOnlyNote) console.log(chalk.gray("  Read-only — no wallet loaded, nothing signed or sent."));
   console.log(chalk.gray("  LP beats HODL only in choppy, high-volume markets; in a trend HODL wins, in a dump cash wins."));
   console.log(chalk.gray("  Figures are a full-range baseline; concentrated v3 ranges earn more in-range but suffer larger IL and stop earning outside their ticks.\n"));
   return 0;
 }
 
-export async function runLpInspectCli(args: string[]): Promise<number> {
+export async function runLpInspectCli(
+  args: string[], ui: { wizard?: boolean } = {}
+): Promise<number> {
   let opts: LpInspectArgs;
   try {
     opts = parseLpInspectArgs(args);
@@ -376,7 +378,7 @@ export async function runLpInspectCli(args: string[]): Promise<number> {
 
   // 1. Direct pool address: unchanged behaviour.
   const probe = await probePoolVersion(target, urls);
-  if (probe.version) return inspectPool(target, opts, chain, urls, probe);
+  if (probe.version) return inspectPool(target, opts, chain, urls, probe, undefined, !ui.wizard);
 
   // 2. Token CA: discover its v2/v3 pools on-chain, then inspect the deepest.
   console.log(chalk.gray(`  ${target} is not a recognised v2/v3 pool — discovering pools for this token CA…`));
@@ -401,7 +403,7 @@ export async function runLpInspectCli(args: string[]): Promise<number> {
   for (const [i, c] of picked.entries()) {
     console.log(chalk.bold.white(`\n[${i + 1}/${picked.length}] ${c.dex} (${c.version})`));
     const r = await inspectPool(c.address, opts, chain, urls, undefined,
-      `token CA ${target} · ${c.sources.join("+")}`);
+      `token CA ${target} · ${c.sources.join("+")}`, !ui.wizard);
     if (r !== 0) code = r;
   }
   if (found.pools.length > picked.length) {
