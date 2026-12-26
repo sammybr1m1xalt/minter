@@ -118,6 +118,9 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   --lp-supply <erc20> --chain <key>   supply liquidity to an existing v2/v3/v4 pool
                      (--pool-type v2|v3|v4, --amount0/--amount1, --pool <addr> for v2/v3,
                       --pool-id <bytes32> for v4, --fee, --tick-lower/--tick-upper, --dry-run, --yes)
+                     V2 only: --fund-from-gas --fund-native <n> [--gas-reserve <n> --quote-from <addr>]
+                      buys both sides from native gas (refuses unless both legs have verified routes;
+                      --allow-target-pool-buy / --allow-quote-disagreement are explicit opt-ins)
   --volume-sweep      read-only: high 5m/1h/4h/24h volume with liquidity <= 10-20% of mcap
                       (--source auto|opensea|onchain, --native-usd <n>, --max-liquidity-mcap-pct 20,
                        --min-volume-mcap-pct 10, --all-windows, --min-volume-usd,

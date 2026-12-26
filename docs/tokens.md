@@ -191,6 +191,27 @@ counterpart amount with exact integer math; supplying >1% off the live ratio is
 refused. V4 `--pool-id` can be omitted interactively to choose from discovered
 pools; headless runs require `--pool-id` when more than one CL pool exists.
 
+**Funding a V2 supply from native gas only (`--fund-from-gas`, `src/lp-fund.ts`):**
+when the wallet holds only the chain's native token, `--fund-from-gas
+--fund-native <n> [--gas-reserve <n>]` plans acquiring **both** sides of an
+existing V2 pool before `addLiquidity`:
+
+- **Quote side**: wrapped-native via verified `WETH9.deposit()` (exact 1:1), or
+  a stable/other ERC-20 via OpenSea swap (`supports_swaps`) or a verified
+  on-chain native→token pool.
+- **Target token side**: OpenSea swap or a verified on-chain route, sized from
+  real quotes at the intended spend so both legs match `getReserves()` within
+  1% (no fabricated USD price). A route available **only from the target pool
+  itself** is refused unless `--allow-target-pool-buy` (buying there
+  self-front-runs the position); >10% OpenSea/on-chain quote disagreement is
+  refused unless `--allow-quote-disagreement`.
+- **Strict refusal**: if either leg lacks a verified route, if the wallet lacks
+  budget + gas reserve, or if live balances drift >1% after the buys, it stops
+  with the exact reason and signs nothing. Every leg is simulated, receipt-gated
+  and blasted with opt-in `--rbf`. `--quote-from <addr>` lets a read-only
+  `--dry-run` plan quotes/balances without loading a key. V3/V4 gas-funded
+  supply is refused honestly.
+
 **Custom fee reality:**
 - **V2:** fixed 0.30% (`--fee` other than 0.3 is refused).
 - **V3:** only factory-enabled tiers — `--fee <pct>` is checked live with

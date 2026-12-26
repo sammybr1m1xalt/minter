@@ -14,6 +14,7 @@ import { sendLpStep } from "./lp-send";
 import { simulateTx } from "./simulate";
 import { clLiquidityForAmounts } from "./lp-v4";
 import { ethCall, parseDecimal, readTokenMeta, type LpCreateArgs } from "./lp-create";
+import { runGasFundedV2Supply } from "./lp-fund";
 import { rpcCall } from "./token-hot";
 import { SELECTORS, type DexDeployment } from "./lp-dexes";
 
@@ -145,6 +146,24 @@ export async function runLpSupplyCli(ctx: SupplyCtx): Promise<number> {
     return 2;
   }
   console.log(chalk.gray(`  ✓ pool ${poolAddr} · ${m0.symbol ?? "token0"} / ${m1.symbol ?? "token1"}`));
+
+  if (opts.fundFromGas) {
+    if (version !== "v2") {
+      console.error(chalk.red("\n❌ --fund-from-gas currently supports V2 pools only (two-sided constant-product ratio).\n"));
+      return 2;
+    }
+    const resRaw = await ethCall(readUrl, poolAddr, POOL.encodeFunctionData("getReserves"));
+    const [r0, r1] = AbiCoder.defaultAbiCoder().decode(["uint112", "uint112", "uint32"], resRaw).map(BigInt);
+    return runGasFundedV2Supply({
+      opts, chain, urls, readUrl,
+      pool: {
+        pool: poolAddr, router: spender, factory: dex.factory, wrapped: dex.wrappedNative,
+        token0, token1, reserve0: r0, reserve1: r1,
+        meta0: { decimals: m0.decimals, symbol: m0.symbol },
+        meta1: { decimals: m1.decimals, symbol: m1.symbol },
+      },
+    });
+  }
 
   // Live ratio / price from the pool itself.
   let amount0: bigint, amount1: bigint;

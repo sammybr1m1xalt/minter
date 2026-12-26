@@ -127,7 +127,7 @@ export function parseTokenBuyArgs(argv: string[]): TokenBuyArgs {
 
 let chainSupportCache: Map<string, boolean> | null = null;
 
-async function swapSupported(chainKey: string, apiKey: string): Promise<boolean> {
+export async function swapSupported(chainKey: string, apiKey: string): Promise<boolean> {
   if (!chainSupportCache) {
     const res = await fetch(`${OPENSEA_BASE}/api/v2/chains`, {
       headers: { accept: "application/json", "x-api-key": apiKey },

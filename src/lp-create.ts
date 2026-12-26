@@ -91,6 +91,16 @@ export interface LpCreateArgs {
   pool: string | null;
   /** Blocks to scan for CL Initialize / Flap CL migration logs. */
   scanBlocks: number;
+  /** Acquire both V2 pool sides from the loaded wallet's native gas token. */
+  fundFromGas: boolean;
+  /** Native budget to split across both legs (human decimal). */
+  fundNative: string | null;
+  /** Native amount reserved for gas across all transactions. */
+  gasReserve: string | null;
+  /** Read-only address used for --dry-run quote/balance planning. */
+  quoteFrom: string | null;
+  allowTargetPoolBuy: boolean;
+  allowQuoteDisagreement: boolean;
   slippageBps: number;
   deadlineSec: number;
   rpc: string[];
@@ -107,6 +117,8 @@ export function parseLpCreateArgs(argv: string[]): LpCreateArgs {
     initialPrice: null, amount0: null, amount1: null,
     tickLower: null, tickUpper: null, tickSpacing: null, hooks: null,
     allowHooks: false, supply: false, poolId: null, pool: null, scanBlocks: 20_000,
+    fundFromGas: false, fundNative: null, gasReserve: null, quoteFrom: null,
+    allowTargetPoolBuy: false, allowQuoteDisagreement: false,
     slippageBps: 50, deadlineSec: 600,
     rpc: [], wallets: null, rbf: false, dryRun: false, yes: false,
   };
@@ -143,6 +155,12 @@ export function parseLpCreateArgs(argv: string[]): LpCreateArgs {
     else if (a === "--pool") out.pool = checkAddr(value(a), "--pool");
     else if (a === "--hooks") out.hooks = checkAddr(value(a), "--hooks");
     else if (a === "--allow-hooks") out.allowHooks = true;
+    else if (a === "--fund-from-gas") out.fundFromGas = true;
+    else if (a === "--fund-native") out.fundNative = value(a);
+    else if (a === "--gas-reserve") out.gasReserve = value(a);
+    else if (a === "--quote-from") out.quoteFrom = checkAddr(value(a), "--quote-from");
+    else if (a === "--allow-target-pool-buy") out.allowTargetPoolBuy = true;
+    else if (a === "--allow-quote-disagreement") out.allowQuoteDisagreement = true;
     else if (a === "--scan-blocks") {
       const n = Number(value(a));
       if (!Number.isInteger(n) || n < 1000 || n > 50_000) throw new Error("--scan-blocks must be 1000..50000.");
@@ -195,13 +213,22 @@ export function parseLpCreateArgs(argv: string[]): LpCreateArgs {
   out.token = checkAddr(positional[0] ?? "", "token address");
   out.chain ??= process.env.CHAIN?.trim().toLowerCase() || null;
   if (!out.chain) throw new Error("--lp-create requires an explicit --chain <key> (or \"<token> on <chain>\").");
+  if (out.fundFromGas && !out.supply) {
+    throw new Error("--fund-from-gas is only valid with --supply (existing V2 pool).");
+  }
   if (!out.supply) {
     if (!out.initialPrice) throw new Error("--lp-create requires --initial-price <amount1 per 1 amount0> — you set the pool's starting price.");
     if (!parseDecimal(out.initialPrice, 18)) throw new Error(`--initial-price "${out.initialPrice}" is not a positive decimal.`);
   }
-  if (!out.amount0 && !out.amount1) throw new Error("--lp-create requires --amount0 or --amount1 (the other side is derived from the pool price).");
-  for (const [label, raw] of [["--amount0", out.amount0], ["--amount1", out.amount1]] as const) {
+  if (!out.fundFromGas && !out.amount0 && !out.amount1) {
+    throw new Error("--lp-create requires --amount0 or --amount1 (the other side is derived from the pool price).");
+  }
+  for (const [label, raw] of [["--amount0", out.amount0], ["--amount1", out.amount1],
+    ["--fund-native", out.fundNative], ["--gas-reserve", out.gasReserve]] as const) {
     if (raw && !parseDecimal(raw, 18)) throw new Error(`${label} "${raw}" is not a positive decimal.`);
+  }
+  if (out.fundFromGas && !out.supply) {
+    throw new Error("--fund-from-gas is only valid with --supply (existing V2 pool).");
   }
   return out;
 }

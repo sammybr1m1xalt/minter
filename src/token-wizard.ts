@@ -108,7 +108,12 @@ async function dispatchOperation(
   if (poolType === "v4" && mode === "create" && !pairToken) {
     console.log(chalk.gray("  V4 default: currency0 = native (address(0)), currency1 = your token."));
   }
-  const amount0 = (await askText("Seed amount of token0 (human units)", "")).trim();
+  const fundFromGas = mode === "supply" && poolType === "v2" &&
+    await askYesNo("Wallet only has native gas token — buy both pool sides and wrap/swap first?", false);
+  const fundNative = fundFromGas
+    ? (await askText(`Native budget to split across both sides (${chainKey} gas token)`, "")).trim()
+    : null;
+  const amount0 = fundFromGas ? null : (await askText("Seed amount of token0 (human units)", "")).trim();
   const feePct = poolType === "v3" || (poolType === "v4" && mode === "create")
     ? await askNumber("Fee percentage (V3 enabled tiers; V4 0.0001..100)", 0.05, { min: 0.0001, max: 100 })
     : null;
@@ -123,9 +128,10 @@ async function dispatchOperation(
     : null;
   const rbf = await askYesNo("Enable replace-by-fee on stalled steps?", false);
 
-  const common = [token, "--chain", chainKey, ...rpcArgs,
-    "--pool-type", poolType, "--amount0", amount0,
+  const common = [token, "--chain", chainKey, ...rpcArgs, "--pool-type", poolType,
+    ...(amount0 ? ["--amount0", amount0] : []),
     ...(mode === "supply" ? ["--supply"] : []),
+    ...(fundFromGas && fundNative ? ["--fund-from-gas", "--fund-native", fundNative] : []),
     ...(initialPrice ? ["--initial-price", initialPrice] : []),
     ...(feePct != null ? ["--fee", String(feePct)] : []),
     ...(tickSpacing != null ? ["--tick-spacing", String(tickSpacing)] : []),
