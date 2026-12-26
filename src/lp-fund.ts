@@ -130,10 +130,10 @@ async function quoteRoute(ctx: QuoteContext, token: string, spendWei: bigint, la
         assertQuoteSafety(q, ctx.slippageBps, null, null);
         if (q.value !== spendWei) throw new Error(`quote value ${q.value} != requested ${spendWei}`);
         chainQuote = q;
-        chainDetail = `${p.version.toUpperCase()} ${p.address.slice(0, 10)}… (${p.source})`;
+        chainDetail = `${p.version.toUpperCase()} ${p.address} (${p.source})`;
         targetPoolOnly = p.address.toLowerCase() === ctx.targetPool.toLowerCase();
         break;
-      } catch (e: any) { errors.push(`${p.version} ${p.address.slice(0, 8)}: ${e?.message ?? e}`); }
+      } catch (e: any) { errors.push(`${p.version} ${p.address}: ${e?.message ?? e}`); }
     }
     if (!chainQuote) errors.push("no verified on-chain pool produced a safe quote");
   } catch (e: any) { errors.push(`on-chain: ${e?.message ?? e}`); }
@@ -151,7 +151,7 @@ async function quoteRoute(ctx: QuoteContext, token: string, spendWei: bigint, la
   }
   if (chainQuote && !osQuote && targetPoolOnly && !ctx.opts.allowTargetPoolBuy) {
     throw new Error(
-      `${label}: the only verified route is the TARGET pool (${ctx.targetPool.slice(0, 10)}…). ` +
+      `${label}: the only verified route is the TARGET pool (${ctx.targetPool}). ` +
       "Buying there self-front-runs the position you are about to supply — refusing unless --allow-target-pool-buy."
     );
   }

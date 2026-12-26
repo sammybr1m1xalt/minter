@@ -11,7 +11,7 @@
 import chalk from "chalk";
 import type { ChainProfile } from "./chains";
 import { promptRpc } from "./rpc-resolver";
-import { askChoice, askText, askYesNo, askNumber } from "./prompt";
+import { askChoice, askChoices, askText, askYesNo, askNumber } from "./prompt";
 import { runTokenHotCli } from "./token-hot";
 import { runTokenApeCli } from "./token-ape";
 import { runVolumeSweepCli } from "./volume-sweep";
@@ -156,13 +156,22 @@ async function offerFollowUp(
   chainKey: string, rpcArgs: string[],
   presetToken?: string | null, presetPool?: string | null
 ): Promise<void> {
-  const action = await askChoice("What would you like to do next?", FOLLOW_UPS, 4);
-  if (action === "done") return;
-  try {
-    const code = await followUp(action, chainKey, rpcArgs, presetToken, presetPool);
-    console.log(chalk.gray(`  Follow-up finished (exit ${code}).`));
-  } catch (e: any) {
-    console.error(chalk.red(`\n❌ ${e?.message ?? e}`));
+  const target = presetPool ?? presetToken;
+  if (target) console.log(chalk.gray(`  Target CA: ${target}`));
+  // Multiple actions are allowed in ONE answer and executed in the EXACT order
+  // the operator typed them (e.g. "3,1,2" → supply, then buy, then inspect).
+  const selected = await askChoices("What would you like to do next?", FOLLOW_UPS, {
+    defaultIndex: 4, allowEmpty: true, emptyHint: "Done with this target",
+  });
+  const actions = selected.filter((a) => a !== "done");
+  for (const [i, action] of actions.entries()) {
+    console.log(chalk.gray(`  Follow-up ${i + 1}/${actions.length}: ${FOLLOW_UPS.find((f) => f.value === action)?.label}`));
+    try {
+      const code = await followUp(action, chainKey, rpcArgs, presetToken, presetPool);
+      console.log(chalk.gray(`  Follow-up finished (exit ${code}).`));
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ ${e?.message ?? e}`));
+    }
   }
 }
 
@@ -181,17 +190,17 @@ async function dispatchOperation(
     ], 0);
     let hits: Array<{ row: { address: string; symbol: string | null; liquidityMcapPct: number | null } }> = [];
     const code = await runVolumeSweepCli(["--chain", chainKey, ...rpcArgs, "--source", source], (found) => { hits = found; });
-    let picked: string | null = null;
-    if (hits.length) {
-      picked = await askChoice("Act on a sweep match", [
-        ...hits.slice(0, 15).map((h) => ({
-          label: `${h.row.symbol ?? "unknown"} ${h.row.address.slice(0, 10)}… · liq/mcap ${h.row.liquidityMcapPct?.toFixed(1) ?? "unknown"}%`,
-          value: h.row.address,
-        })),
-        { label: "None — choose another action", value: "" },
-      ], Math.min(hits.length, 15)) || null;
+    const picked = hits.length ? await askChoices("Act on a sweep match", [
+      ...hits.slice(0, 15).map((h) => ({
+        label: `${h.row.symbol ?? "unknown"} ${h.row.address} · liq/mcap ${h.row.liquidityMcapPct?.toFixed(1) ?? "unknown"}%`,
+        value: h.row.address,
+      })),
+      { label: "None — choose another action", value: "" },
+    ], { defaultIndex: Math.min(hits.length, 15), allowEmpty: true, emptyHint: "None" }) : [];
+    for (const addr of picked.filter(Boolean)) {
+      await offerFollowUp(chainKey, rpcArgs, addr);
     }
-    await offerFollowUp(chainKey, rpcArgs, picked);
+    if (!picked.filter(Boolean).length) await offerFollowUp(chainKey, rpcArgs);
     return code;
   }
   if (op === "inspect") {
@@ -243,16 +252,19 @@ export async function runTokenWizard(
   const rpcArgs = ["--rpc", manualRpcs[0]];
 
   for (;;) {
-    const op = await askChoice("Token operation", OPERATIONS, 0);
-    log.field("token_operation", op);
-    if (op === "switch-nft") return "nft";
-    if (op === "exit") return "done";
-    try {
-      const code = await dispatchOperation(op, chainProfile, rpcArgs);
-      console.log(chalk.gray(`  Operation finished (exit ${code}).`));
-    } catch (e: any) {
-      console.error(chalk.red(`\n❌ ${e?.message ?? e}`));
+    const ops = await askChoices("Token operation", OPERATIONS, { defaultIndex: 0 });
+    log.field("token_operation", ops.join(","));
+    let stop: "done" | "nft" | null = null;
+    for (const op of ops) {
+      if (op === "switch-nft" || op === "exit") { stop = op === "switch-nft" ? "nft" : "done"; break; }
+      try {
+        const code = await dispatchOperation(op, chainProfile, rpcArgs);
+        console.log(chalk.gray(`  Operation finished (exit ${code}).`));
+      } catch (e: any) {
+        console.error(chalk.red(`\n❌ ${e?.message ?? e}`));
+      }
     }
+    if (stop) return stop;
     if (!(await askYesNo("Another token operation?", false))) return "done";
   }
 }

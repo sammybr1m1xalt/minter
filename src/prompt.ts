@@ -135,6 +135,57 @@ export async function askChoice<T>(
   }
 }
 
+/**
+ * Ordered multi-select from a numbered menu. Accepts comma/space-separated
+ * numbers and ranges in ANY order, e.g. "3,1,2" or "3 1 2-4". Actions are
+ * returned in the exact order typed (duplicates removed on first occurrence),
+ * so the caller works on them in that arrangement. Blank / "done" / "0"
+ * returns an empty list when allowEmpty is true.
+ */
+export async function askChoices<T>(
+  title: string,
+  choices: Choice<T>[],
+  opts: { defaultIndex?: number; allowEmpty?: boolean; emptyHint?: string } = {}
+): Promise<T[]> {
+  const { defaultIndex = 0, allowEmpty = false, emptyHint = "none" } = opts;
+  console.log(chalk.bold.white(`\n${title}`));
+  choices.forEach((c, i) => {
+    const hint = c.hint ? chalk.gray(`  — ${c.hint}`) : "";
+    console.log(`    ${chalk.bold.cyan(`${i + 1})`)} ${c.label}${hint}`);
+  });
+  const prompt = allowEmpty
+    ? `  › choose 1-${choices.length} in order (e.g. 3,1,2; blank = ${emptyHint}) [${defaultIndex + 1}]: `
+    : `  › choose 1-${choices.length} in order (e.g. 3,1,2) [${defaultIndex + 1}]: `;
+
+  for (;;) {
+    const raw = (await ask(chalk.gray(prompt), allowEmpty ? "" : String(defaultIndex + 1))).trim().toLowerCase();
+    if (allowEmpty && (!raw || raw === "done" || raw === "none" || raw === "0")) {
+      console.log(chalk.green(`  ✓ ${emptyHint}`));
+      return [];
+    }
+    const tokens = raw.split(/[\s,]+/).filter(Boolean);
+    const picked: number[] = [];
+    let bad: string | null = null;
+    for (const part of tokens) {
+      const range = part.match(/^(\d+)\s*-\s*(\d+)$/);
+      if (range) {
+        const a = Number(range[1]), b = Number(range[2]);
+        if (a < 1 || b > choices.length || b < a) { bad = part; break; }
+        for (let n = a; n <= b; n++) if (!picked.includes(n)) picked.push(n);
+      } else if (/^\d+$/.test(part)) {
+        const n = Number(part);
+        if (n < 1 || n > choices.length) { bad = part; break; }
+        if (!picked.includes(n)) picked.push(n);
+      } else { bad = part; break; }
+    }
+    if (!bad && picked.length) {
+      console.log(chalk.green(`  ✓ ${picked.map((n) => `${n}) ${choices[n - 1].label}`).join(" → ")}`));
+      return picked.map((n) => choices[n - 1].value);
+    }
+    console.log(chalk.red(`  ✗ ${bad ? `"${bad}" is not a valid choice` : "enter at least one number"} (1-${choices.length}).`));
+  }
+}
+
 export async function askNumber(
   question: string,
   fallback: number,

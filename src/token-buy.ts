@@ -378,7 +378,7 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
         );
         break;
       } catch (e: any) {
-        errors.push(`${pool ? `${pool.version.toUpperCase()} ${pool.address.slice(0, 10)}` : "registry V2"}: ${e?.message ?? e}`);
+        errors.push(`${pool ? `${pool.version.toUpperCase()} ${pool.address}` : "registry V2"}: ${e?.message ?? e}`);
       }
     }
     if (!quote) return fail(`no verified pool produced a safe quote (${errors.join(" | ")})`);

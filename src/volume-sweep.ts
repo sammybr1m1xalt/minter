@@ -343,14 +343,15 @@ export async function runVolumeSweepCli(
     `${rows.filter((r) => r.unknownData).length} had partial/unknown market data`
   ));
   console.log(chalk.gray(
-    "  " + pad("#", 3) + pad("token", 10) + pad("mcap", 11) + pad("liq", 10) +
+    "  " + pad("#", 3) + pad("token", 10) + pad("contract (full CA)", 43) +
+    pad("mcap", 11) + pad("liq", 10) +
     pad("liq/mcap", 10) + pad("vol5m", 9) + pad("vol1h", 9) + pad("vol4h", 9) +
     pad("vol24h", 9) + "vol24h/liq  status"
   ));
   verdicts.forEach((e, i) => {
     const r = e.row;
     const line = "  " + pad(String(i + 1), 3) +
-      pad(`${r.symbol ?? "unknown"} ${r.address.slice(0, 6)}…`, 10) +
+      pad(r.symbol ?? "unknown", 10) + r.address.padEnd(43) +
       pad(usd(r.marketCapUsd), 11) + pad(usd(r.liquidityUsd), 10) +
       pad(p(r.liquidityMcapPct), 10) +
       pad(usd(r.volumes["5m"]), 9) + pad(usd(r.volumes["1h"]), 9) +
@@ -371,9 +372,19 @@ export async function runVolumeSweepCli(
   }
   const warned = verdicts.filter((e) => e.row.warnings?.length && (e.v.ok || e === verdicts[0]));
   for (const { row } of warned.slice(0, 3)) {
-    console.log(chalk.yellow(`  ${row.address.slice(0, 10)}… notes: ${[...new Set(row.warnings!)].slice(0, 3).join("; ")}`));
+    console.log(chalk.yellow(`  ${row.address} notes: ${[...new Set(row.warnings!)].slice(0, 3).join("; ")}`));
   }
-  console.log(chalk.gray("\n  Read-only — no wallet loaded, nothing signed."));
+  // Every discovered CA is printed in full (copyable) — never truncated — so
+  // the operator can research any candidate outside this screen.
+  console.log(chalk.bold.white("\nDiscovered contract addresses (full CAs, copyable)"));
+  for (const [i, { row, v }] of verdicts.entries()) {
+    console.log(chalk.gray(
+      `  ${String(i + 1).padStart(2)}) ${row.address} · ${row.symbol ?? "unknown"} on ${row.chain} · ` +
+      `${v.ok ? chalk.green("PASS") : "skip"} · ${row.source === "onchain" ? "on-chain" : "OpenSea"}` +
+      (row.status ? ` · ${row.status}` : "")
+    ));
+  }
+  if (!onResult) console.log(chalk.gray("\n  Read-only — no wallet loaded, nothing signed."));
   console.log(chalk.gray("  Screen only: thin liquidity + high turnover means high price impact, sandwiching and rug risk,"));
   console.log(chalk.gray("  and OpenSea's indexed volume/mcap/liquidity can lag. Inspect with --lp-inspect before any trade.\n"));
   return 0;

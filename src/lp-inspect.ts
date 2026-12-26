@@ -313,7 +313,7 @@ async function inspectPool(
       const code = await rpcCall<string>(urls[0], "eth_getCode", [addrToCheck, "latest"], SCAN_TIMEOUT_MS);
       const owner = addrToCheck === pool ? null : (meta(addrToCheck, "owner") as string | null);
       for (const f of await capabilityFlags(typeof code === "string" ? code : "", owner)) flags.add(f);
-    } catch { notes.push(`bytecode unreadable for ${addrToCheck.slice(0, 10)}… — safety unknown`); }
+    } catch { notes.push(`bytecode unreadable for ${addrToCheck} — safety unknown`); }
   }
   const risk = classifyLpRisk({
     tvlUsd, volumeUsd, feePct, windowDays, token0: t0Info, token1: t1Info,
@@ -401,7 +401,7 @@ export async function runLpInspectCli(args: string[]): Promise<number> {
   for (const [i, c] of picked.entries()) {
     console.log(chalk.bold.white(`\n[${i + 1}/${picked.length}] ${c.dex} (${c.version})`));
     const r = await inspectPool(c.address, opts, chain, urls, undefined,
-      `token CA ${target.slice(0, 10)}… · ${c.sources.join("+")}`);
+      `token CA ${target} · ${c.sources.join("+")}`);
     if (r !== 0) code = r;
   }
   if (found.pools.length > picked.length) {

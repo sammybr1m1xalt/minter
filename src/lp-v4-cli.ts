@@ -69,7 +69,7 @@ async function ensureClApprovals(ctx: V4CliCtx, signer: Wallet, permit2: string,
       erc20Allowance = BigInt(CL_ABIS.ERC20.decodeFunctionResult("allowance", raw)[0]);
     } catch {}
     if (erc20Allowance < a.amount) {
-      await send(`approve Permit2 for ${a.token.slice(0, 10)}…`, a.token,
+      await send(`approve Permit2 for ${a.token}`, a.token,
         CL_ABIS.ERC20.encodeFunctionData("approve", [a.permit2, a.amount]));
     }
     let p2: any;
@@ -80,7 +80,7 @@ async function ensureClApprovals(ctx: V4CliCtx, signer: Wallet, permit2: string,
     } catch {}
     if (!p2 || BigInt(p2[0]) < a.amount || Number(p2[1]) < Math.floor(Date.now() / 1000) + 60) {
       const expiration = Math.min(4_294_967_295, Math.floor(Date.now() / 1000) + 3600);
-      await send(`Permit2 approve ${a.token.slice(0, 10)}…`, a.permit2,
+      await send(`Permit2 approve ${a.token}`, a.permit2,
         CL_ABIS.PERMIT2.encodeFunctionData("approve", [a.token, a.spender, a.amount, expiration]));
     }
   }
@@ -132,7 +132,7 @@ async function pickClPool(ctx: V4CliCtx, token: string): Promise<ClPoolInfo | nu
     const choice = await askChoice("Choose a CL pool to supply", eligible.slice(0, 8).map((p) => ({
       label: `fee ${p.key.fee / 10_000}% · spacing ${p.key.tickSpacing} · liq ${p.liquidity.toString()} · ${p.source}`,
       value: p,
-      hint: p.poolId.slice(0, 14) + "…",
+      hint: p.poolId,
     })));
     return choice;
   }

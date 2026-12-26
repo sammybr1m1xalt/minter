@@ -824,7 +824,7 @@ export async function scanHotTokens(opts: {
       ));
       console.log(
         chalk.gray(
-          "  #  token                                    sym    name                  buyers  xfers  decimals  flags"
+          "  #  contract (full CA)                        sym    name                  buyers  xfers  decimals  flags"
         )
       );
       const chosen = result.candidates.slice(0, opts.top);
@@ -842,7 +842,7 @@ export async function scanHotTokens(opts: {
         const supply = s.supply != null && s.decimals != null
           ? `${(Number(s.supply) / 10 ** s.decimals).toFixed(0)}` : "unknown";
         console.log(
-          `  ${String(offset + i + 1).padStart(2)} ${pad(c.address, 40)} ${pad(s.symbol ?? "unknown", 6)} ` +
+          `  ${String(offset + i + 1).padStart(2)} ${c.address.padEnd(42)} ${pad(s.symbol ?? "unknown", 6)} ` +
           `${pad(s.name ?? "unknown", 20)} ${String(c.buyers.size).padEnd(6)} ` +
           `${String(c.transfers).padEnd(6)} ${pad(s.decimals != null ? String(s.decimals) : "unknown", 8)} ` +
           `${[...s.flags, ...(c.b20Variant != null ? [`B20-${c.b20Variant === 0 ? "ASSET" : c.b20Variant === 1 ? "STABLECOIN" : c.b20Variant}`] : [])].join(", ")}`
@@ -869,10 +869,10 @@ export async function scanHotTokens(opts: {
       if (result.b20Created?.length) {
         const b20 = result.b20Created.slice(0, opts.top);
         console.log(chalk.bold.white(`\n${chain.key} — B20 creations (${result.b20Created.length} via B20Factory, ${window})`));
-        console.log(chalk.gray("  #  token                                    sym    name                  variant      dec  block"));
+        console.log(chalk.gray("  #  contract (full CA)                        sym    name                  variant      dec  block"));
         for (const [i, b] of b20.entries()) {
           console.log(
-            `  ${String(i + 1).padStart(2)} ${pad(b.address, 40)} ${pad(b.symbol ?? "unknown", 6)} ` +
+            `  ${String(i + 1).padStart(2)} ${b.address.padEnd(42)} ${pad(b.symbol ?? "unknown", 6)} ` +
             `${pad(b.name ?? "unknown", 20)} ${pad(b.variant === 0 ? "ASSET" : b.variant === 1 ? "STABLECOIN" : String(b.variant), 11)} ` +
             `${pad(b.decimals != null ? String(b.decimals) : "unknown", 4)} ${b.block}`
           );
