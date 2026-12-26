@@ -272,6 +272,7 @@ function collectFactoryLogs(
  */
 async function scanFactoryOnly(
   urls: string[], from: number, to: number, chainKey: string,
+  byAddr: Map<string, TokenCandidate>,
   touch: (addr: string, block: number) => TokenCandidate
 ): Promise<{ ok: boolean; chunks: number; pageBlocks: number; detail: string; errors: string[] }> {
   const factories = await factoryShapesFor(chainKey, urls);
@@ -319,9 +320,41 @@ async function scanFactoryOnly(
       collectFactoryLogs(logs, shape.sig, (l) => hexNum(l.blockNumber) ?? 0, touch);
     }
   }
+  // Address-scoped queries DO work on these nodes: recover mint-from-zero
+  // buyer counts for the top discovered tokens so ranking is not buyer-blind.
+  const top = [...byAddr.values()]
+    .sort((a, b) => b.pools.size - a.pools.size || a.firstBlock - b.firstBlock)
+    .slice(0, 12);
+  let enriched = 0;
+  const mintTopics = [ERC20_TRANSFER, ZERO_TOPIC, null];
+  for (const c of top) {
+    const callToken = (url: string, a: number, b: number, topics: (string | null)[]) =>
+      rpcCall<any[]>(url, "eth_getLogs", [{
+        address: c.address,
+        fromBlock: `0x${a.toString(16)}`,
+        toBlock: `0x${b.toString(16)}`,
+        topics,
+      }], LOG_TIMEOUT_MS);
+    let ok = true;
+    for (let start = from; start <= to; start += 500) {
+      const end = Math.min(to, start + 499);
+      const { logs } = await fetchLogsWithRetry(urls, start, end, mintTopics, callToken);
+      if (!logs) { ok = false; break; }
+      for (const l of logs) {
+        const topics: string[] = Array.isArray(l.topics) ? l.topics : [];
+        if (topics.length !== 3 || topics[1].toLowerCase() !== ZERO_TOPIC) continue;
+        const buyer = addressOfTopic(topics[2]);
+        if (!buyer) continue;
+        c.buyers.add(buyer);
+        c.transfers++;
+      }
+    }
+    if (ok) enriched++;
+  }
   return {
     ok: true, chunks: pages, pageBlocks: span, errors,
-    detail: `factory-only (${factories.length} verified factories; no RPC served unaddressed eth_getLogs, so ERC-20 Transfer-from-zero mint signal is unavailable)` +
+    detail: `factory-only (${factories.length} verified factories; no RPC served unaddressed eth_getLogs; ` +
+      `address-scoped Transfer-from-zero buyers recovered for ${enriched}/${top.length} discovered token(s))` +
       (errors.length ? ` — ${errors.length} log page(s) failed` : ""),
   };
 }
@@ -359,7 +392,7 @@ export async function scanTokenChain(
     return c;
   };
   if (!plan.chunkBlocks) {
-    const fb = await scanFactoryOnly(urls, from, to, chainKey, touch);
+    const fb = await scanFactoryOnly(urls, from, to, chainKey, byAddr, touch);
     if (!fb.ok) return { ok: false, candidates: [], chunks: fb.chunks, pageBlocks: fb.pageBlocks, detail: fb.detail };
     const candidates = [...byAddr.values()].sort(
       (a, b) => b.buyers.size - a.buyers.size || b.pools.size - a.pools.size ||
@@ -751,7 +784,7 @@ export async function scanHotTokens(opts: {
       }
       console.log(chalk.bold.white(
         `\n${chain.key} — ${window} — top ${opts.top} by ` +
-        `${result.scope === "factory-only" ? "fresh pools" : "distinct buyers"} ` +
+        `${result.scope === "factory-only" && result.candidates.every((c) => c.buyers.size === 0) ? "fresh pools" : "distinct buyers"} ` +
         chalk.gray(`(${result.chunks} × ${result.pageBlocks}-block pages)`)
       ));
       console.log(

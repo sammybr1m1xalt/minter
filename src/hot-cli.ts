@@ -1181,7 +1181,10 @@ function logRpcHint(chain: ChainProfile, detail: string): void {
     console.log(
       chalk.gray(
         `  → Set RPC_URL_${chain.key.toUpperCase()} in .env to a private/keyed endpoint; ` +
-          `public nodes reject wide log scans.`
+          `public nodes reject wide log scans.` +
+          (chain.key === "bnb" || chain.key === "base"
+            ? ` For ERC-20 discovery on ${chain.key}, --tokens-hot also has an address-scoped factory fallback.`
+            : "")
       )
     );
   }
@@ -1261,7 +1264,7 @@ export async function runHotCli(args: string[]): Promise<number> {
       let result: ScanResult | null = null;
       try {
         result = await scanChainRpc(urls, WINDOW_SECONDS[window], chain.key);
-        if (!result.ok && chain.chainId === 1 && etherscanKey()) {
+        if (!result.ok && (chain.chainId === 1 || chain.chainId === 56) && etherscanKey()) {
           try {
             const fallback = await scanEtherscan(chain.chainId, WINDOW_SECONDS[window]);
             if (fallback.ok) result = fallback;
