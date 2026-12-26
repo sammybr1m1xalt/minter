@@ -28,6 +28,7 @@ import { resolveRpcsForChain } from "./rpc-resolver";
 import { simulateTx } from "./simulate";
 import { getValidApiKey } from "./opensea-key";
 import { promptWalletChoice } from "./wallet-pick";
+import { dexRouterForChain, fetchDexBuyQuote } from "./dex-quote";
 import { askYesNo } from "./prompt";
 
 const OPENSEA_BASE = "https://api.opensea.io";
@@ -299,25 +300,33 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     maxPriceWei = parsed.maxPriceWei;
   }
 
+  // Prefer OpenSea's swap quote when the chain supports it; otherwise fall
+  // back to the live-verified on-chain V2 router (BNB) so the same safety
+  // gates still apply. Chains with neither are refused, never guessed.
+  const dex = dexRouterForChain(chain.key);
   const keyResult = await getValidApiKey({ timeoutMs: 8000, wallets: 1 });
-  if (!keyResult) {
-    console.error(chalk.red("\n❌ No usable OpenSea API key — swap quotes require one. Nothing was sent.\n"));
-    return 2;
+  const apiKey: string | null = keyResult?.api_key ?? null;
+  let osSupported = false;
+  if (apiKey) {
+    try { osSupported = await swapSupported(chain.key, apiKey); }
+    catch (e: any) { console.log(chalk.yellow(`  OpenSea chain check unavailable: ${e?.message ?? e}`)); }
   }
-  const apiKey = keyResult.api_key;
-
-  let supported: boolean;
-  try {
-    supported = await swapSupported(chain.key, apiKey);
-  } catch (e: any) {
-    console.error(chalk.red(`\n❌ ${e?.message ?? e} — nothing was sent.\n`));
-    return 2;
-  }
-  if (!supported) {
+  if (!osSupported && !dex) {
     console.error(
-      chalk.red(`\n❌ OpenSea does not support token swaps on ${chain.name} (${chain.key}) — nothing was sent.\n`)
+      chalk.red(
+        `\n❌ No swap backend for ${chain.name} (${chain.key}): ` +
+        `OpenSea swaps are unsupported (or no key) and no verified DEX router is registered — nothing was sent.\n`
+      )
     );
     return 2;
+  }
+  if (!osSupported && dex) {
+    console.log(
+      chalk.gray(
+        `  OpenSea swaps are not supported on ${chain.key} — quoting verified ${dex.dex} ` +
+        `router ${dex.spender} on-chain.`
+      )
+    );
   }
 
   const choice = await promptWalletChoice(opts.wallets);
@@ -338,7 +347,9 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
 
   let quote: SwapQuote;
   try {
-    quote = await fetchSwapQuote(chain, opts.token, amountWei, wallet.address, opts.slippageBps, apiKey);
+    quote = osSupported && apiKey
+      ? await fetchSwapQuote(chain, opts.token, amountWei, wallet.address, opts.slippageBps, apiKey)
+      : await fetchDexBuyQuote(chain, opts.token, amountWei, wallet.address, opts.slippageBps, urls);
   } catch (e: any) {
     return fail(e?.message ?? String(e));
   }
@@ -362,6 +373,7 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
   };
   const hasProfitGate = Object.values(profitOpts).some((v) => v != null && v !== false);
   if (hasProfitGate || opts.autoSell) {
+    if (!apiKey) return fail("OpenSea API key is required for profit/risk gates and --auto-sell — nothing was sent");
     const { fetchTokenMarketData, assertTokenProfit } = await import("./token-profit");
     const market = await fetchTokenMarketData(chain.key, opts.token, apiKey);
     const verdict = assertTokenProfit(
@@ -480,7 +492,9 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     console.log(chalk.yellow(`  ⚠ Sent, no receipt within ${RECEIPT_TIMEOUT_MS / 1000}s — ${finalHash}. Do not re-send blindly.`));
   }
   let code = receipt?.status === "SUCCESS" ? 0 : 1;
-  if (receipt?.status === "SUCCESS" && opts.autoSell) {
+  if (receipt?.status === "SUCCESS" && opts.autoSell && !apiKey) {
+    console.log(chalk.yellow("  Auto-sell skipped — OpenSea swap quotes (needed for the sell step) are unavailable on this run."));
+  } else if (receipt?.status === "SUCCESS" && opts.autoSell) {
     const { readReceivedTokenAmount, executeTokenAutoSell } = await import("./token-sell");
     const received = await readReceivedTokenAmount(provider, finalHash, opts.token, signer.address);
     if (received == null) {
@@ -489,7 +503,7 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
       );
     } else {
       code = await executeTokenAutoSell({
-        token: opts.token, received, chain, signer, urls, provider, apiKey,
+        token: opts.token, received, chain, signer, urls, provider, apiKey: apiKey ?? "",
         slippageBps: opts.slippageBps, entryCostWei: quote.value,
         targetRoiPct: opts.targetRoiPct, allowLoss: opts.allowLoss, rbf: opts.rbf,
       });

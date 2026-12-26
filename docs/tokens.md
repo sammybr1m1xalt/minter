@@ -62,7 +62,11 @@ npm start -- --token-buy 0x… --amount 0.01 --chain base --slippage-bps 50 \
   --min-out 950000000000000000000 --max-price 0.02 --yes --rbf
 ```
 
-Requires an explicit `--chain` (never guessed), a positive `--amount`, and a usable OpenSea API key. Checks `/api/v2/chains` for `supports_swaps` on that chain at runtime — BNB, for example, is not in OpenSea's token-swap chain list. Loads wallets via the wizard's loader and prompts which wallet should sign in an interactive terminal (`--wallets <spec>` selects headlessly; encrypted `wallets.json` asks for its passphrase once).
+Requires an explicit `--chain` (never guessed) and a positive `--amount`. Loads wallets via the wizard's loader and prompts which wallet should sign in an interactive terminal (`--wallets <spec>` selects headlessly; encrypted `wallets.json` asks for its passphrase once).
+
+**Swap backend (`src/token-buy.ts` + `src/dex-quote.ts`):** prefers OpenSea's `/api/v2/swap/quote` when `/api/v2/chains` reports `supports_swaps` for the chain. OpenSea does **not** support token swaps on BNB, so on BNB `--token-buy` quotes the **live-verified PancakeSwap V2 router** from `src/lp-dexes.ts` (`0x10ED43C7…`, 0.25% fee) directly on-chain — no OpenSea key needed for the quote. Before building calldata it verifies `router.factory()` and `router.WETH()` at runtime, requires a direct `WBNB`/token V2 pair with non-zero reserves, and cross-checks `getAmountsOut` against the pair's own constant-product math (a >2% disagreement refuses). The resulting `SwapQuote` goes through **every existing gate**: `minOut` bound as a 32-byte ABI word in `swapExactETHForTokens`, slippage floor, `--min-out`, `--max-price`, `simulateTx`, gas/balance checks, blast + RBF receipt polling, and the Phase 3 `--max-price-impact` gate. Chains with neither OpenSea swaps nor a registered verified router are refused.
+
+**BNB caveats:** only a direct `WBNB`/token V2 pair is routed (no multi-hop or V3); a swap that reverts in simulation is refused before signing; BNB nodes check `eth_call` `value` against the sender's balance, so an unfunded wallet fails simulation before the balance check. Phase 3 USD profit gates and `--auto-sell` still need an OpenSea key for market data / sell quotes — without one they refuse or skip honestly rather than guessing prices.
 
 Requests `GET /api/v2/swap/quote` with `single_transaction_only=true`, then applies independent safety gates **before** signing:
 
