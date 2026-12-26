@@ -31,11 +31,15 @@ not comparable, so there is no merged top-10. Windows are `5m`, `15m`, `30m`,
 the chain's own block rate; up to 150 ranges are scanned, so a `12h` window is
 reachable even on sub-second-finality chains. If a chain needs more than the
 cap, or a page is refused, the result is `UNKNOWN` or an explicit partial-scan
-warning — never a silently truncated "no hot contracts" verdict. A refused scan
-also points at `RPC_URL_<CHAIN>` in `.env`: `--hot` already uses that private
-endpoint when set, and public nodes reject wide `eth_getLogs` ranges. The Etherscan
-fallback also flags a full 1,000-result page as truncated. A chain whose logs
-cannot be read is reported as `UNKNOWN`.
+warning — never a silently truncated "no hot contracts" verdict. `src/log-caps.ts`
+probes each endpoint gently (10-block witness clamped to its own head, then one
+larger cap probe) and partitions the window across endpoints by their own caps,
+so a 10-block-rate-limited RPC cannot throttle a 2000-block-capable peer; empty
+or lagging endpoints are demoted, not deleted. A refused scan also points at
+`RPC_URL_<CHAIN>` in `.env`: `--hot` already uses that private endpoint when set,
+and public nodes reject wide `eth_getLogs` ranges. The Etherscan fallback also
+flags a full 1,000-result page as truncated. A chain whose logs cannot be read
+is reported as `UNKNOWN`.
 
 The scanner's per-request budget is `RPC_TIMEOUT_MS` from `.env` (default
 `15000` ms); it used to be a hardcoded `8000` that ignored the setting, so a

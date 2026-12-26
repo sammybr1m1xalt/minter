@@ -1,34 +1,42 @@
 // ── Per-endpoint eth_getLogs capability probe ─────────────────────────────────
 //
-// Public Ethereum RPCs differ wildly in what unaddressed eth_getLogs they allow:
+// Public RPCs differ wildly in what unaddressed eth_getLogs they allow:
 //   - Alchemy free tier: 10-block range
 //   - Cloudflare: 800-block range, but silently returns [] for unaddressed
 //     Transfer queries (0 logs where Alchemy sees 6600 in the same 10 blocks)
 //   - drpc / 1rpc / Pokt: 50-100 blocks
 //   - publicnode: refuses ANY query without an `address`
+//   - lagging nodes: reject a head-relative range with "beyond current head"
 //
 // A fixed 2000-block page plus first-endpoint-wins turned "no RPC can read this
 // window" into "no ERC-20 activity found" whenever one endpoint answered []
-// for a short window. Probe once per scan:
-//   1. a wide unaddressed page to learn each endpoint's max block range, and
-//   2. a narrow witness query on a universally active topic to reject endpoints
-//      that answer empty logs while another endpoint sees real ones.
-// Then adopt the smallest page size all usable endpoints can serve, and refuse
-// over-cap windows honestly instead of truncating or claiming an empty chain.
+// for a short window. But an aggressive 2000-block capability probe can itself
+// trigger rate limits ("request limit reached", "limit exceeded") and knock
+// healthy endpoints out of the pool on L2s. So probe gently in two stages:
+//   1. a small 10-block unaddressed query on EVERY endpoint (clamped to that
+//      endpoint's own head, with one retry on a transient refusal);
+//   2. a single larger page on endpoints that passed stage 1, to discover their
+//      true cap — a failed escalation only limits that endpoint's page size,
+//      it never removes the endpoint.
+// Endpoints that answer empty while another sees real logs are DEMOTED to the
+// end of the fallback list, not deleted. Unusable windows are still reported
+// honestly as UNKNOWN rather than as an empty chain.
 
 export interface LogCap {
   url: string;
   /** Blocks per page this endpoint accepted; 0 means unusable for unaddressed logs. */
   maxBlocks: number;
-  /** Short, key-free reason when unusable. */
+  /** Short, key-free reason when degraded or unusable. */
   reason?: string;
   host: string;
 }
 
 export interface LogCapPlan {
   caps: LogCap[];
-  /** Usable endpoints first, biggest cap first; unusable ones are excluded. */
+  /** Usable endpoints first, biggest cap first; demoted/silent-empty ones last. */
   urls: string[];
+  /** Endpoints that answered empty while another saw logs — never trust their [] as coverage. */
+  demotedUrls: string[];
   chunkBlocks: number | null;
   detail: string;
 }
@@ -36,13 +44,16 @@ export interface LogCapPlan {
 export interface LogCapOptions {
   urls: string[];
   toBlock: number;
-  /** Representative scan topics for the wide range-limit probe. */
+  /** Representative scan topics for the larger range-limit probe. */
   topics: (string | null)[];
-  /** Broad always-active topic for the narrow empty-log witness check. */
+  /** Broad always-active topic for the small liveness/witness query. */
   witnessTopics: (string | null)[];
   /** Must return the log array or throw on JSON-RPC/HTTP error. */
   call: (url: string, from: number, to: number, topics: (string | null)[]) => Promise<any[]>;
+  /** Optional per-endpoint head reader, so lagging nodes are probed at their own head. */
+  blockNumber?: (url: string) => Promise<number>;
   hardCap?: number;
+  smallSpan?: number;
 }
 
 function hostOf(url: string): string {
@@ -75,88 +86,134 @@ function refusalReason(message: string): string {
   const safe = message.replace(/https?:\/\/\S+/gi, "<url>").replace(/\/v\d\/[A-Za-z0-9_-]+/g, "/v*/<key>");
   const m = safe.toLowerCase();
   if (m.includes("specify an address")) return "requires an address";
-  if (m.includes("rate limit") || m.includes("too many requests")) return "rate limited";
+  if (m.includes("rate limit") || m.includes("too many requests") || m.includes("request limit") || m.includes("limit exceeded")) return "rate limited";
   if (m.includes("unauthorized") || m.includes("apikey") || m.includes("api key")) return "unauthorized";
   if (m.includes("<!doctype") || m.includes("<html")) return "non-JSON response";
-  if (m.includes("method not found") || m.includes("not supported")) return "eth_getLogs unsupported";
+  if (m.includes("method not found") || m.includes("not supported") || m.includes("is not allowed")) return "eth_getLogs unsupported";
   return safe.length > 90 ? safe.slice(0, 90) : safe;
 }
+
+const isTransient = (message: string): boolean =>
+  /rate limit|request limit|limit exceeded|429|timeout|fetch failed|50[023]|socket/i.test(message);
 
 interface RawCap {
   url: string;
   host: string;
-  capOk: boolean;
-  capBlocks: number | null;
-  capErr: string | null;
+  smallOk: boolean;
+  smallBlocks: number;
   witness: number | null;
-  witnessErr: string | null;
+  witnessFrom: number;
+  witnessTo: number;
+  maxBlocks: number;
+  reason: string | null;
+  lagging: boolean;
+  demoted: boolean;
+  ownHead: number | null;
 }
 
-/** Probe all endpoints in parallel and pick a page size every usable one serves. */
+/** Probe all endpoints gently and pick a page size every usable one serves. */
 export async function planLogPages(opts: LogCapOptions): Promise<LogCapPlan> {
   const hardCap = opts.hardCap ?? 2000;
+  const smallSpan = Math.min(opts.smallSpan ?? 10, hardCap);
   const to = opts.toBlock;
   const wideFrom = Math.max(0, to - Math.min(hardCap - 1, 1999));
-  const wideSpan = to - wideFrom + 1;
-  const witnessSpan = Math.min(10, wideSpan);
-  const witnessFrom = Math.max(0, to - witnessSpan + 1);
 
+  // Stage 0+1: read each endpoint's own head, then run ONE small witness query.
   const raw: RawCap[] = await Promise.all(opts.urls.map(async (url): Promise<RawCap> => {
     const host = hostOf(url);
-    const [wide, witness] = await Promise.allSettled([
-      opts.call(url, wideFrom, to, opts.topics),
-      opts.call(url, witnessFrom, to, opts.witnessTopics),
-    ]);
-    const capErr = wide.status === "rejected"
-      ? String((wide.reason as any)?.message ?? wide.reason) : null;
-    const witnessErr = witness.status === "rejected"
-      ? String((witness.reason as any)?.message ?? witness.reason) : null;
+    let ownHead: number | null = null;
+    if (opts.blockNumber) {
+      try {
+        const n = await opts.blockNumber(url);
+        if (Number.isInteger(n) && n > 0) ownHead = n;
+      } catch { /* fall back to shared head */ }
+    }
+    const ownTo = ownHead != null ? Math.min(to, ownHead) : to;
+    const smallFrom = Math.max(0, ownTo - smallSpan + 1);
+    let smallOk = false;
+    let witness: number | null = null;
+    let smallErr = "no RPC answered";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const logs = await opts.call(url, smallFrom, ownTo, opts.witnessTopics);
+        smallOk = true;
+        witness = logs.length;
+        break;
+      } catch (e: any) {
+        smallErr = String(e?.message ?? e);
+        if (attempt === 0 && isTransient(smallErr)) {
+          await new Promise((r) => setTimeout(r, 350));
+        } else break;
+      }
+    }
+    const advertised = parseLogRangeCap(smallErr);
+    const smallBlocks = smallOk
+      ? Math.min(hardCap, ownTo - smallFrom + 1)
+      : advertised != null ? Math.min(hardCap, advertised) : 0;
     return {
-      url, host,
-      capOk: wide.status === "fulfilled",
-      capBlocks: wide.status === "fulfilled" ? Math.min(hardCap, wideSpan) : parseLogRangeCap(capErr!),
-      capErr,
-      witness: witness.status === "fulfilled" ? witness.value.length : null,
-      witnessErr,
+      url, host, smallOk, smallBlocks, witness,
+      witnessFrom: smallFrom, witnessTo: ownTo,
+      maxBlocks: smallBlocks,
+      reason: smallOk ? null : refusalReason(smallErr),
+      lagging: ownHead != null && ownHead < to - 2,
+      demoted: false,
+      ownHead,
     };
   }));
 
-  // If any endpoint sees real unaddressed Transfer logs in the same witness
-  // window, an endpoint returning [] is silently lying about coverage.
-  const maxWitness = Math.max(0, ...raw.map((r) => r.witness ?? 0));
-  const caps: LogCap[] = raw.map((r): LogCap => {
-    if (maxWitness > 0 && (r.witness === 0 || r.witness === null)) {
-      return {
-        url: r.url, host: r.host, maxBlocks: 0,
-        reason: r.witnessErr
-          ? refusalReason(r.witnessErr)
-          : "returns empty unaddressed logs",
-      };
+  // Stage 2: try to discover a larger page ONLY on endpoints that passed the
+  // small probe. A failed escalation keeps the proven small cap — never drops
+  // a working endpoint because a wide query hit a quota or a lagging head.
+  await Promise.all(raw.map(async (r): Promise<void> => {
+    if (!r.smallOk || r.maxBlocks >= hardCap) return;
+    const ownTo = r.ownHead != null ? Math.min(to, r.ownHead) : to;
+    const from = Math.max(0, Math.min(wideFrom, ownTo - r.maxBlocks));
+    try {
+      await opts.call(r.url, from, ownTo, opts.topics);
+      r.maxBlocks = Math.min(hardCap, ownTo - from + 1);
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      const cap = parseLogRangeCap(msg);
+      if (cap != null) r.maxBlocks = Math.max(r.smallBlocks, Math.min(hardCap, cap));
+      // else: keep r.smallBlocks, endpoint stays usable.
     }
-    // Wide probe hit a transient/quota error with no advertised cap, but the
-    // narrow witness actually returned logs — that page size is proven usable.
-    if (r.witness !== null && r.witness > 0 && !r.capOk && r.capBlocks === null) {
-      return { url: r.url, host: r.host, maxBlocks: Math.min(hardCap, witnessSpan) };
-    }
-    let cap = r.capOk ? Math.min(hardCap, wideSpan) : (r.capBlocks ?? 0);
-    if (!r.capOk && (maxWitness > 0 || r.witness !== null)) {
-      // The narrow witness query itself succeeded (or saw logs), so that page
-      // size is proven accepted even when the wide probe hit the range cap.
-      cap = Math.min(cap || witnessSpan, witnessSpan);
-    }
-    if (cap > 0) return { url: r.url, host: r.host, maxBlocks: cap };
-    return {
-      url: r.url, host: r.host, maxBlocks: 0,
-      reason: r.capErr ? refusalReason(r.capErr) : "log range refused",
-    };
-  });
+  }));
+
+  // Demote (do NOT delete) an endpoint that answered 0 logs on the EXACT same
+  // witness range where another endpoint saw real logs: give it one retry first
+  // to rule out a transient empty response, then keep it as a last-resort
+  // fallback whose [] is never accepted as successful page coverage.
+  const positive = raw.filter((q) => q.smallOk && (q.witness ?? 0) > 0);
+  await Promise.all(raw.map(async (r): Promise<void> => {
+    if (!r.smallOk || r.witness !== 0 || !positive.some((q) =>
+      q.witnessFrom === r.witnessFrom && q.witnessTo === r.witnessTo
+    )) return;
+    try {
+      const again = await opts.call(r.url, r.witnessFrom, r.witnessTo, opts.witnessTopics);
+      if (again.length > 0) { r.witness = again.length; return; }
+    } catch { /* keep demotion */ }
+    r.demoted = true;
+  }));
+
+  const caps: LogCap[] = raw.map((r): LogCap => ({
+    url: r.url,
+    host: r.host,
+    maxBlocks: r.maxBlocks,
+    reason: r.demoted ? "returns empty unaddressed logs (last fallback)" :
+      (r.lagging ? "lagging head (last fallback)" : (r.reason ?? undefined)),
+  }));
 
   const usable = caps.filter((c) => c.maxBlocks > 0)
-    .sort((a, b) => b.maxBlocks - a.maxBlocks);
+    .sort((a, b) => {
+      const ra = raw.find((r) => r.url === a.url), rb = raw.find((r) => r.url === b.url);
+      if (Boolean(ra?.demoted) !== Boolean(rb?.demoted)) return ra?.demoted ? 1 : -1;
+      if (Boolean(ra?.lagging) !== Boolean(rb?.lagging)) return ra?.lagging ? 1 : -1;
+      return b.maxBlocks - a.maxBlocks;
+    });
   if (!usable.length) {
     const reasons = caps.map((c) => `${c.host}: ${c.reason ?? "unusable"}`).join("; ");
     return {
-      caps, urls: [], chunkBlocks: null,
+      caps, urls: [], demotedUrls: [], chunkBlocks: null,
       detail: `no RPC served unaddressed eth_getLogs (${reasons})`,
     };
   }
@@ -165,9 +222,45 @@ export async function planLogPages(opts: LogCapOptions): Promise<LogCapPlan> {
   return {
     caps,
     urls: usable.map((c) => c.url),
+    demotedUrls: raw.filter((r) => r.demoted).map((r) => r.url),
     chunkBlocks,
     detail,
   };
+}
+
+/**
+ * Partition [from, to] across usable endpoints by their own caps, newest end
+ * first, within a global page budget. A 10-block-rate-limited endpoint can no
+ * longer throttle a 2000-block-capable endpoint on the same chain: the fast
+ * endpoint takes the bulk of the window, the slow one only covers what is left.
+ * Returns null when even the best allocation cannot cover the window.
+ */
+export function planLogSlices(
+  plan: LogCapPlan, from: number, to: number, maxChunks = 150
+): Array<{ url: string; from: number; to: number; maxBlocks: number }> | null {
+  const slices: Array<{ url: string; from: number; to: number; maxBlocks: number }> = [];
+  const demoted = new Set(plan.demotedUrls);
+  let cursor = to;
+  let used = 0;
+  for (const url of plan.urls.filter((u) => !demoted.has(u))) {
+    const cap = plan.caps.find((c) => c.url === url)?.maxBlocks ?? 0;
+    if (cap <= 0 || cursor < from || used >= maxChunks) break;
+    const pages = Math.min(maxChunks - used, Math.ceil((cursor - from + 1) / cap));
+    const covered = Math.min(cursor - from + 1, pages * cap);
+    const sliceFrom = cursor - covered + 1;
+    for (let p = sliceFrom; p <= cursor; p += cap) {
+      slices.push({ url, from: p, to: Math.min(cursor, p + cap - 1), maxBlocks: cap });
+      used++;
+    }
+    cursor = sliceFrom - 1;
+  }
+  if (cursor >= from) return null;
+  return slices.reverse();
+}
+
+/** Other usable endpoints able to serve a page of this span, as fallbacks. */
+export function fallbackUrlsFor(plan: LogCapPlan, span: number): string[] {
+  return plan.urls.filter((u) => (plan.caps.find((c) => c.url === u)?.maxBlocks ?? 0) >= span);
 }
 
 /** One bounded retry for transient rate limits/timeouts; never fabricates logs. */
@@ -177,18 +270,21 @@ export async function fetchLogsWithRetry(
   to: number,
   topics: (string | null)[],
   call: (url: string, from: number, to: number, topics: (string | null)[]) => Promise<any[]>,
-  delayMs = 400
+  delayMs = 400,
+  isValid?: (logs: any[], url: string) => boolean
 ): Promise<{ logs: any[] | null; error: string | null }> {
   let lastErr = "no RPC answered";
   for (let attempt = 0; attempt < 2; attempt++) {
     for (const url of urls) {
       try {
-        return { logs: await call(url, from, to, topics), error: null };
+        const logs = await call(url, from, to, topics);
+        if (!isValid || isValid(logs, url)) return { logs, error: null };
+        lastErr = "empty logs from demoted endpoint";
       } catch (e: any) {
         lastErr = String(e?.message ?? e);
       }
     }
-    if (attempt === 0 && /rate limit|429|timeout|fetch failed|50[023]|socket/i.test(lastErr)) {
+    if (attempt === 0 && isTransient(lastErr)) {
       await new Promise((r) => setTimeout(r, delayMs));
     } else break;
   }

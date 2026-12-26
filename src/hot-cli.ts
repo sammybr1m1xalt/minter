@@ -28,7 +28,7 @@ import { readHotRowBatch } from "./hot-multicall";
 import { DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import { localPublicSnipe } from "./local-mint";
 import { fetchAbi, deriveMintCandidates } from "./abi-mint";
-import { planLogPages, fetchLogsWithRetry } from "./log-caps";
+import { planLogPages, planLogSlices, fallbackUrlsFor, fetchLogsWithRetry } from "./log-caps";
 import { loadEnvKeys, promptWalletPassphrase, selectFromLoaded, walletFilePath, type LoadedWallet } from "./wizard";
 
 const ZERO_TOPIC = "0x" + "0".repeat(64);
@@ -428,34 +428,41 @@ export async function scanChainRpc(
     topics: mintTopics(LOG_SHAPES[0]),
     witnessTopics: [ERC721_TRANSFER],
     call: callLogs,
+    blockNumber: (url) => rpcCall<string>(url, "eth_blockNumber", [], DEFAULT_READ_TIMEOUT_MS)
+      .then((h) => hexNum(h) ?? 0),
   });
-  const chunkBlocks = plan.chunkBlocks ?? CHUNK_BLOCKS;
   if (!plan.chunkBlocks) {
     return { ok: false, candidates: [], detail: plan.detail, chunks: 0 };
   }
-  const chunks = Math.ceil((to - from + 1) / chunkBlocks);
-  if (chunks > MAX_CHUNKS) {
+  const checkLogs = (logs: any[], url: string) =>
+    !(logs.length === 0 && plan.demotedUrls.includes(url));
+  const slices = planLogSlices(plan, from, to, MAX_CHUNKS);
+  if (!slices) {
+    const bestCap = Math.max(...plan.caps.map((c) => c.maxBlocks));
     return {
       ok: false,
       candidates: [],
       detail:
-        `window needs ${chunks} pages of ${chunkBlocks} blocks (cap ${MAX_CHUNKS}) at ${rate.toFixed(2)} blocks/s ` +
+        `window needs more than ${MAX_CHUNKS} pages even using the fastest cap (${bestCap} blocks) at ${rate.toFixed(2)} blocks/s ` +
         `on ${chainKey} — refused rather than truncated; use a shorter window or an RPC with a higher ` +
         `eth_getLogs range (${plan.detail})`,
-      chunks,
+      chunks: 0,
     };
   }
+  const urlsForSlice = (s: { from: number; to: number; url: string }) => {
+    const span = s.to - s.from + 1;
+    return [s.url, ...fallbackUrlsFor(plan, span).filter((u) => u !== s.url)];
+  };
   const raw: RawMintLog[] = [];
   const errors: string[] = [];
-  for (let start = from; start <= to; start += chunkBlocks) {
-    const end = Math.min(to, start + chunkBlocks - 1);
-    const shape = LOG_SHAPES.find((s) => s.sig === ERC721_TRANSFER)!;
-    const topics = mintTopics(shape);
+  const shape0 = LOG_SHAPES.find((s) => s.sig === ERC721_TRANSFER)!;
+  for (const slice of slices) {
+    const topics = mintTopics(shape0);
     const { logs: got, error: lastErr } = await fetchLogsWithRetry(
-      plan.urls, start, end, topics, callLogs
+      urlsForSlice(slice), slice.from, slice.to, topics, callLogs, 400, checkLogs
     );
     if (!got) {
-      errors.push(`blocks ${start}-${end}: ${lastErr || "no RPC answered"}`);
+      errors.push(`blocks ${slice.from}-${slice.to}: ${lastErr || "no RPC answered"}`);
       continue;
     }
     for (const l of got) {
@@ -464,17 +471,16 @@ export async function scanChainRpc(
         address: l.address ?? "",
         topics: Array.isArray(l.topics) ? l.topics : [],
         blockNumber: bn ?? 0,
-        shape: shape.label,
+        shape: shape0.label,
       });
     }
   }
   // ERC-1155 uses a different indexed position for `from`; scan those too.
   for (const shape of LOG_SHAPES.slice(1)) {
     const topics = mintTopics(shape);
-    for (let start = from; start <= to; start += chunkBlocks) {
-      const end = Math.min(to, start + chunkBlocks - 1);
+    for (const slice of slices) {
       const { logs: all } = await fetchLogsWithRetry(
-        plan.urls, start, end, topics, callLogs
+        urlsForSlice(slice), slice.from, slice.to, topics, callLogs, 400, checkLogs
       );
       if (!all) continue;
       for (const l of all) {
@@ -488,6 +494,7 @@ export async function scanChainRpc(
       }
     }
   }
+  const chunks = slices.length;
   if (errors.length && !raw.length) {
     return { ok: false, candidates: [], detail: `log scan refused: ${errors[0]}`, chunks };
   }

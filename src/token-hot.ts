@@ -27,7 +27,8 @@ import {
 } from "./site-scanner";
 import { getValidApiKey } from "./opensea-key";
 import { scanSwapVolume } from "./lp-swap-volume";
-import { planLogPages, fetchLogsWithRetry } from "./log-caps";
+import { planLogPages, planLogSlices, fallbackUrlsFor, fetchLogsWithRetry } from "./log-caps";
+import { dexesForChain } from "./lp-dexes";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 
@@ -206,6 +207,123 @@ export interface TokenScanResult {
   detail: string;
   chunks: number;
   pageBlocks: number;
+  /** "factory-only" when no RPC served unaddressed Transfer-from-zero logs. */
+  scope?: string;
+}
+
+/** Scan one chain's RPCs for ERC-20 mints and newly created liquidity pools. */
+interface FactoryShape {
+  address: string;
+  sig: string;
+  topics: (string | null)[];
+}
+
+/** Verified factory addresses for address-scoped fallback scans. */
+async function factoryShapesFor(
+  chainKey: string, urls: string[]
+): Promise<FactoryShape[]> {
+  const out: FactoryShape[] = [];
+  for (const d of dexesForChain(chainKey)) {
+    out.push(d.version === "v2"
+      ? { address: d.factory.toLowerCase(), sig: PAIR_CREATED, topics: [PAIR_CREATED, null, null] }
+      : { address: d.factory.toLowerCase(), sig: POOL_CREATED, topics: [POOL_CREATED, null, null, null] });
+  }
+  const uniV3 = "0x1f98431c8ad98523631ae4a59f267346ea31f984";
+  if (["ethereum", "base", "bnb", "robinhood"].includes(chainKey) && !out.some((f) => f.address === uniV3)) {
+    try {
+      const code = await rpcCall<string>(urls[0], "eth_getCode", [uniV3, "latest"], SCREEN_TIMEOUT_MS);
+      if (typeof code === "string" && code.length > 2) {
+        out.push({ address: uniV3, sig: POOL_CREATED, topics: [POOL_CREATED, null, null, null] });
+      }
+    } catch { /* never invent an unverified factory */ }
+  }
+  return out;
+}
+
+function collectFactoryLogs(
+  logs: any[], shapeSig: string, blockOf: (l: any) => number,
+  touch: (addr: string, block: number) => TokenCandidate
+): void {
+  for (const l of logs) {
+    const block = blockOf(l);
+    const topics: string[] = Array.isArray(l.topics) ? l.topics : [];
+    const t0 = cleanToken(addressOfTopic(topics[1]));
+    const t1 = cleanToken(addressOfTopic(topics[2]));
+    let pool: string | null = null;
+    try {
+      const decoded = shapeSig === PAIR_CREATED
+        ? AbiCoder.defaultAbiCoder().decode(["address", "uint256"], l.data ?? "0x")[0]
+        : AbiCoder.defaultAbiCoder().decode(["int24", "address"], l.data ?? "0x")[1];
+      pool = String(decoded).toLowerCase();
+    } catch { /* pool address optional */ }
+    for (const t of [t0, t1]) {
+      if (!t) continue;
+      const c = touch(t, block);
+      if (pool) c.pools.add(pool);
+    }
+  }
+}
+
+/**
+ * Fallback when every RPC refuses unaddressed eth_getLogs (common on BNB/Base
+ * public nodes): discover tokens from verified DEX factory creation logs using
+ * address-scoped queries, which those nodes DO serve. Honestly reports the
+ * narrower scope (no Transfer-from-zero mint signal).
+ */
+async function scanFactoryOnly(
+  urls: string[], from: number, to: number, chainKey: string,
+  touch: (addr: string, block: number) => TokenCandidate
+): Promise<{ ok: boolean; chunks: number; pageBlocks: number; detail: string; errors: string[] }> {
+  const factories = await factoryShapesFor(chainKey, urls);
+  if (!factories.length) {
+    return { ok: false, chunks: 0, pageBlocks: 0, errors: [],
+      detail: `no RPC served unaddressed eth_getLogs and no verified DEX factories for ${chainKey}` };
+  }
+  const makeCall = (address: string) => (url: string, a: number, b: number, topics: (string | null)[]) =>
+    rpcCall<any[]>(url, "eth_getLogs", [{
+      address,
+      fromBlock: `0x${a.toString(16)}`,
+      toBlock: `0x${b.toString(16)}`,
+      topics,
+    }], LOG_TIMEOUT_MS);
+
+  let span = 0;
+  for (const probe of [2000, 1000, 500, 100, 10]) {
+    for (const url of urls) {
+      try {
+        await makeCall(factories[0].address)(url, Math.max(0, to - probe + 1), to, factories[0].topics);
+        span = probe;
+        break;
+      } catch { /* next endpoint or smaller span */ }
+    }
+    if (span) break;
+  }
+  if (!span) {
+    return { ok: false, chunks: 0, pageBlocks: 0, errors: [],
+      detail: "no RPC served unaddressed or address-scoped factory eth_getLogs" };
+  }
+  const pages = Math.ceil((to - from + 1) / span);
+  if (pages > MAX_CHUNKS) {
+    return { ok: false, chunks: pages, pageBlocks: span, errors: [],
+      detail: `factory-only window needs ${pages} pages of ${span} blocks (cap ${MAX_CHUNKS}) on ${chainKey} — use a shorter window` };
+  }
+  const errors: string[] = [];
+  for (let start = from; start <= to; start += span) {
+    const end = Math.min(to, start + span - 1);
+    for (const shape of factories) {
+      const { logs, error } = await fetchLogsWithRetry(urls, start, end, shape.topics, makeCall(shape.address));
+      if (!logs) {
+        errors.push(`blocks ${start}-${end} ${shape.address.slice(0, 10)}: ${error}`);
+        continue;
+      }
+      collectFactoryLogs(logs, shape.sig, (l) => hexNum(l.blockNumber) ?? 0, touch);
+    }
+  }
+  return {
+    ok: true, chunks: pages, pageBlocks: span, errors,
+    detail: `factory-only (${factories.length} verified factories; no RPC served unaddressed eth_getLogs, so ERC-20 Transfer-from-zero mint signal is unavailable)` +
+      (errors.length ? ` — ${errors.length} log page(s) failed` : ""),
+  };
 }
 
 /** Scan one chain's RPCs for ERC-20 mints and newly created liquidity pools. */
@@ -227,18 +345,9 @@ export async function scanTokenChain(
     topics: [ERC20_TRANSFER, ZERO_TOPIC, null],
     witnessTopics: [ERC20_TRANSFER],
     call: callLogs,
+    blockNumber: (url) => rpcCall<string>(url, "eth_blockNumber", [], SCREEN_TIMEOUT_MS)
+      .then((h) => hexNum(h) ?? 0),
   });
-  const chunkBlocks = plan.chunkBlocks ?? CHUNK_BLOCKS;
-  if (!plan.chunkBlocks) {
-    return { ok: false, candidates: [], chunks: 0, pageBlocks: 0, detail: plan.detail };
-  }
-  const chunks = Math.ceil((to - from + 1) / chunkBlocks);
-  if (chunks > MAX_CHUNKS) {
-    return {
-      ok: false, candidates: [], chunks, pageBlocks: chunkBlocks,
-      detail: `window needs ${chunks} pages of ${chunkBlocks} blocks (cap ${MAX_CHUNKS}) at ${rate.toFixed(2)} blocks/s on ${chainKey} — refused rather than truncated; use a shorter window or an RPC with a higher eth_getLogs range (${plan.detail})`,
-    };
-  }
   const byAddr = new Map<string, TokenCandidate>();
   const touch = (addr: string, block: number): TokenCandidate => {
     let c = byAddr.get(addr);
@@ -249,20 +358,43 @@ export async function scanTokenChain(
     c.firstBlock = Math.min(c.firstBlock, block);
     return c;
   };
+  if (!plan.chunkBlocks) {
+    const fb = await scanFactoryOnly(urls, from, to, chainKey, touch);
+    if (!fb.ok) return { ok: false, candidates: [], chunks: fb.chunks, pageBlocks: fb.pageBlocks, detail: fb.detail };
+    const candidates = [...byAddr.values()].sort(
+      (a, b) => b.buyers.size - a.buyers.size || b.pools.size - a.pools.size ||
+        b.transfers - a.transfers || a.firstBlock - b.firstBlock
+    );
+    return {
+      ok: true, candidates, chunks: fb.chunks, pageBlocks: fb.pageBlocks,
+      scope: "factory-only", detail: fb.detail,
+    };
+  }
+  const checkLogs = (logs: any[], url: string) =>
+    !(logs.length === 0 && plan.demotedUrls.includes(url));
+  const slices = planLogSlices(plan, from, to, MAX_CHUNKS);
+  if (!slices) {
+    const bestCap = Math.max(...plan.caps.map((c) => c.maxBlocks));
+    return {
+      ok: false, candidates: [], chunks: 0, pageBlocks: bestCap,
+      detail: `window needs more than ${MAX_CHUNKS} pages even using the fastest cap (${bestCap} blocks) at ${rate.toFixed(2)} blocks/s on ${chainKey} — refused rather than truncated; use a shorter window or an RPC with a higher eth_getLogs range (${plan.detail})`,
+    };
+  }
   const shapes = [
     { sig: ERC20_TRANSFER, topics: [ERC20_TRANSFER, ZERO_TOPIC, null] },
     { sig: PAIR_CREATED, topics: [PAIR_CREATED, null, null] },
     { sig: POOL_CREATED, topics: [POOL_CREATED, null, null, null] },
   ];
   const errors: string[] = [];
-  for (let start = from; start <= to; start += chunkBlocks) {
-    const end = Math.min(to, start + chunkBlocks - 1);
+  for (const slice of slices) {
+    const span = slice.to - slice.from + 1;
+    const tryUrls = [slice.url, ...fallbackUrlsFor(plan, span).filter((u) => u !== slice.url)];
     for (const shape of shapes) {
       const { logs, error } = await fetchLogsWithRetry(
-        plan.urls, start, end, shape.topics, callLogs
+        tryUrls, slice.from, slice.to, shape.topics, callLogs, 400, checkLogs
       );
       if (!logs) {
-        errors.push(`blocks ${start}-${end} ${shape.sig.slice(0, 10)}: ${error}`);
+        errors.push(`blocks ${slice.from}-${slice.to} ${shape.sig.slice(0, 10)}: ${error}`);
         continue;
       }
       for (const l of logs) {
@@ -278,20 +410,7 @@ export async function scanTokenChain(
           c.transfers++;
           c.buyers.add(buyer);
         } else {
-          const t0 = cleanToken(addressOfTopic(topics[1]));
-          const t1 = cleanToken(addressOfTopic(topics[2]));
-          let pool: string | null = null;
-          try {
-            const decoded = shape.sig === PAIR_CREATED
-              ? AbiCoder.defaultAbiCoder().decode(["address", "uint256"], l.data ?? "0x")[0]
-              : AbiCoder.defaultAbiCoder().decode(["int24", "address"], l.data ?? "0x")[1];
-            pool = String(decoded).toLowerCase();
-          } catch { /* pool address optional */ }
-          for (const t of [t0, t1]) {
-            if (!t) continue;
-            const c = touch(t, block);
-            if (pool) c.pools.add(pool);
-          }
+          collectFactoryLogs([l], shape.sig, () => block, touch);
         }
       }
     }
@@ -303,8 +422,8 @@ export async function scanTokenChain(
   return {
     ok: true,
     candidates,
-    chunks,
-    pageBlocks: chunkBlocks,
+    chunks: slices.length,
+    pageBlocks: Math.max(...slices.map((x) => x.to - x.from + 1)),
     detail: errors.length ? `${errors.length} log page(s) failed (${plan.detail})` : "ok",
   };
 }
@@ -625,11 +744,16 @@ export async function scanHotTokens(opts: {
         ));
         continue;
       }
-      if (result.detail !== "ok") {
+      if (result.scope === "factory-only") {
+        console.log(chalk.yellow(`\n${chain.key} / ${window}: ${result.detail}`));
+      } else if (result.detail !== "ok") {
         console.log(chalk.yellow(`\n${chain.key} / ${window}: partial scan — ${result.detail}`));
       }
-      console.log(chalk.bold.white(`\n${chain.key} — ${window} — top ${opts.top} by distinct buyers ` +
-        chalk.gray(`(${result.chunks} × ${result.pageBlocks}-block pages)`)));
+      console.log(chalk.bold.white(
+        `\n${chain.key} — ${window} — top ${opts.top} by ` +
+        `${result.scope === "factory-only" ? "fresh pools" : "distinct buyers"} ` +
+        chalk.gray(`(${result.chunks} × ${result.pageBlocks}-block pages)`)
+      ));
       console.log(
         chalk.gray(
           "  #  token                                    sym    name                  buyers  xfers  decimals  flags"
