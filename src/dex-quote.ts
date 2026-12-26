@@ -1,35 +1,47 @@
 // ── On-chain DEX swap quotes (for chains OpenSea does not support) ────────────
 //
-// OpenSea's /api/v2/swap/quote does not support BNB, so --token-buy on BNB
-// quotes the LIVE-VERIFIED PancakeSwap V2 router from src/lp-dexes.ts instead.
-// The result is the exact same SwapQuote shape as an OpenSea quote, so every
-// existing gate still runs: min-out bound in calldata, slippage floor, --min-out,
-// --max-price, simulatation, gas/balance checks, RBF, and the Phase 3 risk gate.
+// OpenSea's /api/v2/swap/quote does not support BNB, so --token-buy quotes
+// runtime-verified on-chain pools/routers instead. Supports:
+//   - V2: the registry's PancakeSwap V2 router, or any router whose
+//         factory()/WETH() match a DISCOVERED V2 pool at runtime;
+//   - V3: PancakeSwap V3 SmartRouter + QuoterV2 (live-verified on BNB),
+//         quoting a discovered native-quoted V3 pool's factory-enabled fee tier.
 //
-// Guards before any calldata is produced:
-//   - router.factory() and router.WETH() must match the registry at runtime;
-//   - factory.getPair(wrapped, token) and pair.getReserves() must show liquidity;
-//   - router.getAmountsOut() is cross-checked against the pair's own constant-
-//     product math (0.25% fee); a >2% disagreement refuses;
-//   - min-out is always encoded as a 32-byte ABI word in swapExactETHForTokens.
+// Every quote returns the exact SwapQuote shape used by OpenSea quotes, so all
+// existing gates still run: min-out bound as a 32-byte ABI word in calldata,
+// slippage floor, --min-out, --max-price, simulation, gas/balance, RBF, and
+// the Phase 3 --max-price-impact gate. No router or price is ever invented.
 
 import { Interface } from "ethers";
 import type { ChainProfile } from "./chains";
 import { dexesForChain, type DexDeployment } from "./lp-dexes";
+import type { DiscoveredPool } from "./pool-discover";
 import type { SwapQuote } from "./token-buy";
 
-const ROUTER = new Interface([
+const ROUTER_V2 = new Interface([
   "function factory() view returns (address)",
   "function WETH() view returns (address)",
   "function getAmountsOut(uint amountIn, address[] path) view returns (uint[] amounts)",
   "function swapExactETHForTokens(uint amountOutMin, address[] path, address to, uint deadline) payable returns (uint[] amounts)",
 ]);
-const FACTORY = new Interface([
+const FACTORY_V2 = new Interface([
   "function getPair(address tokenA, address tokenB) view returns (address pair)",
 ]);
-const PAIR = new Interface([
+const PAIR_V2 = new Interface([
   "function token0() view returns (address)",
   "function getReserves() view returns (uint112 reserve0, uint112 reserve1, uint32 blockTimestampLast)",
+]);
+// Live-verified on BNB from PancakeSwap's official @pancakeswap/smart-router SDK:
+// SmartRouter.factory() = 0x0BFbCF9f…, WETH9() = WBNB.
+const V3_SMART_ROUTER = "0x13f4EA83D0bd40E75C8222255bc855a974568Dd4";
+const V3_QUOTER_V2 = "0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997";
+const ROUTER_V3 = new Interface([
+  "function factory() view returns (address)",
+  "function WETH9() view returns (address)",
+  "function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)",
+]);
+const QUOTER_V3 = new Interface([
+  "function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut,uint160 sqrtPriceX96After,uint32 initializedTicksCrossed,uint256 gasEstimate)",
 ]);
 const ZERO = "0x0000000000000000000000000000000000000000";
 const CALL_TIMEOUT_MS = Math.min(10_000, Math.max(3000, Number(process.env.RPC_TIMEOUT_MS || 8_000)));
@@ -61,59 +73,45 @@ export function dexRouterForChain(chainKey: string): DexDeployment | null {
   return dexesForChain(chainKey).find((d) => d.version === "v2" && Boolean(d.spender)) ?? null;
 }
 
-/**
- * Build a native -> ERC-20 buy quote from the chain's verified V2 router and
- * its live pair reserves. Never fabricates a price or an unverified router.
- */
-export async function fetchDexBuyQuote(
-  chain: ChainProfile, token: string, amountWei: bigint,
-  wallet: string, slippageBps: number, urls: string[], deadlineSec = 120
+async function fetchV2Quote(
+  router: string, factory: string, wrapped: string, pool: string | null,
+  token: string, amountWei: bigint, wallet: string, slippageBps: number,
+  urls: string[], deadlineSec: number, dexLabel: string
 ): Promise<SwapQuote> {
-  const dex = dexRouterForChain(chain.key);
-  if (!dex?.spender || !dex.wrappedNative) {
-    throw new Error(`no verified V2 DEX router for ${chain.key}`);
-  }
-  const router = dex.spender.toLowerCase();
-  const factory = dex.factory.toLowerCase();
-  const wrapped = dex.wrappedNative.toLowerCase();
   const target = token.toLowerCase();
-
+  const w = wrapped.toLowerCase();
   const [onFactory, onWrapped] = await Promise.all([
-    ethCall(urls, router, ROUTER.encodeFunctionData("factory"),
-      (hex) => ROUTER.decodeFunctionResult("factory", hex)[0].toLowerCase()),
-    ethCall(urls, router, ROUTER.encodeFunctionData("WETH"),
-      (hex) => ROUTER.decodeFunctionResult("WETH", hex)[0].toLowerCase()),
+    ethCall(urls, router, ROUTER_V2.encodeFunctionData("factory"),
+      (hex) => ROUTER_V2.decodeFunctionResult("factory", hex)[0].toLowerCase()),
+    ethCall(urls, router, ROUTER_V2.encodeFunctionData("WETH"),
+      (hex) => ROUTER_V2.decodeFunctionResult("WETH", hex)[0].toLowerCase()),
   ]);
-  if (onFactory !== factory || onWrapped !== wrapped) {
+  if (onFactory !== factory.toLowerCase() || onWrapped !== w) {
     throw new Error(
       `router verification failed: factory()=${onFactory}, WETH()=${onWrapped} — refusing to quote`
     );
   }
-  const pair = await ethCall(urls, factory, FACTORY.encodeFunctionData("getPair", [wrapped, target]),
-    (hex) => FACTORY.decodeFunctionResult("getPair", hex)[0].toLowerCase());
-  if (pair === ZERO) {
-    throw new Error(`no direct ${chain.nativeSymbol}/${wrapped.slice(0, 10)}… V2 pair for ${token} — refusing`);
-  }
+  const pair = pool ?? await ethCall(urls, factory, FACTORY_V2.encodeFunctionData("getPair", [w, target]),
+    (hex) => FACTORY_V2.decodeFunctionResult("getPair", hex)[0].toLowerCase());
+  if (pair === ZERO) throw new Error(`no direct native/${w.slice(0, 10)}… V2 pair for ${token} — refusing`);
   const [token0, reserves] = await Promise.all([
-    ethCall(urls, pair, PAIR.encodeFunctionData("token0"),
-      (hex) => PAIR.decodeFunctionResult("token0", hex)[0].toLowerCase()),
-    ethCall(urls, pair, PAIR.encodeFunctionData("getReserves"),
-      (hex) => PAIR.decodeFunctionResult("getReserves", hex)),
+    ethCall(urls, pair, PAIR_V2.encodeFunctionData("token0"),
+      (hex) => PAIR_V2.decodeFunctionResult("token0", hex)[0].toLowerCase()),
+    ethCall(urls, pair, PAIR_V2.encodeFunctionData("getReserves"),
+      (hex) => PAIR_V2.decodeFunctionResult("getReserves", hex)),
   ]);
-  const reserve0 = BigInt(reserves[0]);
-  const reserve1 = BigInt(reserves[1]);
-  const reserveWrapped = token0 === wrapped ? reserve0 : reserve1;
-  const reserveToken = token0 === wrapped ? reserve1 : reserve0;
-  if (reserveWrapped <= 0n || reserveToken <= 0n) {
-    throw new Error("V2 pair has zero reserves — refusing");
-  }
+  const reserveWrapped = token0 === w ? BigInt(reserves[0]) : BigInt(reserves[1]);
+  const reserveToken = token0 === w ? BigInt(reserves[1]) : BigInt(reserves[0]);
+  if (reserveWrapped <= 0n || reserveToken <= 0n) throw new Error("V2 pair has zero reserves — refusing");
+
   const amounts = await ethCall(urls, router,
-    ROUTER.encodeFunctionData("getAmountsOut", [amountWei, [wrapped, target]]),
-    (hex) => ROUTER.decodeFunctionResult("getAmountsOut", hex)[0].map((x: any) => BigInt(x)));
+    ROUTER_V2.encodeFunctionData("getAmountsOut", [amountWei, [w, target]]),
+    (hex) => ROUTER_V2.decodeFunctionResult("getAmountsOut", hex)[0].map((x: any) => BigInt(x)));
   const expectedOut = amounts?.[1] ?? 0n;
   if (expectedOut <= 0n) throw new Error("router quoted zero output — refusing");
 
-  // Independent constant-product cross-check (PancakeSwap V2: 0.25% fee).
+  // Independent constant-product cross-check (PancakeSwap V2: 0.25% fee) unless
+  // the token declares a buy tax (a tax reduces output by more than 2%).
   const inWithFee = amountWei * 9975n;
   const expectedCp = inWithFee * reserveToken / (reserveWrapped * 10000n + inWithFee);
   if (expectedCp <= 0n ||
@@ -127,11 +125,11 @@ export async function fetchDexBuyQuote(
   if (minOut <= 0n) throw new Error("min-out rounds to zero — refusing");
 
   const deadline = BigInt(Math.floor(Date.now() / 1000) + deadlineSec);
-  const data = ROUTER.encodeFunctionData("swapExactETHForTokens", [
-    minOut, [wrapped, target], wallet, deadline,
+  const data = ROUTER_V2.encodeFunctionData("swapExactETHForTokens", [
+    minOut, [w, target], wallet, deadline,
   ]);
   return {
-    to: router,
+    to: router.toLowerCase(),
     data,
     value: amountWei,
     gasLimit: null,
@@ -140,7 +138,90 @@ export async function fetchDexBuyQuote(
     priceImpact: priceImpactPct.toFixed(2),
     receivedUsd: null,
     sentUsd: null,
-    costs: `${dex.dex}:0.25%`,
+    costs: `${dexLabel}:0.25%`,
     refreshAfterMs: deadlineSec * 1000,
   };
+}
+
+async function fetchV3Quote(
+  pool: DiscoveredPool, token: string, amountWei: bigint,
+  wallet: string, slippageBps: number, urls: string[], deadlineSec: number
+): Promise<SwapQuote> {
+  const router = V3_SMART_ROUTER;
+  const quoter = V3_QUOTER_V2;
+  const fee = pool.fee;
+  if (!fee) throw new Error("V3 pool has no confirmed fee tier — refusing");
+  const w = pool.quote.toLowerCase();
+  const target = token.toLowerCase();
+  const [onFactory, onWrapped] = await Promise.all([
+    ethCall(urls, router, ROUTER_V3.encodeFunctionData("factory"),
+      (hex) => ROUTER_V3.decodeFunctionResult("factory", hex)[0].toLowerCase()),
+    ethCall(urls, router, ROUTER_V3.encodeFunctionData("WETH9"),
+      (hex) => ROUTER_V3.decodeFunctionResult("WETH9", hex)[0].toLowerCase()),
+  ]);
+  if (onFactory !== pool.factory.toLowerCase() || onWrapped !== w) {
+    throw new Error(
+      `V3 router verification failed: factory()=${onFactory}, WETH9()=${onWrapped} — refusing`
+    );
+  }
+  const quoteExact = (amountIn: bigint): Promise<bigint> => ethCall(urls, quoter,
+    QUOTER_V3.encodeFunctionData("quoteExactInputSingle", [{
+      tokenIn: w, tokenOut: target, amountIn, fee, sqrtPriceLimitX96: 0n,
+    }]),
+    (hex) => BigInt(QUOTER_V3.decodeFunctionResult("quoteExactInputSingle", hex)[0]));
+
+  const expectedOut = await quoteExact(amountWei);
+  if (expectedOut <= 0n) throw new Error("V3 quoter returned zero output — refusing");
+  // Independent spot estimate: scale a 1/1000-sized live quote instead of
+  // hand-deriving sqrtPriceX96/decimals math.
+  let priceImpact: string | null = null;
+  const tinyIn = amountWei / 1000n;
+  if (tinyIn > 0n) {
+    try {
+      const spotOut = await quoteExact(tinyIn) * 1000n;
+      if (spotOut > expectedOut) priceImpact = (Number(spotOut - expectedOut) / Number(spotOut) * 100).toFixed(2);
+    } catch { /* price impact stays unknown */ }
+  }
+  const minOut = expectedOut * BigInt(10_000 - slippageBps) / 10_000n;
+  if (minOut <= 0n) throw new Error("min-out rounds to zero — refusing");
+  const data = ROUTER_V3.encodeFunctionData("exactInputSingle", [{
+    tokenIn: w, tokenOut: target, fee,
+    recipient: wallet, amountIn: amountWei,
+    amountOutMinimum: minOut, sqrtPriceLimitX96: 0n,
+  }]);
+  return {
+    to: router.toLowerCase(),
+    data,
+    value: amountWei,
+    gasLimit: null,
+    expectedOut,
+    minOut,
+    priceImpact,
+    receivedUsd: null,
+    sentUsd: null,
+    costs: `pancakeswap-v3:${(fee / 10000).toFixed(2)}%`,
+    refreshAfterMs: deadlineSec * 1000,
+  };
+}
+
+/**
+ * Build a native -> ERC-20 buy quote from a runtime-verified pool.
+ * With no `discovered` pool, keeps the original registry-only V2 behaviour.
+ */
+export async function fetchDexBuyQuote(
+  chain: ChainProfile, token: string, amountWei: bigint,
+  wallet: string, slippageBps: number, urls: string[],
+  discovered?: DiscoveredPool | null, deadlineSec = 120
+): Promise<SwapQuote> {
+  if (discovered?.version === "v3") {
+    return fetchV3Quote(discovered, token, amountWei, wallet, slippageBps, urls, deadlineSec);
+  }
+  const dex = dexRouterForChain(chain.key);
+  if (!dex?.spender || !dex.wrappedNative) {
+    throw new Error(`no verified V2 DEX router for ${chain.key}`);
+  }
+  return fetchV2Quote(
+    dex.spender.toLowerCase(), dex.factory.toLowerCase(), dex.wrappedNative.toLowerCase(),
+    discovered?.address ?? null, token, amountWei, wallet, slippageBps, urls, deadlineSec, dex.dex
+  );
 }

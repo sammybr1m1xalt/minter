@@ -29,6 +29,7 @@ import { simulateTx } from "./simulate";
 import { getValidApiKey } from "./opensea-key";
 import { promptWalletChoice } from "./wallet-pick";
 import { dexRouterForChain, fetchDexBuyQuote } from "./dex-quote";
+import { discoverPools } from "./pool-discover";
 import { askYesNo } from "./prompt";
 
 const OPENSEA_BASE = "https://api.opensea.io";
@@ -346,12 +347,41 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
   };
 
   let quote: SwapQuote;
-  try {
-    quote = osSupported && apiKey
-      ? await fetchSwapQuote(chain, opts.token, amountWei, wallet.address, opts.slippageBps, apiKey)
-      : await fetchDexBuyQuote(chain, opts.token, amountWei, wallet.address, opts.slippageBps, urls);
-  } catch (e: any) {
-    return fail(e?.message ?? String(e));
+  if (osSupported && apiKey) {
+    try {
+      quote = await fetchSwapQuote(chain, opts.token, amountWei, wallet.address, opts.slippageBps, apiKey);
+    } catch (e: any) { return fail(e?.message ?? String(e)); }
+  } else {
+    // Runtime-verified pool discovery (Flap portals, token.mainPool, verified
+    // V2/V3 factories) so tokens outside the static registry can still be
+    // quoted safely. Never guesses a router or a pool.
+    let discovery = null;
+    try {
+      discovery = await discoverPools(opts.token, chain.key, dex!.wrappedNative!, urls, console.log);
+      for (const n of discovery.notes) console.log(chalk.gray(`  ${n}`));
+    } catch (e: any) {
+      console.log(chalk.yellow(`  Pool discovery unavailable: ${e?.message ?? e}`));
+    }
+    if (discovery?.clDetected && !discovery.pools.length) {
+      return fail(
+        "only a V4 / Infinity CL singleton pool was found — direct native→token routing needs a " +
+        "verified PoolKey and Universal Router, which this tool does not guess"
+      );
+    }
+    const candidates = discovery?.pools.length ? discovery.pools : [null];
+    const errors: string[] = [];
+    quote = null as unknown as SwapQuote;
+    for (const pool of candidates) {
+      try {
+        quote = await fetchDexBuyQuote(
+          chain, opts.token, amountWei, wallet.address, opts.slippageBps, urls, pool
+        );
+        break;
+      } catch (e: any) {
+        errors.push(`${pool ? `${pool.version.toUpperCase()} ${pool.address.slice(0, 10)}` : "registry V2"}: ${e?.message ?? e}`);
+      }
+    }
+    if (!quote) return fail(`no verified pool produced a safe quote (${errors.join(" | ")})`);
   }
 
   // ── Independent safety gates — never trust a provider-reported min-out ───
