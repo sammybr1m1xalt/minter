@@ -4,9 +4,10 @@
 // non-standard callable contract — and what should the tool do with it next?
 //
 // Two tag families are reported explicitly:
-//   * FUNGIBLE: ERC-20 on every chain; on BNB Chain also BEP-20 and the informal
-//     aliases B20 / BNB20 / BSC20 (they are names for the same on-chain shape,
-//     NOT separate standards).
+//   * FUNGIBLE: ERC-20 on every chain; on Base also the official B20 native
+//     precompile standard (confirmed via B20Factory.isB20); on BNB Chain also
+//     BEP-20 and the informal aliases B20 / BNB20 / BSC20 (names for the same
+//     ERC-20-shaped standard, NOT Base's B20).
 //   * NFT: ERC-721, ERC-1155, ERC-165, plus ERC-5679 mint/burn extensions.
 // Plus account/proxy/callable tags and `warn:` capability observations.
 //
@@ -15,7 +16,7 @@
 // `unknown` — never a guess presented as certainty.
 
 import chalk from "chalk";
-import { id, Interface } from "ethers";
+import { AbiCoder, id, Interface } from "ethers";
 import { CHAINS, resolveChain, type ChainProfile } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { rpcCall, CAPABILITY_SELECTORS } from "./token-hot";
@@ -37,6 +38,15 @@ const I = new Interface([
   "function tokenURI(uint256) view returns (string)",
   "function uri(uint256) view returns (string)",
 ]);
+// Base's native B20 token standard (RWA / stablecoin precompiles, live since the
+// Cobalt upgrade on 2026-09-30). B20 is an ERC-20 superset implemented as
+// precompiles rather than EVM bytecode, so eth_getCode is 0x even for a real
+// token. isB20(address) on the singleton factory is the authoritative check.
+const B20_FACTORY = "0xB20f000000000000000000000000000000000000";
+const B20_IS_B20 = "0xfa19b927";
+const B20_PAUSED_FEATURES = "0xde9997e3";
+const B20_SUPPLY_CAP = "0x8f770ad0";
+
 const IDS = {
   erc165: "0x01ffc9a7",
   erc721: "0x80ac58cd",
@@ -73,6 +83,12 @@ export interface ClassificationReads {
   supports721: boolean | null;
   supports1155: boolean | null;
   supports20: boolean | null;
+  /** Base B20 native precompile token, confirmed via B20Factory.isB20(). */
+  isB20: boolean | null;
+  /** B20 paused-feature ordinals (0=TRANSFER,1=MINT,2=BURN,3=SEIZE); [] = none paused. */
+  b20PausedFeatures: number[] | null;
+  /** B20 maximum total supply cap in base units when readable. */
+  b20SupplyCap: bigint | null;
   erc5679: "erc721" | "erc1155" | "erc20" | null;
   decimalsReadable: boolean;
   balanceOfAddressReadable: boolean;
@@ -109,6 +125,30 @@ export function buildClassification(r: ClassificationReads): Classification {
     tags.push("EIP-7702 delegated EOA");
     notes.push("0xef0100 delegation designator — this is an account delegating to code, not a standalone contract");
   }
+  if (r.isB20 === true) {
+    tags.push("ERC-20", "B20 (Base native standard)", "B20 precompile");
+    notes.push(
+      "Base B20: ERC-20-compatible native precompile (RWA / stablecoin standard) — 0xef code marker is expected, not EVM bytecode",
+      "B20 adds issuer roles, policies, pause, seize and supply cap; check paused features and policy before buying"
+    );
+    if (r.b20PausedFeatures != null) {
+      const names = ["TRANSFER", "MINT", "BURN", "SEIZE"];
+      const list = r.b20PausedFeatures.length
+        ? r.b20PausedFeatures.map((f) => `${f}:${names[f] ?? "unknown"}`).join(", ")
+        : "none paused";
+      notes.push(`pausedFeatures() = ${list}`);
+      if (r.b20PausedFeatures.includes(0)) {
+        notes.push("⚠ TRANSFER is paused — buys/sells will revert until the issuer unpauses");
+      }
+    }
+    if (r.b20SupplyCap != null) notes.push(`supplyCap() = ${r.b20SupplyCap.toString()} base units`);
+    routing.push(
+      `npm start -- --token-buy ${address} --chain ${chain} --amount <native> --dry-run`,
+      `npm start -- --volume-sweep --tokens ${address} --chain ${chain}`,
+      `npm start -- --lp-inspect ${address} --chain ${chain}  (auto-finds its pools)`
+    );
+    return { family: "fungible", confidence: "confirmed", tags, notes, routing };
+  }
   if (!r.hasCode) {
     return {
       family: "account", confidence: "confirmed",
@@ -135,7 +175,7 @@ export function buildClassification(r: ClassificationReads): Classification {
   if (fungible) {
     if (chain === "bnb") {
       tags.push("ERC-20", "BEP-20", "B20", "BNB20", "BSC20");
-      notes.push("B20 / BNB20 / BSC20 are informal names for the BEP-20 (ERC-20-shaped) standard on BNB Chain — not separate on-chain standards");
+      notes.push("B20 / BNB20 / BSC20 are informal names for BEP-20 (ERC-20-shaped) on BNB Chain — NOT Base's official B20 precompile standard");
     } else {
       tags.push("ERC-20");
     }
@@ -234,6 +274,29 @@ export async function classifyContract(
   const sym = (() => { try { const s = I.decodeFunctionResult("symbol", rawSymbol!)[0]; return typeof s === "string" && s.trim() ? s.trim().slice(0, 16) : null; } catch { return null; } })();
   const nam = (() => { try { const s = I.decodeFunctionResult("name", rawName!)[0]; return typeof s === "string" && s.trim() ? s.trim().slice(0, 24) : null; } catch { return null; } })();
 
+  // Only Base hosts the B20 factory precompile; never claim B20 on another chain.
+  let isB20: boolean | null = null;
+  let b20PausedFeatures: number[] | null = null;
+  let b20SupplyCap: bigint | null = null;
+  if (chain.key === "base") {
+    const rawB20 = await tryCall(readUrl, B20_FACTORY, B20_IS_B20 + lower.slice(2).padStart(64, "0"));
+    if (rawB20 && rawB20 !== "0x") {
+      try { isB20 = BigInt(rawB20) === 1n; } catch {}
+    }
+    if (isB20) {
+      const [rawPaused, rawCap] = await Promise.all([
+        tryCall(readUrl, address, B20_PAUSED_FEATURES),
+        tryCall(readUrl, address, B20_SUPPLY_CAP),
+      ]);
+      try {
+        if (rawPaused && rawPaused !== "0x") {
+          b20PausedFeatures = AbiCoder.defaultAbiCoder().decode(["uint8[]"], rawPaused)[0]
+            .map((x: any) => Number(x));
+        }
+      } catch {}
+      try { if (rawCap && rawCap !== "0x") b20SupplyCap = BigInt(rawCap); } catch {}
+    }
+  }
   const [s721, s1155, s20, s5679_721, s5679_1155, s5679_20,
     dec, balAddr, totalSupply, ownerOf, balId, tokenUri, uri] = await Promise.all([
     supports(IDS.erc721), supports(IDS.erc1155), supports(IDS.erc20),
@@ -259,6 +322,7 @@ export async function classifyContract(
     delegatedEoa: code.toLowerCase().startsWith("0xef0100"),
     erc165Supported: s721 !== null || s1155 !== null || s20 !== null,
     supports721: s721, supports1155: s1155, supports20: s20,
+    isB20, b20PausedFeatures, b20SupplyCap,
     erc5679: s5679_721 ? "erc721" : s5679_1155 ? "erc1155" : s5679_20 ? "erc20" : null,
     decimalsReadable: dec, balanceOfAddressReadable: balAddr, totalSupplyReadable: totalSupply,
     ownerOfReadable: ownerOf, balanceOfIdReadable: balId,
@@ -271,7 +335,10 @@ export async function classifyContract(
 /** Format the classification as the compact lines shared by --classify and the wizard. */
 export function formatClassification(reads: ClassificationReads, c: Classification): string[] {
   const lines: string[] = [];
-  lines.push(chalk.bold.white(`  Contract:  ${reads.name ?? "unknown"}${reads.symbol ? ` (${reads.symbol})` : ""} · ${reads.codeBytes} bytes · ${c.family} [${c.confidence}]`));
+  lines.push(chalk.bold.white(
+    `  Contract:  ${reads.name ?? "unknown"}${reads.symbol ? ` (${reads.symbol})` : ""} · ` +
+    `${reads.isB20 ? "B20 precompile (0xef)" : `${reads.codeBytes} bytes`} · ${c.family} [${c.confidence}]`
+  ));
   lines.push(`  Tags:      ${c.tags.length ? c.tags.join(", ") : "none"}`);
   if (reads.eip1967Implementation) lines.push(chalk.gray(`  Proxy:     implementation ${reads.eip1967Implementation}`));
   if (reads.mutatingSelectors.length) lines.push(chalk.gray(`  Callable:  ${reads.mutatingSelectors.slice(0, 8).join(", ")}`));

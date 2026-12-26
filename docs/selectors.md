@@ -39,11 +39,17 @@ Two tag families are reported explicitly:
 
 | Family | Tags | How determined |
 |---|---|---|
-| **Fungible** | `ERC-20` everywhere; on `bnb` also `BEP-20`, `B20`, `BNB20`, `BSC20`; `ERC-5679-ERC20` if declared | ERC-165 `supportsInterface(0x36372b07)` = **confirmed**; otherwise `decimals()` + `balanceOf(address)` + `totalSupply()` = **inferred** |
+| **Fungible** | `ERC-20` everywhere; on `base` also `B20 (Base native standard)`, `B20 precompile`; on `bnb` also `BEP-20`, `B20`, `BNB20`, `BSC20`; `ERC-5679-ERC20` if declared | `B20Factory.isB20(address)` on Base = **confirmed** (precompile, `0xef` code marker); otherwise ERC-165 `supportsInterface(0x36372b07)` = **confirmed**; otherwise `decimals()` + `balanceOf(address)` + `totalSupply()` = **inferred** |
 | **NFT** | `ERC-721`, `ERC-1155`, `ERC-165`, `ERC-5679-ERC721` / `ERC-5679-ERC1155` | ERC-165 interface IDs = **confirmed**; otherwise `ownerOf(uint256)`, `balanceOf(address,uint256)`, `tokenURI`/`uri` = **inferred** |
 
-`B20` / `BNB20` / `BSC20` are informal names for BEP-20 (the ERC-20-shaped
-standard on BNB Chain) — **not** separate on-chain standards. Other tags: `EOA`,
+**Two different "B20" names:** on **Base**, B20 is the official native ERC-20-superset
+token standard for RWA / stablecoin issuance, implemented as Rust precompiles created
+through the singleton `B20Factory` at `0xB20f000000000000000000000000000000000000`.
+Its deterministic addresses (`0xb200000000000000000000…`) contain a 16-zero nibble run,
+so the placeholder-address heuristic (`isJunkAddress`) is bypassed for verified factory
+logs; `--classify` also reads `pausedFeatures()` (warns if `TRANSFER` is paused) and
+`supplyCap()`. On **BNB Chain**, `B20` / `BNB20` / `BSC20` are merely informal names for
+BEP-20 (the ERC-20-shaped standard) — **not** Base's B20 standard. Other tags: `EOA`,
 `EIP-7702 delegated EOA`, `EIP-1967 proxy`, `callable (non-standard)`,
 `notice:owner-privileges` and `warn:*` capability selectors.
 

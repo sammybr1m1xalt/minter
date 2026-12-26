@@ -36,6 +36,11 @@ const ZERO_TOPIC = "0x" + "0".repeat(64);
 const ERC20_TRANSFER = id("Transfer(address,address,uint256)");
 const PAIR_CREATED = id("PairCreated(address,address,address,uint256)");
 const POOL_CREATED = id("PoolCreated(address,address,uint24,int24,address)");
+// Base's native B20 standard (ERC-20 superset precompiles created via a singleton
+// factory). B20Created is emitted once per createB20 with the new token in topic1
+// and the variant (0=ASSET, 1=STABLECOIN) in topic2.
+const B20_CREATED = id("B20Created(address,uint8,string,string,uint8,bytes)");
+const B20_FACTORY = "0xb20f000000000000000000000000000000000000";
 const CHUNK_BLOCKS = 2000;
 const MAX_CHUNKS = 150;
 const LOG_TIMEOUT_MS = Math.max(30_000, Number(process.env.RPC_TIMEOUT_MS || 8_000));
@@ -184,11 +189,17 @@ const addressOfTopic = (t: unknown): string | null =>
   typeof t === "string" && /^0x[0-9a-fA-F]{64}$/.test(t)
     ? `0x${t.slice(-40).toLowerCase()}` : null;
 
-const cleanToken = (a: string | null): string | null => {
+/**
+ * `trusted` means the address came from a verified factory's creation log
+ * (e.g. B20Factory.B20Created). Base's deterministic B20 prefix
+ * `0xb200000000000000000000…` contains a 16-zero nibble run, which the
+ * placeholder-address heuristic would otherwise reject for EVERY B20 token.
+ */
+const cleanToken = (a: string | null, trusted = false): string | null => {
   if (!a) return null;
   const lower = a.toLowerCase();
-  if (isJunkAddress(lower) || CURRENCY_SENTINELS.has(lower) ||
-      ROUTINE_MINT_CURRENCIES.has(lower) ||
+  if (!trusted && isJunkAddress(lower)) return null;
+  if (CURRENCY_SENTINELS.has(lower) || ROUTINE_MINT_CURRENCIES.has(lower) ||
       SHARED_INFRASTRUCTURE_SENTINELS.has(lower)) return null;
   return lower;
 };
@@ -199,6 +210,8 @@ export interface TokenCandidate {
   transfers: number;
   pools: Set<string>;
   firstBlock: number;
+  /** Base B20 variant (0=ASSET, 1=STABLECOIN) when discovered via B20Created. */
+  b20Variant?: number;
 }
 
 export interface TokenScanResult {
@@ -209,6 +222,8 @@ export interface TokenScanResult {
   pageBlocks: number;
   /** "factory-only" when no RPC served unaddressed Transfer-from-zero logs. */
   scope?: string;
+  /** Newly created Base B20 precompile tokens seen via B20Factory.B20Created. */
+  b20Created?: Array<{ address: string; variant: number; name: string | null; symbol: string | null; decimals: number | null; block: number }>;
 }
 
 /** Scan one chain's RPCs for ERC-20 mints and newly created liquidity pools. */
@@ -223,6 +238,9 @@ async function factoryShapesFor(
   chainKey: string, urls: string[]
 ): Promise<FactoryShape[]> {
   const out: FactoryShape[] = [];
+  if (chainKey === "base") {
+    out.push({ address: B20_FACTORY, sig: B20_CREATED, topics: [B20_CREATED, null, null] });
+  }
   for (const d of dexesForChain(chainKey)) {
     out.push(d.version === "v2"
       ? { address: d.factory.toLowerCase(), sig: PAIR_CREATED, topics: [PAIR_CREATED, null, null] }
@@ -242,13 +260,28 @@ async function factoryShapesFor(
 
 function collectFactoryLogs(
   logs: any[], shapeSig: string, blockOf: (l: any) => number,
-  touch: (addr: string, block: number) => TokenCandidate
+  touch: (addr: string, block: number) => TokenCandidate,
+  b20Created: NonNullable<TokenScanResult["b20Created"]>
 ): void {
   for (const l of logs) {
     const block = blockOf(l);
     const topics: string[] = Array.isArray(l.topics) ? l.topics : [];
-    const t0 = cleanToken(addressOfTopic(topics[1]));
-    const t1 = cleanToken(addressOfTopic(topics[2]));
+    if (shapeSig === B20_CREATED) {
+      const token = cleanToken(addressOfTopic(topics[1]), true);
+      if (!token) continue;
+      const c = touch(token, block);
+      const variant = Number(BigInt(topics[2] ?? "0x0"));
+      if (Number.isInteger(variant) && variant >= 0) c.b20Variant = variant;
+      let name: string | null = null, symbol: string | null = null, decimals: number | null = null;
+      try {
+        const d = AbiCoder.defaultAbiCoder().decode(["string", "string", "uint8", "bytes"], l.data ?? "0x");
+        name = String(d[0]); symbol = String(d[1]); decimals = Number(d[2]);
+      } catch { /* metadata optional */ }
+      b20Created.push({ address: token, variant, name, symbol, decimals, block });
+      continue;
+    }
+    const t0 = cleanToken(addressOfTopic(topics[1]), true);
+    const t1 = cleanToken(addressOfTopic(topics[2]), true);
     let pool: string | null = null;
     try {
       const decoded = shapeSig === PAIR_CREATED
@@ -273,7 +306,8 @@ function collectFactoryLogs(
 async function scanFactoryOnly(
   urls: string[], from: number, to: number, chainKey: string,
   byAddr: Map<string, TokenCandidate>,
-  touch: (addr: string, block: number) => TokenCandidate
+  touch: (addr: string, block: number) => TokenCandidate,
+  b20Created: NonNullable<TokenScanResult["b20Created"]>
 ): Promise<{ ok: boolean; chunks: number; pageBlocks: number; detail: string; errors: string[] }> {
   const factories = await factoryShapesFor(chainKey, urls);
   if (!factories.length) {
@@ -317,7 +351,7 @@ async function scanFactoryOnly(
         errors.push(`blocks ${start}-${end} ${shape.address.slice(0, 10)}: ${error}`);
         continue;
       }
-      collectFactoryLogs(logs, shape.sig, (l) => hexNum(l.blockNumber) ?? 0, touch);
+      collectFactoryLogs(logs, shape.sig, (l) => hexNum(l.blockNumber) ?? 0, touch, b20Created);
     }
   }
   // Address-scoped queries DO work on these nodes: recover mint-from-zero
@@ -382,6 +416,7 @@ export async function scanTokenChain(
       .then((h) => hexNum(h) ?? 0),
   });
   const byAddr = new Map<string, TokenCandidate>();
+  const b20Created: NonNullable<TokenScanResult["b20Created"]> = [];
   const touch = (addr: string, block: number): TokenCandidate => {
     let c = byAddr.get(addr);
     if (!c) {
@@ -392,7 +427,7 @@ export async function scanTokenChain(
     return c;
   };
   if (!plan.chunkBlocks) {
-    const fb = await scanFactoryOnly(urls, from, to, chainKey, byAddr, touch);
+    const fb = await scanFactoryOnly(urls, from, to, chainKey, byAddr, touch, b20Created);
     if (!fb.ok) return { ok: false, candidates: [], chunks: fb.chunks, pageBlocks: fb.pageBlocks, detail: fb.detail };
     const candidates = [...byAddr.values()].sort(
       (a, b) => b.buyers.size - a.buyers.size || b.pools.size - a.pools.size ||
@@ -400,7 +435,7 @@ export async function scanTokenChain(
     );
     return {
       ok: true, candidates, chunks: fb.chunks, pageBlocks: fb.pageBlocks,
-      scope: "factory-only", detail: fb.detail,
+      scope: "factory-only", b20Created, detail: fb.detail,
     };
   }
   const checkLogs = (logs: any[], url: string) =>
@@ -443,7 +478,7 @@ export async function scanTokenChain(
           c.transfers++;
           c.buyers.add(buyer);
         } else {
-          collectFactoryLogs([l], shape.sig, () => block, touch);
+          collectFactoryLogs([l], shape.sig, () => block, touch, []);
         }
       }
     }
@@ -810,7 +845,7 @@ export async function scanHotTokens(opts: {
           `  ${String(offset + i + 1).padStart(2)} ${pad(c.address, 40)} ${pad(s.symbol ?? "unknown", 6)} ` +
           `${pad(s.name ?? "unknown", 20)} ${String(c.buyers.size).padEnd(6)} ` +
           `${String(c.transfers).padEnd(6)} ${pad(s.decimals != null ? String(s.decimals) : "unknown", 8)} ` +
-          `${s.flags.join(", ")}`
+          `${[...s.flags, ...(c.b20Variant != null ? [`B20-${c.b20Variant === 0 ? "ASSET" : c.b20Variant === 1 ? "STABLECOIN" : c.b20Variant}`] : [])].join(", ")}`
         );
         const parts = [
           `supply ${supply}`,
@@ -830,6 +865,19 @@ export async function scanHotTokens(opts: {
         }
         console.log(chalk.gray(`     ${parts.join(" · ")}`));
         picks.push({ chain, urls, candidate: c, enrichment: e, windowKey: window });
+      }
+      if (result.b20Created?.length) {
+        const b20 = result.b20Created.slice(0, opts.top);
+        console.log(chalk.bold.white(`\n${chain.key} — B20 creations (${result.b20Created.length} via B20Factory, ${window})`));
+        console.log(chalk.gray("  #  token                                    sym    name                  variant      dec  block"));
+        for (const [i, b] of b20.entries()) {
+          console.log(
+            `  ${String(i + 1).padStart(2)} ${pad(b.address, 40)} ${pad(b.symbol ?? "unknown", 6)} ` +
+            `${pad(b.name ?? "unknown", 20)} ${pad(b.variant === 0 ? "ASSET" : b.variant === 1 ? "STABLECOIN" : String(b.variant), 11)} ` +
+            `${pad(b.decimals != null ? String(b.decimals) : "unknown", 4)} ${b.block}`
+          );
+        }
+        console.log(chalk.gray("  B20 is Base's native ERC-20-compatible precompile standard — inspect with --classify <ca> --chain base."));
       }
       console.log(chalk.gray("  flags are observations, not safety verdicts — verify liquidity and contract code before buying."));
     }
