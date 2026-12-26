@@ -24,7 +24,7 @@ import { simulateTx } from "./simulate";
 import { autoGasBounded } from "./auto-gas";
 import { blastToAll, parseRpcEndpoints, prepareBlast, waitForReceipt } from "./rpc-blast";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
-import { loadFirstWalletKey } from "./hot-cli";
+import { promptWalletChoice } from "./wallet-pick";
 import {
   SELECTORS, dexesForChain, resolveDex, type DexDeployment, type LpVersion,
 } from "./lp-dexes";
@@ -82,6 +82,7 @@ export interface LpCreateArgs {
   slippageBps: number;
   deadlineSec: number;
   rpc: string[];
+  wallets: string | null;
   rbf: boolean;
   dryRun: boolean;
   yes: boolean;
@@ -93,7 +94,7 @@ export function parseLpCreateArgs(argv: string[]): LpCreateArgs {
     npm: null, router: null, pairToken: null, feePct: null,
     initialPrice: null, amount0: null, amount1: null,
     tickLower: null, tickUpper: null, slippageBps: 50, deadlineSec: 600,
-    rpc: [], rbf: false, dryRun: false, yes: false,
+    rpc: [], wallets: null, rbf: false, dryRun: false, yes: false,
   };
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -147,6 +148,7 @@ export function parseLpCreateArgs(argv: string[]): LpCreateArgs {
       out.deadlineSec = n;
     }
     else if (a === "--rpc") out.rpc.push(value(a));
+    else if (a === "--wallets" || a === "-w") out.wallets = value(a);
     else if (a === "--rbf") out.rbf = true;
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--yes" || a === "-y") out.yes = true;
@@ -575,12 +577,12 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
     return 2;
   }
 
-  const wallet = await loadFirstWalletKey();
-  if (!wallet) {
-    console.error(chalk.red("\n❌ No usable wallet key — nothing was sent.\n"));
-    return 2;
-  }
-  const signer = new Wallet(wallet.key, new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true }));
+  const choice = await promptWalletChoice(opts.wallets);
+  if (!choice) return 2;
+  const signer = new Wallet(
+    choice.wallets[0].privateKey,
+    new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true })
+  );
   const provider = signer.provider as JsonRpcProvider;
   const ctx = { chain, urls, provider, signer, rbf: opts.rbf };
 

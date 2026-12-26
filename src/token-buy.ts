@@ -27,9 +27,7 @@ import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { simulateTx } from "./simulate";
 import { getValidApiKey } from "./opensea-key";
-import {
-  loadEnvKeys, promptWalletPassphrase, selectFromLoaded,
-} from "./wizard";
+import { promptWalletChoice } from "./wallet-pick";
 import { askYesNo } from "./prompt";
 
 const OPENSEA_BASE = "https://api.opensea.io";
@@ -322,20 +320,9 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     return 2;
   }
 
-  await promptWalletPassphrase();
-  const loaded = loadEnvKeys();
-  let wallet: { address: string; privateKey: string };
-  try {
-    const picked = opts.wallets ? selectFromLoaded(loaded, opts.wallets) : loaded.slice(0, 1);
-    wallet = picked[0];
-  } catch {
-    console.error(chalk.red("\n❌ No usable wallet key — nothing was sent.\n"));
-    return 2;
-  }
-  if (!wallet) {
-    console.error(chalk.red("\n❌ No usable wallet key — nothing was sent.\n"));
-    return 2;
-  }
+  const choice = await promptWalletChoice(opts.wallets);
+  if (!choice) return 2;
+  const wallet = choice.wallets[0];
   const signer = new Wallet(wallet.privateKey);
   const urls = resolveRpcsForChain(chain.key, opts.rpc).urls;
   if (!urls.length) {

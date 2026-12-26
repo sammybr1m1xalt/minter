@@ -78,10 +78,21 @@ export interface TokenHotArgs {
   top: number;
   rpc: string[];
   noEnrich: boolean;
+  /** Keep the scan read-only: never load wallets or prompt to buy. */
+  noBuy: boolean;
+  wallets: string | null;
+  target: string | null;
+  rbf: boolean | null;
+  yes: boolean;
+  maxPriceImpactPct: number;
 }
 
 export function parseTokenHotArgs(argv: string[]): TokenHotArgs {
-  const out: TokenHotArgs = { windows: ["15m"], chains: [], top: 10, rpc: [], noEnrich: false };
+  const out: TokenHotArgs = {
+    windows: ["15m"], chains: [], top: 10, rpc: [], noEnrich: false,
+    noBuy: false, wallets: null, target: null, rbf: null, yes: false,
+    maxPriceImpactPct: 5,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = (flag: string): string => {
@@ -105,7 +116,16 @@ export function parseTokenHotArgs(argv: string[]): TokenHotArgs {
       out.top = n;
     } else if (a === "--rpc") out.rpc.push(value(a));
     else if (a === "--no-enrich") out.noEnrich = true;
-    else throw new Error(`Unknown --tokens-hot option: ${a}`);
+    else if (a === "--no-buy" || a === "--read-only") out.noBuy = true;
+    else if (a === "--wallets" || a === "-w") out.wallets = value(a);
+    else if (a === "--target") out.target = value(a);
+    else if (a === "--rbf") out.rbf = true;
+    else if (a === "--yes") out.yes = true;
+    else if (a === "--max-price-impact") {
+      const n = Number(value(a));
+      if (!Number.isFinite(n) || n < 0) throw new Error("--max-price-impact must be non-negative.");
+      out.maxPriceImpactPct = n;
+    } else throw new Error(`Unknown --tokens-hot option: ${a}`);
   }
   for (const w of out.windows) {
     if (!(w in WINDOW_SECONDS)) throw new Error(`Unknown --window "${w}". Use ${WINDOW_LIST}.`);
@@ -548,19 +568,38 @@ function pad(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s.padEnd(n);
 }
 
-export async function runTokenHotCli(args: string[]): Promise<number> {
-  const opts = parseTokenHotArgs(args);
+export interface HotTokenPick {
+  chain: ChainProfile;
+  urls: string[];
+  candidate: TokenCandidate;
+  enrichment: HotEnrichment;
+  windowKey: string;
+}
+
+export interface HotTokenScan {
+  picks: HotTokenPick[];
+  resolved: ChainProfile[];
+  apiKey: string | null;
+  badChain: string | null;
+}
+
+/**
+ * Run the enriched on-chain discovery and print the ranked table.
+ * Shared by --tokens-hot, --tokens-ape and --tokens-ape's wizard entry so the
+ * scan happens once and the interactive buy flow starts from these exact rows.
+ */
+export async function scanHotTokens(opts: {
+  windows: string[]; chains: string[]; top: number; rpc: string[]; noEnrich: boolean;
+}): Promise<HotTokenScan> {
   const chainKeys = opts.chains.length
     ? opts.chains : [process.env.CHAIN?.trim().toLowerCase() || "ethereum"];
   const { chains: resolved, unknown } = resolveHotChains(chainKeys);
-  if (unknown) {
-    console.error(chalk.red(`❌ Unknown chain "${unknown}". Known: ${CHAINS.map((c) => c.key).join(", ")}`));
-    return 2;
-  }
+  if (unknown) return { picks: [], resolved: [], apiKey: null, badChain: unknown };
   const apiKey = opts.noEnrich ? null : (await getValidApiKey({ timeoutMs: 8_000, wallets: 1 }))?.api_key ?? null;
   if (!apiKey && !opts.noEnrich) {
     console.log(chalk.gray("  No usable OpenSea key — reporting on-chain fields only (--no-enrich to skip the check)."));
   }
+  const picks: HotTokenPick[] = [];
   for (const window of opts.windows) {
     for (const chain of resolved) {
       const urls = resolveRpcsForChain(chain.key, opts.rpc).urls;
@@ -605,12 +644,13 @@ export async function runTokenHotCli(args: string[]): Promise<number> {
           enriched[idx] = await enrichHotToken(chosen[idx], chain, urls, WINDOW_SECONDS[window], apiKey);
         }
       }));
+      const offset = picks.length;
       for (const [i, e] of enriched.entries()) {
         const c = chosen[i], s = e.screen, m = e.market;
         const supply = s.supply != null && s.decimals != null
           ? `${(Number(s.supply) / 10 ** s.decimals).toFixed(0)}` : "unknown";
         console.log(
-          `  ${String(i + 1).padEnd(2)} ${pad(c.address, 40)} ${pad(s.symbol ?? "unknown", 6)} ` +
+          `  ${String(offset + i + 1).padStart(2)} ${pad(c.address, 40)} ${pad(s.symbol ?? "unknown", 6)} ` +
           `${pad(s.name ?? "unknown", 20)} ${String(c.buyers.size).padEnd(6)} ` +
           `${String(c.transfers).padEnd(6)} ${pad(s.decimals != null ? String(s.decimals) : "unknown", 8)} ` +
           `${s.flags.join(", ")}`
@@ -632,9 +672,47 @@ export async function runTokenHotCli(args: string[]): Promise<number> {
           );
         }
         console.log(chalk.gray(`     ${parts.join(" · ")}`));
+        picks.push({ chain, urls, candidate: c, enrichment: e, windowKey: window });
       }
       console.log(chalk.gray("  flags are observations, not safety verdicts — verify liquidity and contract code before buying."));
     }
   }
-  return 0;
+  return { picks, resolved, apiKey, badChain: null };
+}
+
+/**
+ * --tokens-hot: discover hot ERC-20s, then (like --hot for NFTs) load wallets,
+ * ask which target(s) to ape, show the dossier, ask the amount in each token's
+ * chain gas token, dry-run and buy. --no-buy or a non-interactive run without
+ * --target stays read-only.
+ */
+export async function runTokenHotCli(args: string[]): Promise<number> {
+  const opts = parseTokenHotArgs(args);
+  const scan = await scanHotTokens(opts);
+  if (scan.badChain) {
+    console.error(chalk.red(`❌ Unknown chain "${scan.badChain}". Known: ${CHAINS.map((c) => c.key).join(", ")}`));
+    return 2;
+  }
+  if (!scan.picks.length) {
+    console.log(chalk.yellow("\n  No ERC-20 candidates found. Nothing was sent.\n"));
+    return 1;
+  }
+  if (opts.noBuy) {
+    console.log(chalk.gray("\n  Read-only (--no-buy) — no wallet loaded, nothing was signed.\n"));
+    return 0;
+  }
+  if (!process.stdin.isTTY && !opts.target) {
+    console.log(chalk.gray("\n  Non-interactive with no --target: read-only scan; nothing was signed. " +
+      "Use --target <rank> or run interactively to pick a token and buy.\n"));
+    return 0;
+  }
+  const { runTokenApePicks } = await import("./token-ape");
+  return runTokenApePicks(scan.picks, scan.apiKey, {
+    wallets: opts.wallets,
+    target: opts.target,
+    rbf: opts.rbf,
+    yes: opts.yes,
+    maxPriceImpactPct: opts.maxPriceImpactPct,
+    chainCount: scan.resolved.length,
+  });
 }

@@ -1,15 +1,16 @@
 # Fungible tokens (`--tokens-hot`, `--token-buy`)
 
-Two layers, deliberately separate:
+Two layers, with a safe handoff between them:
 
-1. **Layer 1 — on-chain discovery (`--tokens-hot`)**, read-only, no API key.
+1. **Layer 1 — on-chain discovery (`--tokens-hot`)**, read-only until you pick a target and confirm a buy (use `--no-buy` to keep it strictly read-only).
 2. **Layer 2 — swap execution (`--token-buy`)**, OpenSea swap quote, simulated before signing.
 
-## Layer 1: `--tokens-hot`
+## Layer 1: `--tokens-hot` (discovery → wallet choice → dossier → buy)
 
 ```bash
 npm start -- --tokens-hot --window 15m --chain ethereum
-npm start -- --tokens-hot --window 1h --chain base,ethereum --top 20
+npm start -- --tokens-hot --no-buy --window 1h --chain base,ethereum --top 20
+npm start -- --tokens-hot --window 15m --chain bnb --target 1 --wallets 2 --yes --dry-run
 ```
 
 Uses the same bounded, chunked `eth_getLogs` engine as `--hot`, with three on-chain signals:
@@ -21,25 +22,27 @@ Known currencies and shared infrastructure are excluded with the same sentinels 
 
 **Log coverage (`src/log-caps.ts`, also used by `--hot` and `--volume-sweep`):** public RPCs vary wildly — Alchemy's free tier caps unaddressed `eth_getLogs` at **10 blocks**, Cloudflare at 800 but silently returns `[]` for unaddressed `Transfer` queries, publicnode refuses any query without an `address`, and other public endpoints rate-limit. A fixed 2000-block page used to let one empty answer masquerade as "no ERC-20 activity found" on Ethereum. Each scan now probes every endpoint with a wide page (reading its advertised range cap) plus a narrow witness query on a universally active topic (rejecting endpoints that answer empty while another sees logs), adopts the smallest page size all usable endpoints serve, and makes one bounded retry for transient rate limits/timeouts. The page count and size are printed (`8 × 10-block pages`), and windows that cannot be covered within 150 pages (about 5h on Ethereum with a free Alchemy key) or chains whose RPCs all refuse unaddressed logs are reported as `UNKNOWN` with the endpoint reasons — never as an empty result. On Ethereum, a paid/higher-limit `RPC_URL_ETHEREUM` or a shorter `--window` extends coverage.
 
-**Flags are observations, not safety verdicts.** A token can still be a honeypot or have a removable tax. `--tokens-hot` never signs or broadcasts.
+**Flags are observations, not safety verdicts.** A token can still be a honeypot or have a removable tax. Nothing is signed until you pick a target, choose a wallet, and confirm the broadcast.
 
-Flags: `--window` (default `15m`; `5m`/`15m`/`30m`/`1h`/`4h`/`6h`/`12h`), `--chain` (repeatable, comma- or space-separated), `--top` (default `10`), `--rpc` (repeatable), `--no-enrich` (skip OpenSea). Unreadable block timestamps, over-cap windows or dead log pages are reported as `UNKNOWN` / `partial`, never as an empty "no tokens" verdict.
+Discovery flags: `--window` (default `15m`; `5m`/`15m`/`30m`/`1h`/`4h`/`6h`/`12h`), `--chain` (repeatable, comma- or space-separated), `--top` (default `10`), `--rpc` (repeatable), `--no-enrich` (skip OpenSea), `--no-buy` / `--read-only` (scan only; never load a wallet). Unreadable block timestamps, over-cap windows or dead log pages are reported as `UNKNOWN` / `partial`, never as an empty "no tokens" verdict.
 
 **Richer enrichment (`src/token-hot.ts:enrichHotToken`):** each top row now adds **on-chain swap count and approximate USD volume** from its discovered pools' `Swap` logs over the scan window (bounded, 4-word V2 / signed V3 decoding), plus OpenSea market data when a key is available (auto-managed key pool if `.env` has none): `usd_price`, `market_cap_usd`, `volume_24h`, `liquidity`, `liquidity/mcap`, `1h price change`, `status`, `is_verified`, `holders_count`, multi-window volumes and last 1m candle drop. Any unreadable datum prints `unknown` — never a fabricated zero.
 
-## Interactive ape flow (`--tokens-ape`)
+## Interactive ape flow (`--tokens-hot` / `--tokens-ape`)
 
 ```bash
+npm start -- --tokens-hot --window 15m --chain bnb,ethereum --top 10 --max-price-impact 5
 npm start -- --tokens-ape --window 15m --chain bnb,ethereum --top 10 --max-price-impact 5
 ```
 
-Read-only until the final confirmed swap. Like `--hot`, but for ERC-20s:
+`--tokens-ape` is an alias of the same interactive flow (`src/token-ape.ts:runTokenApePicks`). Like `--hot` for NFTs, `--tokens-hot` does **not** stop at a read-only table in an interactive terminal:
 
-1. Runs the `--tokens-hot` scan + enrichment and prints a numbered multi-chain table with distinct buyers, market cap, 24h volume, `liquidity/mcap` and OpenSea `status` (plus `[warn]` on dangerous capability selectors).
-2. Asks which rank(s) to ape (`1,3` or `1-3`; max 3 per run).
-3. Prints a **per-token dossier**: on-chain supply, owner, capability flags, discovered pools and swap volume; OpenSea price, mcap/FDV, liquidity, multi-window volumes, verified/status/holders; **1m OHLCV candles** for the last 30 minutes with 30m change (`src/token-profit.ts:fetchTokenOhlcv`); and the `--lp-inspect <pool>` command to dig deeper.
-4. Refuses tokens with OpenSea `WARNING`/`SPAM`/`LOW_LIQUIDITY` status or `warn:*` capability selectors before any buy is prepared.
-5. Asks the amount to spend **in that token's own chain native gas token** (ETH / BNB / USDC on Arc), then calls `--token-buy --dry-run` first with `--max-price-impact` and optional `--rbf`. Only after an explicit confirmation does it call `--token-buy --yes` — all Phase 2 quote/calldata/simulation gates and the Phase 3 risk gate remain active.
+1. Runs the enriched scan and prints a numbered multi-chain table with distinct buyers, market cap, 24h volume, `liquidity/mcap` and OpenSea `status` (plus `[warn]` on dangerous capability selectors).
+2. Asks which rank(s) to ape (`1,3` or `1-3`; max 3 per run). Headless runs pass `--target <rank>`; without it they stay read-only.
+3. **Loads wallets through the wizard's own loader** (`src/wallet-pick.ts:promptWalletChoice` → `promptWalletPassphrase()` + `loadEnvKeys()`), so an encrypted `wallets.json` asks for its passphrase once and keys from `.env` or a pasted session work identically. Prints a numbered wallet list and asks **which wallet(s) should buy** (`1` = first wallet, `1,3`, `all`; strict on invalid choices). Multiple wallets are assigned round-robin to picks. Headless/flag runs use `--wallets <spec>` (shared selector: `all`, `N`, `1,3,4`).
+4. Prints a **per-token dossier** and the chosen sending wallet: on-chain supply, owner, capability flags, discovered pools and swap volume; OpenSea price, mcap/FDV, liquidity, multi-window volumes, verified/status/holders; **1m OHLCV candles** for the last 30 minutes with 30m change (`src/token-profit.ts:fetchTokenOhlcv`); and the `--lp-inspect <pool>` command to dig deeper.
+5. Refuses tokens with OpenSea `WARNING`/`SPAM`/`LOW_LIQUIDITY` status or `warn:*` capability selectors before any buy is prepared.
+6. Asks the amount to spend **in that token's own chain native gas token** (ETH / BNB / USDC on Arc), then calls `--token-buy --dry-run` first with the chosen `--wallets` index, `--max-price-impact` and optional `--rbf`. Only after an explicit confirmation (or `--yes` for scripted runs) does it call `--token-buy --yes` — all Phase 2 quote/calldata/simulation gates and the Phase 3 risk gate remain active.
 
 OHLCV and OpenSea market data are **indexed and can lag**; P&L comes from the live quote's own USD totals. Fresh, thin-liquidity tokens carry high price impact, sandwiching and rug risk. The same flow is available from the wizard's fungible-token menu.
 
@@ -51,7 +54,7 @@ npm start -- --token-buy 0x… --amount 0.01 --chain base --slippage-bps 50 \
   --min-out 950000000000000000000 --max-price 0.02 --yes --rbf
 ```
 
-Requires an explicit `--chain` (never guessed), a positive `--amount`, and a usable OpenSea API key. Checks `/api/v2/chains` for `supports_swaps` on that chain at runtime — BNB, for example, is not in OpenSea's token-swap chain list.
+Requires an explicit `--chain` (never guessed), a positive `--amount`, and a usable OpenSea API key. Checks `/api/v2/chains` for `supports_swaps` on that chain at runtime — BNB, for example, is not in OpenSea's token-swap chain list. Loads wallets via the wizard's loader and prompts which wallet should sign in an interactive terminal (`--wallets <spec>` selects headlessly; encrypted `wallets.json` asks for its passphrase once).
 
 Requests `GET /api/v2/swap/quote` with `single_transaction_only=true`, then applies independent safety gates **before** signing:
 
