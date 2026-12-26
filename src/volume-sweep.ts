@@ -18,6 +18,7 @@ import { resolveHotChains } from "./hot-cli";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { scanTokenChain } from "./token-hot";
 import { getValidApiKey } from "./opensea-key";
+import { buildOnchainSweepRow } from "./onchain-sweep";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 const WINDOW_SECONDS: Record<string, number> = {
@@ -38,6 +39,8 @@ export interface VolumeSweepArgs {
   minVolume24hUsd: number | null;
   allWindows: boolean;
   rpc: string[];
+  source: "auto" | "opensea" | "onchain";
+  nativeUsd: number | null;
 }
 
 export function parseVolumeSweepArgs(argv: string[]): VolumeSweepArgs {
@@ -45,6 +48,7 @@ export function parseVolumeSweepArgs(argv: string[]): VolumeSweepArgs {
     chains: [], window: "15m", tokens: [], top: 15,
     maxLiquidityMcapPct: 20, minVolumeMcapPct: 10,
     minVolume24hUsd: null, allWindows: false, rpc: [],
+    source: "auto", nativeUsd: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -85,6 +89,17 @@ export function parseVolumeSweepArgs(argv: string[]): VolumeSweepArgs {
       out.minVolume24hUsd = n;
     } else if (a === "--all-windows") out.allWindows = true;
     else if (a === "--rpc") out.rpc.push(value(a));
+    else if (a === "--source") {
+      const s = value(a).toLowerCase();
+      if (s !== "auto" && s !== "opensea" && s !== "onchain") {
+        throw new Error("--source must be auto, opensea or onchain.");
+      }
+      out.source = s;
+    } else if (a === "--native-usd") {
+      const n = Number(value(a));
+      if (!Number.isFinite(n) || n <= 0) throw new Error("--native-usd must be positive.");
+      out.nativeUsd = n;
+    }
     else throw new Error(`Unknown --volume-sweep option: ${a}`);
   }
   if (!(out.window in WINDOW_SECONDS)) {
@@ -106,6 +121,10 @@ export interface SweepRow {
   vol24hToLiq: number | null;
   /** True when a required stats/pools/details call failed (not just one field). */
   unknownData: boolean;
+  /** Where this row's numbers came from. */
+  source?: "opensea" | "onchain";
+  /** Honest data warnings (e.g. rejected implausible OpenSea reserve). */
+  warnings?: string[];
 }
 
 export interface SweepVerdict {
@@ -179,11 +198,20 @@ export async function fetchSweepRow(
   ]);
   const volumes = {} as Record<VolWindow, number | null>;
   const volumeMcapPcts = {} as Record<VolWindow, number | null>;
+  const warnings: string[] = [];
   const marketCapUsd = num(details?.stats?.market_cap_usd);
-  const reserves = Array.isArray(pools?.pools)
-    ? pools.pools.map((p: any) => num(p?.total_reserve_usd)).filter((n: number | null) => n != null)
+  const reserves: (number | null)[] = Array.isArray(pools?.pools)
+    ? (pools.pools as any[]).map((p) => num(p?.total_reserve_usd))
     : [];
-  const liquidityUsd = reserves.length ? Math.max(...reserves) : null;
+  // OpenSea occasionally returns raw token units in `total_reserve_usd`
+  // (observed 2.1e17 for a WETH pool). Reject implausible values as unknown
+  // rather than letting one bad pool poison the max() and the ranking.
+  const plausible = reserves.filter((n): n is number =>
+    n != null && n > 0 && n < 1e15 && (marketCapUsd == null || marketCapUsd <= 0 || n < marketCapUsd * 1000));
+  if (reserves.length && plausible.length < reserves.length) {
+    warnings.push(`ignored ${reserves.length - plausible.length} implausible OpenSea reserve figure(s)`);
+  }
+  const liquidityUsd = plausible.length ? Math.max(...plausible) : null;
   const liquidityMcapPct = liquidityUsd != null && marketCapUsd != null && marketCapUsd > 0
     ? liquidityUsd / marketCapUsd * 100 : null;
   for (const w of VOL_WINDOWS) {
@@ -204,7 +232,9 @@ export async function fetchSweepRow(
     volumeMcapPcts,
     vol24hToLiq: volumes["24h"] != null && liquidityUsd != null && liquidityUsd > 0
       ? volumes["24h"] / liquidityUsd : null,
-    unknownData: !details || !stats || !pools,
+    unknownData: !details || !stats || !pools || (reserves.length > 0 && liquidityUsd == null),
+    source: "opensea",
+    warnings,
   };
 }
 
@@ -229,11 +259,15 @@ export async function runVolumeSweepCli(args: string[]): Promise<number> {
     console.error(chalk.red(`❌ Unknown chain "${unknown}". Known: ${CHAINS.map((c) => c.key).join(", ")}\n`));
     return 2;
   }
-  const keyResult = await getValidApiKey({ timeoutMs: 8_000, wallets: 1 });
-  const apiKey = keyResult?.api_key ?? process.env.OPENSEA_API_KEY?.trim() ?? "";
-  if (!apiKey) {
-    console.error(chalk.red("\n❌ No usable OpenSea API key — multi-window volume and market cap need one. Nothing was sent.\n"));
-    return 2;
+  let apiKey = "";
+  if (opts.source !== "onchain") {
+    const keyResult = await getValidApiKey({ timeoutMs: 8_000, wallets: 1 });
+    apiKey = keyResult?.api_key ?? process.env.OPENSEA_API_KEY?.trim() ?? "";
+    if (!apiKey && opts.source === "opensea") {
+      console.error(chalk.red("\n❌ No usable OpenSea API key — use --source auto or --source onchain for the on-chain fallback. Nothing was sent.\n"));
+      return 2;
+    }
+    if (!apiKey) console.log(chalk.yellow("  No OpenSea key — falling back to bounded on-chain reads."));
   }
 
   const rows: SweepRow[] = [];
@@ -266,7 +300,21 @@ export async function runVolumeSweepCli(args: string[]): Promise<number> {
     await Promise.all(Array.from({ length: Math.min(ENRICH_CONCURRENCY, candidates.length) }, async () => {
       while (cursor < candidates.length) {
         const i = cursor++;
-        enriched[i] = await fetchSweepRow(chain.key, candidates[i], apiKey);
+        const addr = candidates[i];
+        if (opts.source === "onchain" || (opts.source === "auto" && !apiKey)) {
+          enriched[i] = await buildOnchainSweepRow(chain, addr, urls, opts.nativeUsd);
+          continue;
+        }
+        const osRow = await fetchSweepRow(chain.key, addr, apiKey);
+        if (opts.source === "opensea" || !osRow.unknownData) {
+          enriched[i] = osRow;
+          continue;
+        }
+        // auto: OpenSea was missing or returned implausible reserves — fall back
+        // to bounded on-chain reads rather than dropping the token or guessing.
+        const chainRow = await buildOnchainSweepRow(chain, addr, urls, opts.nativeUsd);
+        chainRow.warnings = [...(osRow.warnings ?? []), ...chainRow.warnings];
+        enriched[i] = chainRow;
       }
     }));
     rows.push(...enriched);
@@ -284,7 +332,8 @@ export async function runVolumeSweepCli(args: string[]): Promise<number> {
 
   console.log(chalk.bold.white(
     `\nThin-liquidity / high-volume sweep — liquidity <= ${opts.maxLiquidityMcapPct}% of mcap, ` +
-    `${opts.allWindows ? "every" : "any"} window volume/mcap >= ${opts.minVolumeMcapPct}%`
+    `${opts.allWindows ? "every" : "any"} window volume/mcap >= ${opts.minVolumeMcapPct}% ` +
+    `[source: ${opts.source}]`
   ));
   console.log(chalk.gray(
     `  ${hits.length} of ${rows.length} token(s) passed · ` +
@@ -304,6 +353,7 @@ export async function runVolumeSweepCli(args: string[]): Promise<number> {
       pad(usd(r.volumes["5m"]), 9) + pad(usd(r.volumes["1h"]), 9) +
       pad(usd(r.volumes["4h"]), 9) + pad(usd(r.volumes["24h"]), 9) +
       pad(r.vol24hToLiq == null ? "unknown" : `${r.vol24hToLiq.toFixed(1)}×`, 11) +
+      pad(r.source === "onchain" ? "chain" : "OS", 6) +
       (e.v.ok ? chalk.green("PASS") : chalk.gray("skip")) +
       (r.status ? chalk.gray(` ${r.status}`) : "");
     console.log(line);
@@ -313,8 +363,12 @@ export async function runVolumeSweepCli(args: string[]): Promise<number> {
     for (const { row, v } of hits.slice(0, 10)) {
       console.log(chalk.green(`  ${row.address} (${row.symbol ?? "unknown"} on ${row.chain})`) +
         chalk.gray(` · liq ${p(row.liquidityMcapPct)} of mcap · 24h vol ${usd(row.volumes["24h"])}` +
-          ` (${p(row.volumeMcapPcts["24h"])} of mcap) · score ${v.score?.toFixed(1)}`));
+          ` (${p(row.volumeMcapPcts["24h"])} of mcap) · score ${v.score?.toFixed(1)} · ${row.source === "onchain" ? "on-chain" : "OpenSea"}`));
     }
+  }
+  const warned = verdicts.filter((e) => e.row.warnings?.length && (e.v.ok || e === verdicts[0]));
+  for (const { row } of warned.slice(0, 3)) {
+    console.log(chalk.yellow(`  ${row.address.slice(0, 10)}… notes: ${[...new Set(row.warnings!)].slice(0, 3).join("; ")}`));
   }
   console.log(chalk.gray("\n  Read-only — no wallet loaded, nothing signed."));
   console.log(chalk.gray("  Screen only: thin liquidity + high turnover means high price impact, sandwiching and rug risk,"));

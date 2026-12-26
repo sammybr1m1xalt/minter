@@ -152,16 +152,30 @@ How the numbers are produced:
 
 **Full-range baseline only:** v3 concentrated positions earn a larger fee share *in range* but suffer larger IL and stop earning entirely once price exits their tick bounds. `--lp-inspect` does not model a specific tick range; it will never present a concentrated-range return as a fact.
 
-## Creating the first pool (`--lp-create`)
+## Pool type tags and LP operations (`--pool-type`, `--lp-create`, `--lp-supply`)
+
+Both LP flows share an explicit **pool-type tag** — `--pool-type` (alias
+`--version`): `v2`, `v3`, or `v4` (`v4-cl` / `v4-infinity` also map to `v4`).
+The wizard's fungible-token branch asks **create first pool vs supply to an
+existing pool**, then **V2 / V3 / V4** before asking that type's parameters.
+No type, fee, price or address is inferred from a bare token CA.
 
 ```bash
-# Always dry-run first
-npm start -- --lp-create 0xabc… --chain ethereum --dex uniswap-v3 --fee 0.05 \
+# Create the first pool (you set the starting price)
+npm start -- --lp-create 0xabc… --chain ethereum --pool-type v3 --fee 0.05 \
   --initial-price 3200 --amount0 0.1 --pair-token 0xC02aaA… --dry-run
 
-# Broadcast (receipt-gated sequence)
-npm start -- --lp-create 0xabc… --chain bnb --dex pancakeswap-v2 \
+npm start -- --lp-create 0xabc… --chain bnb --pool-type v2 \
   --initial-price 0.0003 --amount0 1000 --pair-token 0xbb4CdB… --rbf --yes
+
+# V4 / PancakeSwap Infinity CL first pool (native address(0) is currency0)
+npm start -- --lp-create 0xabc… --chain bnb --pool-type v4-cl \
+  --fee 0.05 --tick-spacing 60 --initial-price 0.0003 --amount0 0.01 --dry-run
+
+# Supply to an existing V2 / V3 / V4 pool
+npm start -- --lp-supply 0xabc… --chain bnb --pool-type v3 --fee 0.05 --amount0 1 --dry-run
+npm start -- --lp-supply 0xabc… --chain bnb --pool-type v4 \
+  --pool-id 0x<64 hex> --amount1 10 --dry-run
 ```
 
 **This is market making, not yield farming.** For an LP-less token there is no
@@ -171,30 +185,58 @@ counterparty side until traders arrive. Price too high → arbitrageurs dump int
 your pool; too low → insiders buy it cheap. Broadcast requires an explicit
 `--initial-price`, `--amount0` or `--amount1`, and `--yes`.
 
+**Supply** reads the existing pool's own `getReserves()` (V2), `slot0()`
+(V3), or `poolIdToPoolKey(bytes32)` + `getSlot0()` (V4) and derives the
+counterpart amount with exact integer math; supplying >1% off the live ratio is
+refused. V4 `--pool-id` can be omitted interactively to choose from discovered
+pools; headless runs require `--pool-id` when more than one CL pool exists.
+
 **Custom fee reality:**
 - **V2:** fixed 0.30% (`--fee` other than 0.3 is refused).
 - **V3:** only factory-enabled tiers — `--fee <pct>` is checked live with
   `feeAmountTickSpacing(fee)`; disabled tiers are refused with the enabled list.
   Arbitrary fees need owner-only `enableFeeAmount`.
-- **V4:** refused (singleton `PoolManager`, no ERC-20 LP token).
+- **V4 / Infinity CL:** `fee` is a `uint24` on the same 1e6 = 100% pips scale,
+  explicitly required on create (`--fee <pct>`) plus an explicit
+  `--tick-spacing` (1..32767, aligned tick bounds). No fee or spacing is guessed.
 
 **Verified deployments** (all addresses checked live on-chain: bytecode,
 `createPool`/`createPair`, `mint`/`addLiquidity`, and `spender.factory()` ==
-factory):
+factory; V4 checks `clPoolManager()`, `poolManager()`, `vault()`, `permit2()`,
+`WETH9()`):
 
 | Chain | Verified DEXes |
 |---|---|
 | `ethereum` | `uniswap-v3` (0.01/0.05/0.3/1%), `pancakeswap-v3` (0.01/0.05/0.25/1%), `uniswap-v2` (0.3%) |
 | `base` | `pancakeswap-v3`, `uniswap-v2` (factory `0x8909dc15…`, matched to router `factory()`) |
-| `bnb` | `pancakeswap-v3`, `pancakeswap-v2` |
+| `bnb` | `pancakeswap-v3`, `pancakeswap-v2`, `pancakeswap-infinity-cl` (V4 singleton CL) |
 | `robinhood` | `pancakeswap-v3` |
 | `arc`, `ink`, `soneium`, `longyu` | none recorded — pass `--factory <0x…> --version v2\|v3` plus `--npm` / `--router`; no address is ever invented |
+
+**V4 / Infinity CL details (`src/lp-v4.ts`, `src/lp-v4-cli.ts`):**
+- `PoolKey = (currency0, currency1, hooks, poolManager, fee, parameters)`;
+  `parameters`' low 40 bits pack `(int24 tickSpacing << 16) | uint16
+  hooksRegistration`. Native is `address(0)` (always `currency0`).
+- `poolId = keccak256(abi.encode(PoolKey))`. Existing pools are discovered from
+  Flap's `FlapTokenCLPoolCreated` and `CLPoolManager.Initialize` logs, then
+  resolved by `poolIdToPoolKey(bytes32)` and **proven** by recomputing the hash.
+- Position minting uses `CLPositionManager.initializePool` (create) and
+  `modifyLiquidities` with the SDK's `CL_MINT_POSITION (0x02)` +
+  `SETTLE_PAIR (0x0d)` + `SWEEP (0x14, native)` actions, exact
+  `getLiquidityForAmounts`/`getAmountsForLiquidity` integer math, and ERC-20 →
+  Permit2 → `CLPositionManager` approvals. Native input attaches `msg.value`
+  with a 1 bp surplus swept back.
+- **Hooks:** new CL pools with custom `--hooks` are refused (registration flags
+  cannot be safely inferred and hooks execute arbitrary callbacks). Existing
+  pools with non-zero `hooks` are refused unless `--allow-hooks`.
+- `--lp-inspect` and `--lp-swap-volume` remain V2/V3-only (no ERC-20 LP token
+  on singleton CL pools); those pools are surfaced by `src/lp-v4.ts` instead.
 
 **Gates before anything is signed:** chain-ID checked RPC; factory and
 position manager / router bytecode + `factory()` identity; live fee tier; token
 decimals/symbol/owner; refusal on dangerous capability selectors (`mint`,
 `blacklist`, `pause`, tax selectors) while administrative `owner()` is reported
-as a `notice:`; `getPool`/`getPair` existence check (points to `--lp-inspect`);
+as a `notice:`; `getPool`/`getPair` (or V4 `getSlot0`) existence check;
 exact ratio check if both `--amount0` and `--amount1` are supplied.
 
 **Execution** (each step simulated, blasted with opt-in `--rbf`, and polled for
@@ -202,15 +244,19 @@ its receipt; `PENDING`/`TIMEOUT` stops with the hash and never blind-retries):
 `createPool`/`createPair` → pool address from the creation log → `[v3] initialize`
 → exact `approve` only if allowance is short → `NPM.mint` (full-range tick
 bounds by default, `--tick-lower`/`--tick-upper` to narrow) or
-`router.addLiquidity`. `--dry-run` simulates `createPool`/`createPair` and prints
-the exact plan; later steps can only be simulated after their preceding receipt.
+`router.addLiquidity`. V4: `initializePool` → Permit2 approvals →
+`modifyLiquidities`. `--dry-run` simulates the first step / calldata and prints
+the exact plan; allowance-dependent mints from a dummy sender can revert in dry
+run and are re-simulated with the chosen funded signer only after their
+preceding receipts.
 
 ## Thin-liquidity / high-volume sweep (`--volume-sweep`)
 
 ```bash
 npm start -- --volume-sweep --chain ethereum --window 15m --top 20
+npm start -- --volume-sweep --chain bnb --source onchain --tokens 0xabc…,0xdef…
 npm start -- --volume-sweep --chain base --tokens 0xabc…,0xdef… \
-  --max-liquidity-mcap-pct 15 --min-volume-mcap-pct 20 --all-windows
+  --source auto --max-liquidity-mcap-pct 15 --min-volume-mcap-pct 20 --all-windows
 ```
 
 **Read-only** — no wallet, no signing. Spots actively traded ERC-20s whose
@@ -219,15 +265,31 @@ across `5m` / `1h` / `4h` / `24h`:
 
 - Candidates come from `--tokens-hot`'s on-chain discovery (`Transfer`-from-zero,
   `PairCreated`, `PoolCreated`), or an explicit `--tokens <addr,…>` list.
-- OpenSea provides `stats.market_cap_usd`, `activity/stats?windows=5m,1h,4h,24h`
-  and `liquidity-pools` (`max(total_reserve_usd)`). The pure screen
-  (`screenVolumeSweep`) computes `liquidity / mcap`, `volume / mcap` per window
-  and `24h volume / liquidity` (daily liquidity turnover multiple).
+- **Data source (`--source auto|opensea|onchain`, default `auto`):**
+  - `opensea`: `stats.market_cap_usd`, `activity/stats?windows=5m,1h,4h,24h`,
+    and `liquidity-pools` (`max(total_reserve_usd)`). Implausible reserves
+    (e.g. OpenSea occasionally returning raw token units like `2.1e17` as USD)
+    are rejected as `unknown` with a warning rather than poisoning the ranking.
+  - `onchain`: `src/onchain-sweep.ts` reads verified V2/V3 pools via
+    `src/pool-discover.ts`, native-unit depth and bounded address-scoped `Swap`
+    logs via `src/log-caps.ts`, `totalSupply()`, and capability selectors.
+    USD conversion comes **only** from a live-verified Chainlink native/USD feed
+    (Ethereum/BNB/Base) or `--native-usd <n>`; without one, USD fields stay
+    `unknown` and native-unit figures are printed. Market cap is explicitly
+    labelled pool-implied (manipulable in thin pools). Windows that exceed the
+    RPC log cap (usually `24h`) stay `unknown`, never `0`.
+  - `auto`: OpenSea first; if the key is missing, the row is incomplete, or all
+    OpenSea reserves were rejected, the row falls back to on-chain reads. The
+    table prints `OS` or `chain` per row.
+- The pure screen (`screenVolumeSweep`) computes `liquidity / mcap`,
+  `volume / mcap` per window and `24h volume / liquidity` (daily liquidity
+  turnover multiple).
 - Flags: `--max-liquidity-mcap-pct` (default `20`), `--min-volume-mcap-pct`
   (default `10`; satisfied by **any** window, or **every** window with
   `--all-windows`), `--min-volume-usd` (24h absolute floor), `--top` (default
   `15`, max `50`), `--chain` (repeatable/comma-separated), `--window` (discovery
-  window), `--rpc`. Ranked by `volume/mcap ÷ liquidity/mcap`.
+  window), `--rpc`, `--source`, `--native-usd`. Ranked by
+  `volume/mcap ÷ liquidity/mcap`.
 - Missing market cap, reserves or stats stay `unknown` and are skipped, never
   zero or fabricated. An *omitted requested activity window* is the documented
   exception: OpenSea defines it as zero trades in that window.
@@ -235,5 +297,5 @@ across `5m` / `1h` / `4h` / `24h`:
 **What this signal actually is:** thin float with high turnover means high price
 impact for buyers, high potential fee APR for LPs, and elevated sandwiching,
 oracle-manipulation and rug risk. It is a **screen, not a buy signal** — OpenSea's
-indexed volume/mcap/liquidity can lag. Follow up with `--lp-inspect` on the
-pool before any trade.
+indexed volume/mcap/liquidity can lag and on-chain implied prices are
+manipulable. Follow up with `--lp-inspect` on the pool before any trade.

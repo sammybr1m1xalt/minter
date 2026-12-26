@@ -9,17 +9,34 @@
 
 import { id } from "ethers";
 
-export type LpVersion = "v2" | "v3";
+export type LpVersion = "v2" | "v3" | "v4";
+
+/** Canonical pool-type tag. `--pool-type` is an alias for `--version`. */
+export function parsePoolType(raw: string | null | undefined): LpVersion | null {
+  const t = (raw ?? "").trim().toLowerCase();
+  if (t === "v2" || t === "v3" || t === "v4") return t;
+  if (t === "v4-cl" || t === "v4-infinity" || t === "infinity-cl" || t === "cl") return "v4";
+  return null;
+}
+
+export function poolTypeLabel(v: LpVersion): string {
+  return v === "v4" ? "v4 (Infinity CL)" : v;
+}
 
 export interface DexDeployment {
   chain: string;
   dex: string;
   version: LpVersion;
+  /** V2/V3 factory; V4 singleton CL PoolManager. */
   factory: string;
-  /** V3 NonfungiblePositionManager, or V2 Router. */
+  /** V3 NonfungiblePositionManager, V2 Router, or V4 CL PositionManager. */
   spender: string | null;
   /** Verified factory-enabled fee tiers (pips -> tickSpacing) where read. */
   feeTiers?: Record<number, number>;
+  /** V4 CL Quoter (only where live-verified). */
+  quoter?: string | null;
+  /** V4 singleton Vault (only where live-verified). */
+  vault?: string | null;
   wrappedNative: string;
 }
 
@@ -37,6 +54,15 @@ export const SELECTORS = {
   approve: id("approve(address,uint256)").slice(0, 10),
   pairCreated: id("PairCreated(address,address,address,uint256)"),
   poolCreated: id("PoolCreated(address,address,uint24,int24,address)"),
+  // V4 / PancakeSwap Infinity CL singleton selectors (live-verified on BNB).
+  initializePool: id("initializePool((address,address,address,address,uint24,bytes32),uint160)").slice(0, 10),
+  modifyLiquidities: id("modifyLiquidities(bytes,uint256)").slice(0, 10),
+  poolIdToPoolKey: id("poolIdToPoolKey(bytes32)").slice(0, 10),
+  clPoolManager: id("clPoolManager()").slice(0, 10),
+  quoterPoolManager: id("poolManager()").slice(0, 10),
+  permit2: id("permit2()").slice(0, 10),
+  getSlot0: id("getSlot0(bytes32)").slice(0, 10),
+  getLiquidity: id("getLiquidity(bytes32)").slice(0, 10),
 };
 
 const WETH_ETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
@@ -112,6 +138,18 @@ export const VERIFIED_DEXES: readonly DexDeployment[] = [
     spender: CAKE_V3_NPM,
     feeTiers: { 100: 1, 500: 10, 2500: 50, 10000: 200 },
     wrappedNative: WETH_RH,
+  },
+  // PancakeSwap Infinity CL (V4-style singleton) on BNB Chain — verified live:
+  // CLPoolManager.poolIdToPoolKey/getSlot0/getLiquidity, CLPositionManager
+  // initializePool/modifyLiquidities/poolKeys/permit2, CLQuoter.poolManager.
+  // Listed last so --lp-create's default without --dex/--version stays V3.
+  {
+    chain: "bnb", dex: "pancakeswap-infinity-cl", version: "v4",
+    factory: "0xa0FfB9c1CE1Fe56963B0321B32E7A0302114058b",
+    spender: "0x55f4c8abA71A1e923edC303eb4fEfF14608cC226",
+    quoter: "0xd0737C9762912dD34c3271197E362Aa736Df0926",
+    vault: "0x238a358808379702088667322f80aC48bAd5e6c4",
+    wrappedNative: WBNB,
   },
 ];
 

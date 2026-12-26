@@ -21,13 +21,14 @@ import { resolveChain, type ChainProfile } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { rpcCall, CAPABILITY_SELECTORS } from "./token-hot";
 import { simulateTx } from "./simulate";
-import { autoGasBounded } from "./auto-gas";
-import { blastToAll, parseRpcEndpoints, prepareBlast, waitForReceipt } from "./rpc-blast";
-import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { promptWalletChoice } from "./wallet-pick";
+import { sendLpStep } from "./lp-send";
 import {
-  SELECTORS, dexesForChain, resolveDex, type DexDeployment, type LpVersion,
+  SELECTORS, dexesForChain, resolveDex, parsePoolType,
+  type DexDeployment, type LpVersion,
 } from "./lp-dexes";
+import { runLpV4Cli } from "./lp-v4-cli";
+import { runLpSupplyCli } from "./lp-supply";
 
 const FACTORY = new Interface([
   "function factory() view returns (address)",
@@ -60,9 +61,7 @@ const MAX_TICK = 887272;
 const MIN_SQRT_RATIO = 4295048016n;
 const MAX_SQRT_RATIO = 1461446703485210103287273052203988822378723970342n;
 const STANDARD_TIERS = [100, 500, 2500, 3000, 10000];
-const RECEIPT_TIMEOUT_MS = 90_000;
 const CALL_TIMEOUT_MS = Math.min(10_000, Math.max(3000, Number(process.env.RPC_TIMEOUT_MS || 8_000)));
-const SEND_TIMEOUT_MS = 10_000;
 
 export interface LpCreateArgs {
   token: string;
@@ -79,6 +78,19 @@ export interface LpCreateArgs {
   amount1: string | null;
   tickLower: number | null;
   tickUpper: number | null;
+  /** V4 CL tick spacing (1..32767). */
+  tickSpacing: number | null;
+  /** V4 CL hooks contract (default zero = no hooks). */
+  hooks: string | null;
+  allowHooks: boolean;
+  /** Supply liquidity to an already-existing pool instead of creating one. */
+  supply: boolean;
+  /** Explicit V4 CL poolId when supplying headlessly. */
+  poolId: string | null;
+  /** Explicit V2/V3 pool address when supplying. */
+  pool: string | null;
+  /** Blocks to scan for CL Initialize / Flap CL migration logs. */
+  scanBlocks: number;
   slippageBps: number;
   deadlineSec: number;
   rpc: string[];
@@ -93,7 +105,9 @@ export function parseLpCreateArgs(argv: string[]): LpCreateArgs {
     token: "", chain: null, dex: null, version: null, factory: null,
     npm: null, router: null, pairToken: null, feePct: null,
     initialPrice: null, amount0: null, amount1: null,
-    tickLower: null, tickUpper: null, slippageBps: 50, deadlineSec: 600,
+    tickLower: null, tickUpper: null, tickSpacing: null, hooks: null,
+    allowHooks: false, supply: false, poolId: null, pool: null, scanBlocks: 20_000,
+    slippageBps: 50, deadlineSec: 600,
     rpc: [], wallets: null, rbf: false, dryRun: false, yes: false,
   };
   const positional: string[] = [];
@@ -108,12 +122,31 @@ export function parseLpCreateArgs(argv: string[]): LpCreateArgs {
     };
     if (a === "--chain") out.chain = value(a);
     else if (a === "--dex") out.dex = value(a).toLowerCase();
-    else if (a === "--version") {
-      const v = value(a).toLowerCase();
-      if (v !== "v2" && v !== "v3") {
-        throw new Error(`--version must be v2 or v3 (v4 is not supported: no ERC-20 LP token).`);
+    else if (a === "--version" || a === "--pool-type") {
+      const v = parsePoolType(value(a));
+      if (!v) {
+        throw new Error(`${a} must be v2, v3 or v4 (v4-cl / v4-infinity also accepted for v4).`);
       }
       out.version = v;
+    }
+    else if (a === "--supply") out.supply = true;
+    else if (a === "--pool-id") {
+      const raw = value(a).toLowerCase();
+      if (!/^0x[0-9a-f]{64}$/.test(raw)) throw new Error("--pool-id must be a 0x + 64 hex CL poolId.");
+      out.poolId = raw;
+    }
+    else if (a === "--tick-spacing") {
+      const n = Number(value(a));
+      if (!Number.isInteger(n) || n < 1 || n > 32767) throw new Error("--tick-spacing must be an integer in 1..32767.");
+      out.tickSpacing = n;
+    }
+    else if (a === "--pool") out.pool = checkAddr(value(a), "--pool");
+    else if (a === "--hooks") out.hooks = checkAddr(value(a), "--hooks");
+    else if (a === "--allow-hooks") out.allowHooks = true;
+    else if (a === "--scan-blocks") {
+      const n = Number(value(a));
+      if (!Number.isInteger(n) || n < 1000 || n > 50_000) throw new Error("--scan-blocks must be 1000..50000.");
+      out.scanBlocks = n;
     }
     else if (a === "--factory") out.factory = checkAddr(value(a), "--factory");
     else if (a === "--npm") out.npm = checkAddr(value(a), "--npm");
@@ -162,16 +195,18 @@ export function parseLpCreateArgs(argv: string[]): LpCreateArgs {
   out.token = checkAddr(positional[0] ?? "", "token address");
   out.chain ??= process.env.CHAIN?.trim().toLowerCase() || null;
   if (!out.chain) throw new Error("--lp-create requires an explicit --chain <key> (or \"<token> on <chain>\").");
-  if (!out.initialPrice) throw new Error("--lp-create requires --initial-price <amount1 per 1 amount0> — you set the pool's starting price.");
-  if (!parseDecimal(out.initialPrice, 18)) throw new Error(`--initial-price "${out.initialPrice}" is not a positive decimal.`);
-  if (!out.amount0 && !out.amount1) throw new Error("--lp-create requires --amount0 or --amount1 (the other side is derived from --initial-price).");
+  if (!out.supply) {
+    if (!out.initialPrice) throw new Error("--lp-create requires --initial-price <amount1 per 1 amount0> — you set the pool's starting price.");
+    if (!parseDecimal(out.initialPrice, 18)) throw new Error(`--initial-price "${out.initialPrice}" is not a positive decimal.`);
+  }
+  if (!out.amount0 && !out.amount1) throw new Error("--lp-create requires --amount0 or --amount1 (the other side is derived from the pool price).");
   for (const [label, raw] of [["--amount0", out.amount0], ["--amount1", out.amount1]] as const) {
     if (raw && !parseDecimal(raw, 18)) throw new Error(`${label} "${raw}" is not a positive decimal.`);
   }
   return out;
 }
 
-function checkAddr(raw: string, label: string): string {
+export function checkAddr(raw: string, label: string): string {
   if (!/^0x[0-9a-fA-F]{40}$/.test(raw)) throw new Error(`Invalid ${label}: "${raw}" (expected 0x + 40 hex).`);
   return raw.toLowerCase();
 }
@@ -201,12 +236,12 @@ export function lpPriceMath(p18: bigint, d0: number, d1: number, amount0Raw?: bi
   return { sqrtPriceX96, amount1From0, amount0From1 };
 }
 
-async function ethCall(url: string, to: string, data: string): Promise<string> {
+export async function ethCall(url: string, to: string, data: string): Promise<string> {
   const res = await rpcCall<string>(url, "eth_call", [{ to, data }, "latest"], CALL_TIMEOUT_MS);
   return res;
 }
 
-async function readTokenMeta(url: string, addr: string) {
+export async function readTokenMeta(url: string, addr: string) {
   let symbol: string | null = null, decimals = 18, owner: string | null = null;
   try {
     const s = await ethCall(url, addr, ERC20.encodeFunctionData("symbol"));
@@ -233,68 +268,7 @@ async function readTokenMeta(url: string, addr: string) {
   return { symbol, decimals, owner, flags };
 }
 
-interface StepResult {
-  status: "SUCCESS" | "REVERTED" | "PENDING" | "TIMEOUT";
-  hash: string;
-  /** Full receipt with logs, needed to extract the authoritative pool address. */
-  logs: Array<{ address: string; topics: readonly string[]; data: string }>;
-}
-
-async function sendStep(ctx: {
-  chain: ChainProfile; urls: string[]; provider: JsonRpcProvider;
-  signer: Wallet; rbf: boolean;
-}, label: string, to: string, data: string): Promise<StepResult> {
-  const { chain, urls, provider, signer, rbf } = ctx;
-  const sim = await simulateTx(provider, { to, from: signer.address, data, value: 0n });
-  if (!sim.ok) {
-    throw new Error(`${label}: simulation ${sim.indeterminate ? "indeterminate" : "reverted"}: ${sim.reason ?? "unknown"}`);
-  }
-  const est = await autoGasBounded(provider, { to, from: signer.address, data, value: 0n });
-  if (!est) throw new Error(`${label}: gas estimation timed out`);
-  const gas = est.gasLimit;
-  const fee = await provider.getFeeData();
-  const maxFee = est.maxFeePerGas ?? fee.maxFeePerGas ?? null;
-  const tip = est.maxPriorityFeePerGas ?? fee.maxPriorityFeePerGas ?? null;
-  const gasPrice = est.gasPrice ?? fee.gasPrice ?? null;
-  const ceiling = (maxFee ?? gasPrice!) * gas;
-  const balance = await provider.getBalance(signer.address);
-  if (balance < ceiling) {
-    throw new Error(`${label}: insufficient ${chain.nativeSymbol} for gas (need ${ceiling.toString()} wei ceiling)`);
-  }
-  const nonce = await provider.getTransactionCount(signer.address, "pending");
-  const txReq = maxFee != null && tip != null
-    ? { to, data, value: 0n, gasLimit: gas, nonce, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip, type: 2, chainId: chain.chainId }
-    : { to, data, value: 0n, gasLimit: gas, nonce, gasPrice: gasPrice!, type: 0, chainId: chain.chainId };
-  const raw = await signer.signTransaction(txReq);
-  const endpoints = parseRpcEndpoints(urls);
-  const { txHash, responsePromise } = blastToAll(prepareBlast(raw), endpoints, { timeoutMs: SEND_TIMEOUT_MS });
-  const results = await responsePromise;
-  if (!results.some((r) => r.txHash !== null || /already known|known transaction/i.test(r.error ?? ""))) {
-    throw new Error(`${label}: rejected by every RPC: ${[...new Set(results.map((r) => r.error).filter(Boolean))].join("; ")}`);
-  }
-  const accepting = results.find((r) => r.txHash != null);
-  const firstUrl = accepting ? (endpoints[accepting.index]?.url ?? urls[0]) : urls[0];
-  const ordered = [firstUrl, ...urls.filter((u) => u !== firstUrl)];
-  const rbfOpts: RbfOptions = { enabled: rbf };
-  const monitor = rbf ? createRbfMonitor(rbfOpts, {
-    walletIndex: 0, address: signer.address, wallet: signer,
-    txHash, nonce, to, data, value: 0n, gasLimit: Number(gas),
-    maxFeePerGas: maxFee ?? gasPrice!, maxPriorityFeePerGas: tip ?? 0n,
-    chainId: chain.chainId, endpoints, rpcUrls: urls,
-  }) : null;
-  const receipt = await waitForReceipt(txHash, ordered, RECEIPT_TIMEOUT_MS, {
-    stallAfterMs: rbfOpts.triggerMs ?? 2500,
-    onStalled: monitor ? (elapsed) => monitor.onStalled(elapsed) : undefined,
-  });
-  const hash = monitor?.currentHash() ?? txHash;
-  const status = (receipt?.status ?? "TIMEOUT") as StepResult["status"];
-  let logs: StepResult["logs"] = [];
-  try {
-    const full = await provider.getTransactionReceipt(hash);
-    if (full) logs = full.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data }));
-  } catch {}
-  return { status: status === "SUCCESS" || status === "REVERTED" ? status : "PENDING", hash, logs };
-}
+const sendStep = sendLpStep;
 
 export async function runLpCreateCli(args: string[]): Promise<number> {
   let opts: LpCreateArgs;
@@ -366,6 +340,8 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
     ));
     return 2;
   }
+  if (version === "v4") return runLpV4Cli({ opts, chain, urls, readUrl, dex });
+  if (opts.supply) return runLpSupplyCli({ opts, chain, urls, readUrl, dex, spender });
 
   // ── On-chain verification of EVERY contract we are about to use ─────────
   const v = (label: string, ok: boolean, detail: string) => {

@@ -91,8 +91,10 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   npm start -- --tokens-ape [--window 15m]   alias of the interactive hot-ERC-20 rank -> dossier -> buy flow
   npm start -- --token-buy <erc20> --amount <eth> --chain <key>   simulated swap (OpenSea, or verified PancakeSwap V2 on BNB)
   npm start -- --lp-inspect <pool|token> --chain <key>   pool depth, fees, IL, break-even turnover (token CA auto-finds its pools)
-  npm start -- --lp-create <erc20> --chain <key> --initial-price <n> --amount0 <n> --dry-run
-                                 create the first v2/v3 pool (you set the initial price)
+  npm start -- --lp-create <erc20> --chain <key> --pool-type v2|v3|v4 --amount0 <n> --dry-run
+                                 create the first pool (--initial-price; v4 --tick-spacing/--fee)
+  npm start -- --lp-supply <erc20> --chain <key> --pool-type v2|v3|v4 --amount0 <n> --dry-run
+                                 supply liquidity to an existing verified pool (v4 discovers PoolKey)
   npm start -- --volume-sweep [--chain ethereum]   rank high-volume ERC-20s with thin liquidity vs mcap
   npm start -- --classify <ca> --chain <key>        report ERC-20/BEP-20 vs NFT ERC tags and routing
   npm start -- --mints <contract>   report all mint selectors; target several serially (--quantity, --at, --watch-phase; gated selectors schedule inline)\n  npm start -- --snipe [target]      rarity + listing prices, then ask which to buy\n  npm start -- --drop-uri [--blocks n]  read SeaDrop DropURIUpdated event history\n  npm start -- --logger [file]      read a run log as a digest (newest, or - for stdin)
@@ -109,12 +111,17 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   --max-candle-drop <pct>  refuse if the last 1m candle dropped more than this
   --auto-sell        after the buy receipt, swap the received tokens back to native
                      (--target-roi <pct> / --allow-loss; opt-in only)\n  --lp-inspect <pool|token> --chain <key>   v2/v3 pool depth, fees, IL and break-even turnover\n                     (a token CA discovers its pools via verified factories; --window 15m|1h|4h|24h,\n                      --position-usd <n>, --price-move <pct>, --scan-blocks <n>, --top <1..10>)
-  --lp-create <erc20> --chain <key>   seed the first v2/v3 pool for an LP-less token
-                     (--initial-price <n>, --amount0/--amount1, --fee <pct> for v3, --dex,
-                      --factory/--npm/--router for unverified chains, --dry-run, --yes, --rbf)
+  --lp-create <erc20> --chain <key>   seed the first v2/v3/v4 pool for an LP-less token
+                     (--pool-type / --version v2|v3|v4, --initial-price <n>, --amount0/--amount1,
+                      --fee <pct>, --tick-spacing for v4, --dex, --factory/--npm/--router
+                      for unverified chains, --dry-run, --yes, --rbf)
+  --lp-supply <erc20> --chain <key>   supply liquidity to an existing v2/v3/v4 pool
+                     (--pool-type v2|v3|v4, --amount0/--amount1, --pool <addr> for v2/v3,
+                      --pool-id <bytes32> for v4, --fee, --tick-lower/--tick-upper, --dry-run, --yes)
   --volume-sweep      read-only: high 5m/1h/4h/24h volume with liquidity <= 10-20% of mcap
-                      (--max-liquidity-mcap-pct 20, --min-volume-mcap-pct 10, --all-windows,
-                       --min-volume-usd, --tokens <addr,...>, --top 15)
+                      (--source auto|opensea|onchain, --native-usd <n>, --max-liquidity-mcap-pct 20,
+                       --min-volume-mcap-pct 10, --all-windows, --min-volume-usd,
+                       --tokens <addr,...>, --top 15)
   --tokens-hot / --tokens-ape   interactive: rank hot ERC-20s, load wallet + ask choice,
                       show OHLCV/OpenSea/on-chain dossier, ask amount in chain gas token,
                       dry-run then buy (--window, --chain, --top, --max-price-impact,
@@ -437,6 +444,19 @@ async function main(): Promise<void> {
       process.exit(code);
     } catch (e: any) {
       console.error(chalk.red(`\n❌ volume-sweep failed: ${e?.message ?? e}\n`));
+      closePrompts();
+      process.exit(1);
+    }
+  }
+
+  // Supply liquidity to an existing verified pool (v2/v3/v4).
+  if (args.includes("--lp-supply")) {
+    try {
+      const code = await runLpCreateCli(["--supply", ...args.filter((a) => a !== "--lp-supply")]);
+      closePrompts();
+      process.exit(code);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ lp-supply failed: ${e?.message ?? e}\n`));
       closePrompts();
       process.exit(1);
     }

@@ -92,7 +92,9 @@ function dexesFor(chainKey: string): DexDeployment[] {
   const seen = new Set<string>();
   return VERIFIED_DEXES.filter((d) => {
     const k = `${d.factory}:${d.version}`;
-    if (d.chain !== chainKey || seen.has(k)) return false;
+    // V4 / Infinity CL uses a singleton PoolManager with no getPair/getPool
+    // and no ERC-20 LP token; handled by src/lp-v4.ts instead.
+    if (d.chain !== chainKey || d.version === "v4" || seen.has(k)) return false;
     seen.add(k);
     return true;
   });
@@ -106,6 +108,7 @@ async function probeFactoryGetters(
   const specs: CallSpec[] = [];
   const meta = new Map<string, { dex: string; version: "v2" | "v3"; feePips: number | null }>();
   for (const d of dexes) {
+    const version = d.version as "v2" | "v3";
     const fees = d.version === "v3" ? Object.keys(d.feeTiers ?? {}).map(Number).filter((n) => (d.feeTiers?.[n] ?? 0) > 0) : [0];
     for (const quote of quotes) {
       if (quote === token) continue;
@@ -115,7 +118,7 @@ async function probeFactoryGetters(
         const fn = isV3 ? "getPool" : "getPair";
         const args = isV3 ? [token, quote, fee] : [token, quote];
         specs.push({ key, to: d.factory, iface: FACTORY, fn, args });
-        meta.set(key, { dex: d.dex, version: d.version, feePips: isV3 ? fee : 3000 });
+        meta.set(key, { dex: d.dex, version, feePips: isV3 ? fee : 3000 });
       }
     }
   }
@@ -203,7 +206,7 @@ async function probeFactoryLogs(
           const existing = found.get(addr);
           if (existing) { if (!existing.sources.includes("factory-log")) existing.sources.push("factory-log"); }
           else found.set(addr, {
-            address: addr, version: dep.version, dex: dep.dex, feePips,
+            address: addr, version: dep.version as "v2" | "v3", dex: dep.dex, feePips,
             sources: ["factory-log"], depthScore: null,
           });
         } catch {}
