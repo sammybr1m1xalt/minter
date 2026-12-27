@@ -17,6 +17,7 @@ import {
 import { classifyRevert } from "./simulate";
 import { buildAbiPlan, exceedsPriceCap, planValueFor } from "./abi-plan";
 import { isValidWhen, parseWhen } from "./schedule";
+import { fetchSiteLimits } from "./site-limits";
 import { waitForMintTime } from "./timer";
 import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
@@ -356,6 +357,9 @@ export async function inspectMintSelectors(
     /** Selectors the contract really dispatches, when known. Catalog entries outside
      *  this set are reported as not-dispatched instead of being probed as stages. */
     dispatched?: Set<string>;
+    /** Site that owns the contract. Its published limits (playerCap, supply,
+     *  accepting) are reported next to the on-chain ones, labelled as published. */
+    siteUrl?: string | null;
   } = {}
 ): Promise<SelectorReport[]> {
   const amount = opts.amount ?? 1n;
@@ -417,6 +421,18 @@ export async function inspectMintSelectors(
     const price = priceInfo?.price ?? 0n;
     const opens = await readOpensInfo(address, provider, abi);
     const limits = await readWalletLimits(address, provider, abi, from, amount);
+    // The contract is not the whole story: a site can cap pulls per wallet with
+    // no corresponding getter (ScrapCage: playerCap 5/day, invisible on-chain).
+    // Reported as published, and never merged into the on-chain numbers.
+    if (opts.siteUrl) {
+      const site = await fetchSiteLimits(opts.siteUrl, from, { timeoutMs: 5000 }).catch((e: any) => ({
+        ok: false,
+        text: `site limits unavailable: ${e?.message ?? e}`,
+        packs: [],
+        wallet: null,
+      }));
+      limits.text = `${limits.text} · ${site.text}`;
+    }
 
     const reports: SelectorReport[] = [];
     // Probe every catalog entry. The previous 24-entry cap silently hid any

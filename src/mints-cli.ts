@@ -380,6 +380,7 @@ export async function runMintsCli(args: string[]): Promise<number> {
     explicitArgs: opts.explicitArgs ?? undefined,
     suppliedAbi: supplied?.abi,
     dispatched,
+    siteUrl,
   });
   if (!reports.length) {
     console.log(chalk.yellow("\nNo mint-looking selectors found (no verified ABI and no known selector answered). Nothing was sent."));
