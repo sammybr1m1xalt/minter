@@ -164,6 +164,35 @@ export function matchContractName(sets: ContractEntry[], hint: string): string |
 }
 
 /**
+ * Candidate bases for a site's manifest lookup.
+ *
+ * A hash route is a client-side path: the fragment is never sent to the server,
+ * so `${url}/api/protocol` on "https://site/#/pulls" asks the server for
+ * "/api/protocol" under the SPA and gets its HTML back — which reads as
+ * "Unexpected token '<'". Drop the fragment, then retry at the bare origin in
+ * case the manifest is mounted at the root rather than under the given path.
+ */
+export function siteApiBases(siteUrl: string): string[] {
+  const out: string[] = [];
+  const push = (b: string) => {
+    const t = b.replace(/\/+$/, "");
+    if (t && !out.includes(t)) out.push(t);
+  };
+  const raw = (siteUrl ?? "").trim();
+  if (!raw) return out;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    push(raw);
+    return out;
+  }
+  push(`${u.protocol}//${u.host}${u.pathname}`);
+  push(`${u.protocol}//${u.host}`);
+  return out;
+}
+
+/**
  * Discover an ABI from the site that owns the contract.
  *
  * Protocol-style manifests (ScrapCage's /api/protocol is the reference) publish
@@ -177,17 +206,49 @@ export async function resolveSiteAbi(
   address: string,
   opts: { timeoutMs?: number } = {}
 ): Promise<SuppliedAbi> {
-  const base = origin.replace(/\/+$/, "");
-  const getJson = async (path: string): Promise<any> => {
+  const bases = siteApiBases(origin);
+  if (!bases.length) throw new Error(`not a site URL: ${origin}`);
+  const getJson = async (base: string, path: string): Promise<any> => {
     const res = await fetch(`${base}${path}`, {
       headers: { accept: "application/json", "user-agent": "minter-selector-report" },
       signal: AbortSignal.timeout(opts.timeoutMs ?? 12_000),
     });
     if (!res.ok) throw new Error(`${path} → HTTP ${res.status}`);
-    return res.json();
+    // A JSON endpoint that answers with the site's HTML is a routing mistake,
+    // not a parse bug worth dumping a SyntaxError for.
+    if (typeof (res as any).text !== "function") return res.json();
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(
+        `${path} → HTTP ${res.status} but not JSON (${text.trim().slice(0, 12) || "empty"}…)` +
+          " — this URL serves the site's HTML"
+      );
+    }
   };
 
-  const protocol = await getJson("/api/protocol");
+  // Try every base: a hash route's path is not a server path, and a site may
+  // mount its manifest either under the given path or at the origin.
+  const misses: string[] = [];
+  let base = bases[0];
+  let protocol: any = null;
+  for (const candidate of bases) {
+    try {
+      protocol = await getJson(candidate, "/api/protocol");
+      base = candidate;
+      break;
+    } catch (e: any) {
+      misses.push(`${candidate}/api/protocol → ${e?.message ?? e}`);
+    }
+  }
+  if (protocol === null) {
+    throw new Error(
+      (bases.length > 1
+        ? `no site manifest at any of: ${misses.join("; ")}`
+        : `no site manifest: ${misses[0]}`)
+    );
+  }
   const want = address.toLowerCase();
 
   let key: string | null = null;
@@ -218,7 +279,7 @@ export async function resolveSiteAbi(
         : null;
   if (!digest) throw new Error("site manifest has no interfaces digest");
 
-  const bundle = await getJson(`/api/protocol/interfaces?digest=${encodeURIComponent(digest)}`);
+  const bundle = await getJson(base, `/api/protocol/interfaces?digest=${encodeURIComponent(digest)}`);
   const sets = extractAbiSets(bundle);
 
   if (key === "market" && Array.isArray(bundle?.market?.abi)) {

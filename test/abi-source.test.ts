@@ -9,8 +9,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Interface, id } from "ethers";
-import { extractAbiSets, loadSuppliedAbi, pickAbiSet } from "../src/abi-source";
-import { deriveMintCandidates } from "../src/abi-mint";
+import { extractAbiSets, loadSuppliedAbi, pickAbiSet, siteApiBases } from "../src/abi-source";
+import { deriveMintCandidates, readPriceFromAbi } from "../src/abi-mint";
 
 const BUY = {
   type: "function",
@@ -217,5 +217,67 @@ describe("resolveSiteAbi", () => {
   it("restores fetch", () => {
     globalThis.fetch = realFetch;
     expect(globalThis.fetch).toBe(realFetch);
+  });
+});
+
+describe("siteApiBases", () => {
+  // ScrapCage and PressINK both publish a hash route as the mint URL. Appending
+  // /api/protocol to "https://site/#/pulls" asks the SPA for a path it does not
+  // serve and returns HTML, which is how site ABI discovery died with
+  // "Unexpected token '<'".
+  it("drops a hash route before appending the manifest path", () => {
+    expect(siteApiBases("https://scrapcage.com/#/pulls")).toEqual([
+      "https://scrapcage.com",
+    ]);
+    expect(siteApiBases("https://pressink.xyz/#mint")).toEqual([
+      "https://pressink.xyz",
+    ]);
+  });
+
+  it("keeps a real path and still offers the origin as a fallback", () => {
+    expect(siteApiBases("https://example.com/mint/")).toEqual([
+      "https://example.com/mint",
+      "https://example.com",
+    ]);
+  });
+
+  it("tolerates a URL with no scheme and a bare trailing slash", () => {
+    expect(siteApiBases("scrapcage.com/")).toEqual(["scrapcage.com"]);
+    expect(siteApiBases("  https://scrapcage.com// ")).toEqual(["https://scrapcage.com"]);
+  });
+});
+
+describe("readPriceFromAbi getter choice", () => {
+  // ScrapCage's packs ABI exposes MAX_MINT, PACK_GRANTER_ROLE, PAYMENT_GAS and
+  // priceOf(uint64). The old name filter accepted anything matching /mint/ and
+  // read MAX_MINT() = 50 as the price, printing 0.00000000000000005 ETH.
+  const ABI = [
+    { type: "function", name: "MAX_MINT", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+    { type: "function", name: "PAYMENT_GAS", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+    { type: "function", name: "pullCount", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+    { type: "function", name: "priceOf", stateMutability: "view", inputs: [{ name: "termsId", type: "uint64" }], outputs: [{ type: "uint256" }] },
+    { type: "function", name: "launchPrice", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+  ];
+  const providerReturning = (values: Record<string, bigint>) => {
+    const iface = new Interface(ABI as any);
+    return {
+      call: async ({ data }: { data: string }) => {
+        const parsed = iface.parseTransaction({ data });
+        return iface.encodeFunctionResult(parsed.name, [values[parsed.name] ?? 0n]);
+      },
+    } as any;
+  };
+
+  it("never reads a limit/counter constant as a price", async () => {
+    const provider = providerReturning({ MAX_MINT: 50n, PAYMENT_GAS: 21_000n, pullCount: 34_689n, priceOf: 6_470_412_003_285_672n, launchPrice: 630_000_000_000_000n });
+    const got = await readPriceFromAbi("0x" + "22".repeat(20), provider, ABI, 1n);
+    expect(got?.getter).toBe("priceOf");
+    expect(got?.price).toBe(6_470_412_003_285_672n);
+  });
+
+  it("still finds a launchPrice-style getter when that is all there is", async () => {
+    const provider = providerReturning({ launchPrice: 630_000_000_000_000n, MAX_MINT: 50n });
+    const got = await readPriceFromAbi("0x" + "22".repeat(20), provider, [ABI[0], ABI[4]], 1n);
+    expect(got?.getter).toBe("launchPrice");
   });
 });

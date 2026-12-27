@@ -496,18 +496,32 @@ export async function readPriceFromAbi(
       f.type === "function" &&
       ((f as any).stateMutability === "view" || (f as any).stateMutability === "pure")
   ) as any[];
-  const viewGetters = getters.filter(
-    (f) =>
-      (f.inputs?.length ?? 0) <= 1 &&
-      /^u?int/.test(f.outputs?.[0]?.type ?? "") &&
-      /price|cost|fee|mint|sale/i.test(f.name)
-  );
+  // A price getter has to be asked for by name, because a name-only match on
+  // "mint" also catches LIMITS. On ScrapCage's packs contract this read
+  // MAX_MINT() = 50 as the mint price (0.00000000000000005 ETH) while the real
+  // price was priceOf(1) = 6470412003285672 wei.
+  const LIMIT_NAME =
+    /(max|min|limit|cap|count|total|supply|minted|remaining|left|paused|start|end|deadline|duration|interval|expiry|version|role|gas|balance|decimals|size|length|odds|weights|nonce)/i;
+  const viewGetters = getters.filter((f) => {
+    if ((f.inputs?.length ?? 0) > 1) return false;
+    if (!/^u?int/.test(f.outputs?.[0]?.type ?? "")) return false;
+    const n = f.name.toLowerCase();
+    if (LIMIT_NAME.test(n)) return false;
+    return /price|cost|fee|mint|sale|quote/.test(n);
+  });
 
-  // Prefer the most specific name.
+  // Prefer a name that actually says "price", then cost, then fee, then the
+  // looser mint/sale/quote matches.
   viewGetters.sort((a, b) => {
-    const score = (n: string) =>
-      /mintprice|^price$|publicsaleprice|^cost$|saleprice/.test(n.toLowerCase()) ? 0 : 1;
-    return score(a.name) - score(b.name);
+    const score = (n: string) => {
+      const s = n.toLowerCase();
+      if (/price/.test(s)) return 0;
+      if (/cost/.test(s)) return 1;
+      if (/fee/.test(s)) return 2;
+      if (/quote/.test(s)) return 3;
+      return 4;
+    };
+    return score(a.name) - score(b.name) || a.name.length - b.name.length;
   });
 
   for (const g of viewGetters) {
