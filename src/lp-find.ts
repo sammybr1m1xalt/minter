@@ -39,7 +39,7 @@ const POOL = new Interface([
 
 // Probe candidates only. Their validity is proven on-chain by getPair/getPool
 // returning a non-zero pool address; no pool is ever assumed to exist.
-const STABLES: Record<string, string[]> = {
+export const VERIFIED_STABLES: Readonly<Record<string, readonly string[]>> = {
   ethereum: [
     "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", // USDC
     "0xdac17f958d2ee523a2206206994597c13d831ec7", // USDT
@@ -63,6 +63,9 @@ export interface PoolCandidate {
   sources: string[];
   /** On-chain depth ordering signal (V2 reserve0*reserve1, V3 active liquidity). Not USD. */
   depthScore: number | null;
+  /** Pool's ERC-20 sides, read on-chain when available. */
+  token0?: string;
+  token1?: string;
 }
 
 export interface FindPoolsResult {
@@ -85,7 +88,7 @@ const wordAddr = (word: unknown): string | null => {
 
 function quoteTokensFor(chain: ChainProfile): string[] {
   const wrapped = WRAPPED_NATIVE_TOKENS[chain.key]?.map((a) => a.toLowerCase()) ?? [];
-  return [...new Set([...wrapped, ...(STABLES[chain.key] ?? [])])];
+  return [...new Set([...wrapped, ...(VERIFIED_STABLES[chain.key] ?? [])])];
 }
 
 function dexesFor(chainKey: string): DexDeployment[] {
@@ -229,9 +232,16 @@ async function rankByDepth(
   for (const c of found.values()) {
     specs.push({ key: `${c.address}:reserves`, to: c.address, iface: POOL, fn: "getReserves" });
     specs.push({ key: `${c.address}:liquidity`, to: c.address, iface: POOL, fn: "liquidity" });
+    specs.push({ key: `${c.address}:token0`, to: c.address, iface: POOL, fn: "token0" });
+    specs.push({ key: `${c.address}:token1`, to: c.address, iface: POOL, fn: "token1" });
   }
   const agg = await mcAggregate(urls, specs, CALL_TIMEOUT_MS);
   for (const c of found.values()) {
+    for (const side of ["token0", "token1"] as const) {
+      const raw = agg.reads[`${c.address}:${side}`]?.[0];
+      const addr = typeof raw === "string" ? wordAddr(raw) : null;
+      if (addr && addr !== ZERO) c[side] = addr;
+    }
     const r = agg.reads[`${c.address}:reserves`];
     const l = agg.reads[`${c.address}:liquidity`];
     if (c.version === "v2" && r) {

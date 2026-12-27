@@ -9,8 +9,10 @@
 // confirmation before signing.
 
 import chalk from "chalk";
-import type { ChainProfile } from "./chains";
-import { promptRpc } from "./rpc-resolver";
+import { resolveChain, type ChainProfile } from "./chains";
+import { promptRpc, resolveRpcsForChain } from "./rpc-resolver";
+import { resolveDex } from "./lp-dexes";
+import { promptPairSelection, type LpPoolType } from "./lp-pair-menu";
 import { askChoice, askChoices, askText, askYesNo, askNumber } from "./prompt";
 import { runTokenHotCli } from "./token-hot";
 import { runTokenApeCli } from "./token-ape";
@@ -87,24 +89,41 @@ async function lpFlow(
   const token = presetToken ?? await askAddress(mode === "create"
     ? "ERC-20 contract address that has no pool yet"
     : "ERC-20 contract address of one side of the pool");
+  // Runtime-verified menu: native (auto-wrapped for V2/V3, address(0) for V4),
+  // wrapped native, up to 5 stables ranked from live pool depth / verified
+  // addresses, discovered existing pools (supply) and raw-CA fallback.
+  const profile = resolveChain(chainKey);
+  if (!profile) throw new Error(`Unknown chain "${chainKey}".`);
+  const urls = resolveRpcsForChain(chainKey, [rpcArgs[1]]).urls;
+  const pair = poolType === "v4" && mode === "supply"
+    ? null
+    : await promptPairSelection({
+      chain: profile, token, urls, mode, poolType: poolType as LpPoolType,
+    });
   const pool = poolType === "v2" && mode === "supply"
-    ? (presetPool ?? ((await askText("Existing V2 pool address (blank = derive from token + pair)", "")).trim().toLowerCase() || null))
+    ? (presetPool ?? pair?.pool ?? null)
     : null;
-  const pairToken = poolType === "v4" && mode === "create"
-    ? "" // V4 native is address(0); optional ERC-20 counterpart below
-    : (await askText("Pair token address (blank = chain wrapped native)", "")).trim().toLowerCase();
-  if (poolType === "v4" && mode === "create" && !pairToken) {
-    console.log(chalk.gray("  V4 default: currency0 = native (address(0)), currency1 = your token."));
-  }
+  const pairToken = pair && pair.pairToken !== "0x" + "0".repeat(40)
+    ? pair.pairToken
+    : ""; // V4 native currency0 = address(0), no --pair-token needed
   const fundFromGas = mode === "supply" && poolType === "v2" &&
     await askYesNo("Wallet only has native gas token — buy both pool sides and wrap/swap first?", false);
   const fundNative = fundFromGas
     ? (await askText(`Native budget to split across both sides (${chainKey} gas token)`, "")).trim()
     : null;
   const amount0 = fundFromGas ? null : (await askText("Seed amount of token0 (human units)", "")).trim();
-  const feePct = poolType === "v3" || (poolType === "v4" && mode === "create")
-    ? await askNumber("Fee percentage (V3 enabled tiers; V4 0.0001..100)", 0.05, { min: 0.0001, max: 100 })
-    : null;
+  let feePct: number | null = pair?.feePct ?? null;
+  if (feePct == null && poolType === "v3") {
+    const tiers = Object.entries(resolveDex({ chain: chainKey, version: "v3" })?.feeTiers ?? {})
+      .filter(([, spacing]) => spacing > 0).map(([pips]) => Number(pips) / 10_000).sort((a, b) => a - b);
+    feePct = tiers.length
+      ? await askChoice("V3 fee tier (enabled on this factory)",
+        tiers.map((t) => ({ label: `${t}%`, value: t, hint: `${Math.round(t * 10_000)} pips` })),
+        Math.max(0, tiers.indexOf(0.05)))
+      : await askNumber("Fee percentage (V3 enabled tiers)", 0.05, { min: 0.0001, max: 100 });
+  } else if (feePct == null && poolType === "v4" && mode === "create") {
+    feePct = await askNumber("Fee percentage (V4 0.0001..100)", 0.05, { min: 0.0001, max: 100 });
+  }
   const tickSpacing = poolType === "v4" && mode === "create"
     ? await askNumber("CL tick spacing (1..32767, e.g. 10 / 60 / 200)", 60, { min: 1, max: 32767 })
     : null;

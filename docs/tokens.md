@@ -177,7 +177,16 @@ Both LP flows share an explicit **pool-type tag** — `--pool-type` (alias
 `--version`): `v2`, `v3`, or `v4` (`v4-cl` / `v4-infinity` also map to `v4`).
 The wizard's fungible-token branch asks **create first pool vs supply to an
 existing pool**, then **V2 / V3 / V4** before asking that type's parameters.
-No type, fee, price or address is inferred from a bare token CA.
+For the counterpart token it shows a **runtime-verified menu** (`src/lp-pair-menu.ts`):
+native gas (auto-wrapped to WETH/WBNB for V2/V3; `address(0)` for V4 CL),
+verified wrapped native, up to **five stablecoins ranked by live on-chain pool
+depth / verified stable addresses** (full CAs, decimals and symbols read by
+`eth_call` — never padded with invented addresses), and **Other — raw CA**.
+For V2/V3 supply it first lists **discovered existing pools** (pair CA, fee tier,
+depth signal) so you can pick a pool that actually exists; V3 create/supply uses
+a menu of the factory's enabled fee tiers. When discovery is capped or a chain
+has no verified stables, it says `PARTIAL` and offers only verified choices —
+no type, fee, price or address is inferred from a bare token CA.
 
 ```bash
 # Create the first pool (you set the starting price)
