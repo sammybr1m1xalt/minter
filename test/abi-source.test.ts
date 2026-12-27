@@ -272,7 +272,7 @@ describe("readPriceFromAbi getter choice", () => {
   it("never reads a limit/counter constant as a price", async () => {
     const provider = providerReturning({ MAX_MINT: 50n, PAYMENT_GAS: 21_000n, pullCount: 34_689n, priceOf: 6_470_412_003_285_672n, launchPrice: 630_000_000_000_000n });
     const got = await readPriceFromAbi("0x" + "22".repeat(20), provider, ABI, 1n);
-    expect(got?.getter).toBe("priceOf");
+    expect(got?.getter).toBe("priceOf(1)");
     expect(got?.price).toBe(6_470_412_003_285_672n);
   });
 
@@ -308,5 +308,41 @@ describe("site manifest ranking", () => {
     expect(hints).toEqual([]);
     expect(scoreManifestKey("packs", hints)).toBe(40);
     expect(scoreManifestKey("ledger", hints)).toBe(0);
+  });
+});
+
+describe("readPriceFromAbi quote preference", () => {
+  // ScrapCage: buy(termsId, count, …) charges quoteOf(terms, count) — the total
+  // for the batch, which matched the charged amount in every sampled sale —
+  // while priceOf(terms) is only the price of the next single pull.
+  const ABI = [
+    { type: "function", name: "priceOf", stateMutability: "view", inputs: [{ name: "termsId", type: "uint64" }], outputs: [{ type: "uint256" }] },
+    { type: "function", name: "quoteOf", stateMutability: "view", inputs: [{ name: "termsId", type: "uint64" }, { name: "count", type: "uint8" }], outputs: [{ type: "uint256" }] },
+    { type: "function", name: "oddsOf", stateMutability: "view", inputs: [{ name: "termsId", type: "uint64" }], outputs: [{ type: "uint64[]" }] },
+  ];
+  const provider = () => {
+    const iface = new Interface(ABI as any);
+    return {
+      call: async ({ data }: { data: string }) => {
+        const parsed = iface.parseTransaction({ data });
+        if (parsed.name === "quoteOf") return iface.encodeFunctionResult("quoteOf", [6_341_000_000_000_000n]);
+        if (parsed.name === "priceOf") return iface.encodeFunctionResult("priceOf", [6_334_000_000_000_000n]);
+        throw new Error("not a price getter");
+      },
+    } as any;
+  };
+
+  it("prefers the (id, quantity) quote and labels the arguments it used", async () => {
+    const got = await readPriceFromAbi("0x" + "22".repeat(20), provider(), ABI, 1n);
+    expect(got?.getter).toBe("quoteOf(1,1)");
+    expect(got?.price).toBe(6_341_000_000_000_000n);
+  });
+
+  it("ignores a two-input getter that is not a price", async () => {
+    const got = await readPriceFromAbi(
+      "0x" + "22".repeat(20), provider(),
+      [ABI[0], ABI[2]], 1n
+    );
+    expect(got?.getter).toBe("priceOf(1)");
   });
 });

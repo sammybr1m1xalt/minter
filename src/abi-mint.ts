@@ -583,31 +583,48 @@ export async function readPriceFromAbi(
   // price was priceOf(1) = 6470412003285672 wei.
   const LIMIT_NAME =
     /(max|min|limit|cap|count|total|supply|minted|remaining|left|paused|start|end|deadline|duration|interval|expiry|version|role|gas|balance|decimals|size|length|odds|weights|nonce)/i;
+  // A quote-style getter takes (id, quantity) and answers with the TOTAL for that
+  // batch, which is the number a payable call actually needs: on ScrapCage
+  // quoteOf(1,10) equalled the charged amount in every sampled sale, while
+  // priceOf(1) is only the price of the next single pull.
   const viewGetters = getters.filter((f) => {
-    if ((f.inputs?.length ?? 0) > 1) return false;
+    const inputs = f.inputs?.length ?? 0;
+    if (inputs > 2) return false;
     if (!/^u?int/.test(f.outputs?.[0]?.type ?? "")) return false;
     const n = f.name.toLowerCase();
     if (LIMIT_NAME.test(n)) return false;
+    if (inputs === 2 && !/quote|price|cost/.test(n)) return false;
+    if (inputs === 2 && !f.inputs.every((i: any) => /^u?int/.test(i.type))) return false;
     return /price|cost|fee|mint|sale|quote/.test(n);
   });
 
   // Prefer a name that actually says "price", then cost, then fee, then the
   // looser mint/sale/quote matches.
   viewGetters.sort((a, b) => {
-    const score = (n: string) => {
+    const score = (n: string, inputs: number) => {
       const s = n.toLowerCase();
-      if (/price/.test(s)) return 0;
-      if (/cost/.test(s)) return 1;
-      if (/fee/.test(s)) return 2;
-      if (/quote/.test(s)) return 3;
-      return 4;
+      // A (id, quantity) getter answers for the batch being priced, so it wins
+      // over a per-unit reader even when the quantity happens to be 1.
+      if (inputs === 2) return 0;
+      if (/price/.test(s)) return 1;
+      if (/cost/.test(s)) return 2;
+      if (/fee/.test(s)) return 3;
+      if (/quote/.test(s)) return 4;
+      return 5;
     };
-    return score(a.name) - score(b.name) || a.name.length - b.name.length;
+    return (
+      score(a.name, a.inputs?.length ?? 0) - score(b.name, b.inputs?.length ?? 0) ||
+      a.name.length - b.name.length
+    );
   });
 
   for (const g of viewGetters) {
     try {
-      const args = g.inputs.length === 1 ? [amount] : [];
+      // (id, quantity): 1 is the conventional first pack/terms id. The label
+      // records which arguments were used, so the number is never mistaken for
+      // something the contract stated about a specific id it was not asked about.
+      const args =
+        g.inputs.length === 2 ? [1n, amount] : g.inputs.length === 1 ? [amount] : [];
       const data = iface.encodeFunctionData(g.name, args);
       const raw = await withRpcTimeout(
         provider.call({ to: contract, data }),
@@ -620,7 +637,9 @@ export async function readPriceFromAbi(
         // A getter that takes no quantity returns a PER-UNIT price; one that
         // takes uint256 (e.g. totalPrice(uint256)) returns the total. Using the
         // per-unit value as msg.value underpaid by `amount ×`, so scale it.
-        return { price: g.inputs.length === 1 ? v : v * amount, getter: g.name };
+        const label =
+          g.inputs.length === 2 ? `${g.name}(1,${amount})` : g.inputs.length === 1 ? `${g.name}(${amount})` : g.name;
+        return { price: g.inputs.length === 0 ? v * amount : v, getter: label };
       }
     } catch {
       continue;
