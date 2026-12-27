@@ -82,6 +82,7 @@ import { waitForMintTime } from "./timer";
 import { parseWhen } from "./schedule";
 import { parsePriceSpec } from "./price-protection";
 import { findUniversalMint, findAllUniversalMints, explainFailure, UniversalMintPlan, precheckUniversalPlan, consumeUniversalCredential } from "./universal-mint";
+import { resolveSiteAbi } from "./abi-source";
 import {
   planScatterMint,
   executeScatterMint,
@@ -542,7 +543,10 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         return;
       }
       console.log(
-        chalk.green(`  ✓ Verified contract on ${chainProfile.name} (${verification.reason})`)
+        chalk.green(
+          `  ✓ Verified contract on ${chainProfile.name} (` +
+            `${verification.reason ?? verification.standard ?? "contract code present"})`
+        )
       );
       log.field("contract_verified", "true");
     }
@@ -595,11 +599,24 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
     // Skip the whole inspection (ABI fetch + up to 24 eth_calls) in that case;
     // use `--mints` to inspect selectors explicitly on any target.
     if (inventory.drops.length === 0) try {
+      // An attached site is also a naming source. Without this the table fell
+      // back to the hardcoded catalog: 65 guessed signatures, every one UNKNOWN,
+      // price 0.0 — for a contract whose ABI the site itself publishes.
+      let siteAbi: Awaited<ReturnType<typeof resolveSiteAbi>> | null = null;
+      if (authUrl) {
+        try {
+          siteAbi = await resolveSiteAbi(authUrl, nftInput);
+          console.log(chalk.gray(`  ABI: ${siteAbi.label} (${siteAbi.abi.length} fragments)`));
+        } catch (e: any) {
+          console.log(chalk.yellow(`  ⚠ Could not read an ABI from ${authUrl}: ${e?.message ?? e}`));
+        }
+      }
       const selectorReports = await inspectMintSelectors(
         nftInput, chainProfile, wallets[0].address,
         {
           apiKey: apiKey || undefined, rpc: rpcUrls,
           proof: siteProof, signature: siteSignature,
+          suppliedAbi: siteAbi?.abi,
         }
       );
       if (selectorReports.length) {
@@ -2743,7 +2760,12 @@ async function promptTarget(
         console.log(chalk.red(`  ✗ ${resolved.contract} is not a contract on ${resolveChain(resolved.chainKey)?.name} (${v.reason}).`));
         continue;
       }
-      console.log(chalk.green(`  ✓ Verified contract on ${resolveChain(resolved.chainKey)?.name} (${v.reason})`));
+      console.log(
+        chalk.green(
+          `  ✓ Verified contract on ${resolveChain(resolved.chainKey)?.name} ` +
+            `(${v.reason ?? v.standard ?? "contract code present"})`
+        )
+      );
     }
 
     if (!resolved) {

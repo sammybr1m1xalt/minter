@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { Interface, id } from "ethers";
 import { extractAbiSets, loadSuppliedAbi, pickAbiSet, siteApiBases } from "../src/abi-source";
 import { deriveMintCandidates, readPriceFromAbi } from "../src/abi-mint";
+import { routeHints, scoreManifestKey } from "../src/target-resolver";
 
 const BUY = {
   type: "function",
@@ -279,5 +280,33 @@ describe("readPriceFromAbi getter choice", () => {
     const provider = providerReturning({ launchPrice: 630_000_000_000_000n, MAX_MINT: 50n });
     const got = await readPriceFromAbi("0x" + "22".repeat(20), provider, [ABI[0], ABI[4]], 1n);
     expect(got?.getter).toBe("launchPrice");
+  });
+});
+
+describe("site manifest ranking", () => {
+  it("reads route words out of a hash route", () => {
+    expect(routeHints("https://scrapcage.com/#/pulls")).toEqual(["pulls"]);
+    expect(routeHints("https://cage.xyz/market/packs?x=1")).toEqual(["market", "packs"]);
+  });
+
+  it("prefers the packs contract for the pulls route, not the workshop", () => {
+    const hints = routeHints("https://scrapcage.com/#/pulls");
+    const packs = scoreManifestKey("packs", hints);
+    const workshop = scoreManifestKey("workshop", hints);
+    const ledger = scoreManifestKey("ledger", hints);
+    expect(packs).toBeGreaterThan(workshop);
+    expect(packs).toBeGreaterThan(ledger);
+  });
+
+  it("still prefers the workshop for the workshop route", () => {
+    const hints = routeHints("https://scrapcage.com/#/workshop");
+    expect(scoreManifestKey("workshop", hints)).toBeGreaterThan(scoreManifestKey("packs", hints));
+  });
+
+  it("falls back to mint-capable roles when the route names nothing", () => {
+    const hints = routeHints("https://scrapcage.com/");
+    expect(hints).toEqual([]);
+    expect(scoreManifestKey("packs", hints)).toBe(40);
+    expect(scoreManifestKey("ledger", hints)).toBe(0);
   });
 });

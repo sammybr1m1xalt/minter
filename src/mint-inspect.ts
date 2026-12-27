@@ -477,9 +477,21 @@ export async function inspectMintSelectors(
         status = "ACTIVE";
         detail = "simulated successfully from this wallet";
       } else if (probe.exists) {
-        const pattern = classifyRevert(probe.error);
-        status = pattern?.label ? pattern.label.toUpperCase() : "GATED";
-        detail = probe.error ?? "reverted";
+        // The supplied ABI knows errors the generic decoder does not. Without
+        // this, a role-gated mint reads "execution reverted (unknown custom
+        // error)" instead of naming the missing role.
+        const named = decodeRevertWithAbi(abi, probe.revertData);
+        const pattern = classifyRevert(named ? named.name : probe.error);
+        if (named && /AccessControlUnauthorizedAccount|AccessControlBadConfirmation/i.test(named.name)) {
+          // A role check means this function is not a public mint at all.
+          status = "GATED";
+          detail = `needs an operator role (${named.name}${named.args ? `(${named.args})` : ""})`;
+        } else {
+          status = pattern?.label ? pattern.label.toUpperCase() : "GATED";
+          detail = named
+            ? `${named.name}${named.args ? `(${named.args})` : ""}`
+            : probe.error ?? "reverted";
+        }
       } else {
         status = "UNKNOWN";
         detail = probe.error ?? "no answer — selector may be absent";
@@ -548,6 +560,29 @@ export function printSelectorTable(reports: SelectorReport[], chain: ChainProfil
  * one that only exists in the guess catalog, then status, then payable, then the
  * simpler signature.
  */
+/**
+ * Name a revert against the contract's own ABI.
+ *
+ * The generic decoder in mint-generic knows a handful of well-known errors, so a
+ * role check on ScrapCage's workshop ABI (AccessControlUnauthorizedAccount) came
+ * out as "execution reverted (unknown custom error)" — unactionable — even
+ * though the site publishes the error signature.
+ */
+export function decodeRevertWithAbi(
+  abi: any[],
+  revertData?: string
+): { name: string; args: string } | null {
+  if (!revertData || !abi?.length) return null;
+  try {
+    const parsed = new Interface(abi as any).parseError(revertData);
+    if (!parsed) return null;
+    const args = (parsed.args ?? []).map((a: any) => String(a));
+    return { name: parsed.name, args: args.join(", ") };
+  } catch {
+    return null;
+  }
+}
+
 export function rankMintReports(reports: SelectorReport[]): void {
   const order: Record<string, number> = {
     ACTIVE: 0, "SALE NOT ACTIVE": 1, "SALE HAS NOT STARTED": 1,

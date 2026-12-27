@@ -7,7 +7,7 @@
 //   * it ranked #4, below `claim(uint256[])`, purely because GATED sorted above
 //     UNKNOWN regardless of whether the selector exists.
 import { describe, expect, it, vi } from "vitest";
-import { rankMintReports, type SelectorReport } from "../src/mint-inspect";
+import { rankMintReports, decodeRevertWithAbi, type SelectorReport } from "../src/mint-inspect";
 import { probeAbiCandidate } from "../src/abi-mint";
 
 const report = (over: Partial<SelectorReport>): SelectorReport => ({
@@ -114,5 +114,25 @@ describe("probeAbiCandidate balance override", () => {
       { ...candidate, payable: false, stateMutability: "nonpayable" }, [1n], "0x" + "cd".repeat(20), 0n
     );
     expect(provider.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("decodeRevertWithAbi", () => {
+  const ABI = [
+    { type: "error", name: "AccessControlUnauthorizedAccount", inputs: [{ name: "account", type: "address" }, { name: "neededRole", type: "bytes32" }] },
+  ];
+  const DATA = "0xe2517d3f" + "0".repeat(24) + "1111111111111111111111111111111111111111" +
+    "dfbefbf47cfe66b701d8cfdbce1de81c821590819cb07e71cb01b6602fb0ee27";
+
+  it("names a role error the generic decoder does not know", () => {
+    const got = decodeRevertWithAbi(ABI, DATA);
+    expect(got?.name).toBe("AccessControlUnauthorizedAccount");
+    expect(got?.args).toContain("0x1111111111111111111111111111111111111111");
+  });
+
+  it("returns null when there is no revert data or no ABI", () => {
+    expect(decodeRevertWithAbi(ABI, undefined)).toBeNull();
+    expect(decodeRevertWithAbi([], DATA)).toBeNull();
+    expect(decodeRevertWithAbi(ABI, "0xdeadbeef")).toBeNull();
   });
 });

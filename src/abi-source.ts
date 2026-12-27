@@ -192,6 +192,67 @@ export function siteApiBases(siteUrl: string): string[] {
   return out;
 }
 
+export interface SiteManifest {
+  base: string;
+  chainId: number | null;
+  /** Contract roles the site publishes, e.g. { packs: "0x2291…", workshop: "0x176e…" }. */
+  addresses: Record<string, string>;
+}
+
+/**
+ * Read a site's own address manifest (/api/protocol), if it publishes one.
+ *
+ * This is the site's authoritative contract list. A static scan of the HTML and
+ * bundles can only guess — on ScrapCage the first verified address it found was
+ * the `workshop` contract while the route being minted (`#/pulls`) is served by
+ * `packs`, so the whole report described the wrong contract.
+ *
+ * Returns null when the site has no manifest; a manifest that exists but lists
+ * no usable addresses comes back with an empty map, which the caller can report.
+ */
+export async function fetchSiteManifest(
+  siteUrl: string,
+  opts: { timeoutMs?: number } = {}
+): Promise<SiteManifest | null> {
+  const bases = siteApiBases(siteUrl);
+  const misses: string[] = [];
+  for (const base of bases) {
+    try {
+      const res = await fetch(`${base}/api/protocol`, {
+        headers: { accept: "application/json", "user-agent": "minter-selector-report" },
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 12_000),
+      });
+      if (!res.ok) {
+        misses.push(`${base}/api/protocol → HTTP ${res.status}`);
+        continue;
+      }
+      if (typeof (res as any).text !== "function") continue;
+      const text = await res.text();
+      let payload: any;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        misses.push(`${base}/api/protocol → not JSON (serves the site's HTML)`);
+        continue;
+      }
+      const addresses: Record<string, string> = {};
+      const raw = payload?.addresses;
+      if (raw && typeof raw === "object") {
+        for (const [k, v] of Object.entries(raw)) {
+          if (typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v)) addresses[k] = v;
+        }
+      }
+      const chainId =
+        typeof payload?.chainId === "number" ? payload.chainId : null;
+      return { base, chainId, addresses };
+    } catch (e: any) {
+      misses.push(`${base}/api/protocol → ${e?.message ?? e}`);
+    }
+  }
+  void misses;
+  return null;
+}
+
 /**
  * Discover an ABI from the site that owns the contract.
  *

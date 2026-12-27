@@ -24,6 +24,7 @@ import { CHAINS, chainKeyFromId, resolveChain } from "./chains";
 import { scanWithBundles } from "./site-scanner";
 import { isContract } from "./contract-verify";
 import { probeInjectedSite, findBrowserExecutable } from "./site-browser";
+import { fetchSiteManifest } from "./abi-source";
 import { Wallet } from "ethers";
 import chalk from "chalk";
 
@@ -306,6 +307,67 @@ export function parseTarget(input: string): ParsedTarget {
  * that is fatal. Manifold is deliberately NOT resolved: a claim slug is not a
  * contract, and guessing one would mean minting against an address we invented.
  */
+
+/**
+ * Route words a site URL implies, most specific first.
+ *
+ * "https://scrapcage.com/#/pulls" is a client-side route; the only part that
+ * names a destination is the path/hash. Pulls are bought from the `packs`
+ * contract, so the route word is mapped to the names the manifest actually uses.
+ */
+const ROUTE_SYNONYMS: Record<string, string[]> = {
+  pulls: ["pack", "packs", "pull", "buy", "shop", "market"],
+  pull: ["pack", "packs", "pull", "buy", "shop", "market"],
+  pack: ["pack", "packs", "pull", "shop", "market"],
+  packs: ["pack", "packs", "pull", "shop", "market"],
+  workshop: ["workshop", "forge", "build"],
+  forge: ["forge", "workshop", "build"],
+  tags: ["tag", "tags"],
+  ledger: ["ledger", "history", "records"],
+  mint: ["pack", "packs", "mint", "sale", "drop", "nft"],
+  drops: ["drop", "drops", "sale", "mint", "pack", "packs"],
+};
+
+export function routeHints(siteUrl: string): string[] {
+  const out: string[] = [];
+  const add = (seg: string) => {
+    const w = seg.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!w || /^\d+$/.test(w) || w.includes(".") || out.includes(w)) return;
+    if (/^(https?|www|index|html?)$/.test(w)) return;
+    out.push(w);
+  };
+  const raw = (siteUrl ?? "").trim();
+  if (!raw) return out;
+  try {
+    const u = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`);
+    // The path and the fragment are the only parts that name a destination;
+    // the host is the site itself and the query is not a route.
+    for (const seg of u.pathname.split("/")) add(seg);
+    for (const seg of u.hash.replace(/^#/, "").split("/")) add(seg);
+  } catch {
+    for (const seg of raw.split(/[\/?#]+/)) add(seg);
+  }
+  return out;
+}
+
+/**
+ * How strongly a manifest key answers the route the user actually opened.
+ * Pure so the ranking can be tested without a network.
+ */
+export function scoreManifestKey(key: string, hints: string[]): number {
+  const k = key.toLowerCase();
+  let best = 0;
+  for (const hint of hints) {
+    if (k === hint) best = Math.max(best, 100);
+    const synonyms = ROUTE_SYNONYMS[hint] ?? [];
+    if (synonyms.includes(k)) best = Math.max(best, 90);
+    if (hint.length >= 4 && (k.includes(hint) || hint.includes(k))) best = Math.max(best, 80);
+  }
+  // A mint-capable role is a better guess than an unrelated one (tags, ledger).
+  if (/pack|drop|mint|sale|nft|bot|token|shop|market/i.test(k)) best = Math.max(best, 40);
+  return best;
+}
+
 export async function resolveTarget(
   target: ParsedTarget,
   apiKey = "",
@@ -470,7 +532,44 @@ async function resolveTargetUnchecked(
         }
         return null;
       };
-      let winner = await firstVerified(candidates);
+      // Layer 0: the site's own manifest. When a site publishes the contracts
+      // it deploys (/api/protocol → addresses), that list outranks anything
+      // recovered from the HTML or the bundles: those only prove an address
+      // exists, not that it is the one this route mints from.
+      const manifest = await fetchSiteManifest(target.url, { timeoutMs: 12_000 }).catch(() => null);
+      let winner: { address: string; score: number; source: string } | null = null;
+      if (manifest && Object.keys(manifest.addresses).length) {
+        const hints = routeHints(target.url);
+        const listed = Object.entries(manifest.addresses).map(([key, address]) => ({
+          key, address, score: scoreManifestKey(key, hints),
+        })).sort((a, b) => b.score - a.score);
+        console.log(
+          chalk.gray(
+            `  ↳ Site manifest lists ${listed.map((l) => `${l.key}=${l.address.slice(0, 10)}…`).join(", ")}`
+          )
+        );
+        if (manifest.chainId && manifest.chainId !== chain.chainId) {
+          console.log(
+            chalk.yellow(
+              `  ⚠ That manifest is for chain ${manifest.chainId}, not ${chain.chainId} (${chain.name}).`
+            )
+          );
+        }
+        const verified = await firstVerified(
+          listed.map((l) => ({ address: l.address, score: l.score, source: `manifest:${l.key}` }))
+        );
+        if (verified) {
+          const key = listed.find((l) => l.address.toLowerCase() === verified.address.toLowerCase())?.key;
+          console.log(
+            chalk.gray(
+              `  ✓ Site manifest contracts are readable on ${chain.name}; using ${key ?? verified.address}` +
+                (hints.length ? ` (route "${hints[0]}")` : "")
+            )
+          );
+          winner = verified;
+        }
+      }
+      if (!winner) winner = await firstVerified(candidates);
       // Layer 2: a contract that only appears after hydration (in an API JSON
       // response, not in the HTML or bundles) is invisible to static scanning.
       // Open installed Chrome read-only, harvest same-origin XHR addresses and

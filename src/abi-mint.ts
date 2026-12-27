@@ -358,6 +358,12 @@ export interface ProbeResult {
    * not be reported as proof the selector is missing.
    */
   revertedWithoutData?: boolean;
+  /**
+   * Raw revert payload, when the node returned one. The generic decoder in
+   * mint-generic only knows a handful of names; a caller holding the contract's
+   * real ABI can decode this properly (e.g. AccessControlUnauthorizedAccount).
+   */
+  revertData?: string;
 }
 
 /**
@@ -429,6 +435,7 @@ export async function probeAbiCandidate(
       return {
         candidate, exists: true, wouldSucceed: false,
         error: decodeRevertData(errData) ?? e?.reason ?? e?.shortMessage ?? "reverted",
+        revertData: typeof errData === "string" ? errData : undefined,
       };
     }
     // No revert data: the selector may be absent OR the call may have reverted
