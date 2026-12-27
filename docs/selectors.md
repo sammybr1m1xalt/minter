@@ -31,6 +31,29 @@ candidate and its evidence rather than have one chosen for you. Once a site is
 used as a target, the wizard also offers to probe it for a wallet login and an
 allowlist proof — see [Allowlist data and custom-site login](#allowlist-data-and-custom-site-login).
 
+## All selectors (`--selectors` / `--all-selectors`)
+
+    minter --selectors <ca> --chain <key> [--rpc <url>] [--etherscan-key <key>]
+
+Reports **every function selector** on a contract (read-only; no wallet key
+needed), unlike `--mints`, which enumerates only the mint-targetable catalog:
+
+1. **Verified ABI** (Sourcify, then Etherscan V2 with a key) gives exact
+   signatures, labelled `verified-abi`.
+2. **Bytecode PUSH4 constants** are extracted from the contract **and its
+   EIP-1967 implementation / beacon** (proxy contracts store their real
+   functions in the implementation). Each candidate is probed with
+   zero-filled calldata and labelled `revert-data` (function exists — custom
+   error or revert reason), `ok` (call succeeded with zero args),
+   `empty-revert` (likely not a selector), or `no-response`.
+3. Standard ERC / Ownable / proxy signatures are labelled from a runtime-hashed
+   interface catalog when no verified ABI exists; everything else stays
+   `unknown (unverified ABI)`. No signature is invented.
+
+A high-ranked `revert-data` or `ok` row is evidence, not an executable mint:
+`--mints` remains the only path that builds calldata and simulates mint
+candidates for targeting.
+
 ## Contract classification (`--classify`)
 
 ```bash
