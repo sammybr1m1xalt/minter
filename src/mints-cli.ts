@@ -4,6 +4,7 @@
 import chalk from "chalk";
 import { Wallet } from "ethers";
 import { resolveChain } from "./chains";
+import { inspectAllSelectors, printSelectorReport } from "./selector-inspect";
 import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { makeSiteProofRetry, type ProofRetry } from "./site-proof-retry";
@@ -287,6 +288,20 @@ export async function runMintsCli(args: string[]): Promise<number> {
   }
 
   console.log(chalk.gray(`\nInspecting ${contract} on ${chain.name} as ${from}…`));
+
+  // Full function surface first. --mints used to print only the mint catalog,
+  // which is a filter, not a report: a contract could expose 44 functions and
+  // show 3. The dispatch table is reported in full and the catalog ranks below it.
+  try {
+    const full = await inspectAllSelectors(contract, chain, {
+      rpc: opts.rpc,
+      apiKey: process.env.ETHERSCAN_API_KEY,
+    });
+    printSelectorReport(full, chain);
+  } catch (e: any) {
+    console.log(chalk.yellow(`\n  ⚠ Full selector report unavailable: ${e?.message ?? e}`));
+    console.log(chalk.gray("    Continuing with the mint catalog only — the surface above is incomplete."));
+  }
   const numericQty =
     opts.quantity && /^\d+$/.test(opts.quantity.trim()) ? BigInt(opts.quantity.trim()) : 1n;
   const reports = await inspectMintSelectors(contract, chain, from, {

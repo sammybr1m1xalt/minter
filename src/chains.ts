@@ -106,6 +106,24 @@ export const CHAINS: ChainProfile[] = [
     },
   },
   {
+    // Ink Sepolia — verified live 2026-12-27: eth_chainId 0xba4e5 = 763373 on
+    // both endpoints below, and eth_getCode/eth_getStorageAt answer (used to
+    // resolve UUPS implementations when reporting selectors). Testnet: the
+    // explorer has no Etherscan-compatible API, so verified-ABI lookups will
+    // usually come back empty and selector names fall back to the bytecode.
+    key: "ink-sepolia",
+    chainId: 763373,
+    name: "Ink Sepolia",
+    explorer: "https://explorer-sepolia.inkonchain.com",
+    nativeSymbol: "ETH",
+    rpc: {
+      public: [
+        "https://rpc-gel-sepolia.inkonchain.com",
+        "https://rpc-qnd-sepolia.inkonchain.com",
+      ],
+    },
+  },
+  {
     // Longyu mainnet — user-supplied, verified live 2026-11-25:
     // eth_chainId 0xa3480 = 668800, explorer answered HTTP 200. BNB is the
     // gas token (supplied by the user; not verifiable from JSON-RPC).

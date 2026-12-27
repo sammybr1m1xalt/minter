@@ -23,7 +23,6 @@ import { askText, askYesNo } from "./prompt";
 import { loadHotWallets } from "./hot-cli";
 import { parseTargetRanks } from "./hot-cli";
 
-const MAX_SELECTORS = 24;
 // `mintSeaDrop` on the collection is SeaDrop-singleton-only. Targeting it as a
 // raw selector from an EOA always reverts OnlyAllowedSeaDrop. The public stage
 // that the selector represents is mintPublic on the singleton, which is also
@@ -366,7 +365,10 @@ export async function inspectMintSelectors(
     const limits = await readWalletLimits(address, provider, abi, from, amount);
 
     const reports: SelectorReport[] = [];
-    for (const { candidate, ms } of entries.slice(0, MAX_SELECTORS)) {
+    // Probe every catalog entry. The previous 24-entry cap silently hid any
+    // selector whose rank sat past the cut, so a contract could report "no
+    // selectors" while a live mint sat at #25.
+    for (const { candidate, ms } of entries) {
       const cls = classifyCandidate(candidate);
       const synth = synthFromAbi(candidate, {
         to: from, amount, tokenId: 0n, proof: opts.proof, signature: opts.signature,
