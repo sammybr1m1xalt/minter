@@ -38,6 +38,7 @@ import type { DropPhase } from "./fcfs-drops";
 import { CHAINS } from "./chains";
 import { OPENSEA_FEE_RECIPIENT, SEADROP_ADDRESS } from "./seadrop-public";
 import { say } from "./logger";
+import { swallow } from "./swallow";
 
 // ── Minimal ABI: only the read functions we actually call ──────────────────
 const ABI = [
@@ -143,12 +144,14 @@ async function getProvider(
         if (probeTimer) clearTimeout(probeTimer);
       });
       return p;
-    } catch {
+    } catch (e) {
+      swallow(e, "seadrop-onchain.ts:getProvider");
       // This endpoint failed its probe — destroy it before trying the next, or
       // every failed attempt leaks a polling timer.
       try {
         p.destroy();
-      } catch {
+      } catch (e) {
+        swallow(e, "seadrop-onchain.ts:getProvider");
         // Already destroyed.
       }
     }
@@ -211,7 +214,7 @@ async function fetchPublicDrop(
         const decoded = IFACE.decodeFunctionResult("getAllowedFeeRecipients", feeData);
         allowed = (decoded[0] as unknown[]) as string[];
       }
-    } catch { /* fall through to default */ }
+    } catch (e) { swallow(e, "seadrop-onchain.ts:fetchPublicDrop"); /* fall through to default */ }
     if (allowed.length > 0) {
       feeRecipient = allowed[0];
     } else {
@@ -290,7 +293,8 @@ async function fetchAllowlistPhase(
     try {
       const decoded = IFACE.decodeFunctionResult("getAllowedFeeRecipients", feeRecipientsRaw);
       feeRecipients = decoded[0] as string[];
-    } catch {
+    } catch (e) {
+      swallow(e, "seadrop-onchain.ts:fetchAllowlistPhase");
       feeRecipients = [];
     }
   }
@@ -397,7 +401,8 @@ async function fetchTokenGatedPhase(
       isPublicStage: false,
       eligiblePrice: null,
       };
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-onchain.ts:fetchTokenGatedPhase");
     return null;
   }
 }
@@ -460,13 +465,15 @@ export async function fetchOnChainDrops(
       if (d.startTime > 0 && isTooFar(d.startTime)) return false;
       return true;
     });
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-onchain.ts:fetchOnChainDrops");
     return [];
   } finally {
     if (timer) clearTimeout(timer);
     try {
       provider.destroy();
-    } catch {
+    } catch (e) {
+      swallow(e, "seadrop-onchain.ts:fetchOnChainDrops");
       // Already destroyed.
     }
   }
@@ -511,13 +518,15 @@ export async function fetchSingleOnChainDrop(
       if (r.status === "fulfilled" && r.value) return r.value;
     }
     return null;
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-onchain.ts:fetchSingleOnChainDrop");
     return null;
   } finally {
     if (timer) clearTimeout(timer);
     try {
       provider.destroy();
-    } catch {
+    } catch (e) {
+      swallow(e, "seadrop-onchain.ts:fetchSingleOnChainDrop");
       // Already destroyed.
     }
   }

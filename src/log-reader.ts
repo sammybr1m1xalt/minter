@@ -14,6 +14,7 @@
 // mention.
 
 import * as fs from "fs";
+import { swallow } from "./swallow";
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
@@ -240,7 +241,8 @@ export function newestRunLog(): string | null {
       .sort()
       .reverse();
     return files.length > 0 ? require("path").join(dir, files[0]) : null;
-  } catch {
+  } catch (e) {
+    swallow(e, "log-reader.ts:newestRunLog");
     return null;
   }
 }

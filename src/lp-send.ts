@@ -10,6 +10,7 @@ import { simulateTx } from "./simulate";
 import { autoGasBounded } from "./auto-gas";
 import { blastToAll, parseRpcEndpoints, prepareBlast, waitForReceipt } from "./rpc-blast";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
+import { swallow } from "./swallow";
 
 const RECEIPT_TIMEOUT_MS = 90_000;
 const SEND_TIMEOUT_MS = 10_000;
@@ -72,6 +73,6 @@ export async function sendLpStep(ctx: {
   try {
     const full = await provider.getTransactionReceipt(hash);
     if (full) logs = full.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data }));
-  } catch {}
+  } catch (e) { swallow(e, "lp-send.ts:status");}
   return { status: status === "SUCCESS" || status === "REVERTED" ? status : "PENDING", hash, logs };
 }

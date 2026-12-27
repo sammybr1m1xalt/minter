@@ -19,6 +19,7 @@ import { chromium, type Browser } from "playwright-core";
 import { chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { findProof, type SiteProof } from "./site-auth";
+import { swallow } from "./swallow";
 import {
   isJunkAddress, CURRENCY_SENTINELS, SHARED_INFRASTRUCTURE_SENTINELS,
 } from "./site-scanner";
@@ -38,7 +39,7 @@ export function findBrowserExecutable(): string | null {
   for (const p of BROWSER_CANDIDATES) {
     try {
       if (fs.existsSync(p)) return p;
-    } catch {}
+    } catch (e) { swallow(e, "site-browser.ts:findBrowserExecutable");}
   }
   return null;
 }
@@ -137,7 +138,8 @@ export async function probeInjectedSite(
     await context.exposeFunction("__minterRpc", async (method: string, params: any[]) => {
       try {
         return await provider.send(method, params ?? []);
-      } catch {
+      } catch (e) {
+        swallow(e, "site-browser.ts:probeInjectedSite");
         return null;
       }
     });
@@ -298,7 +300,7 @@ export async function probeInjectedSite(
       try {
         const p = req.postData() ?? "";
         requests.push(`POST ${req.url()}${p.includes(wallet.address) ? " (address)" : ""}`);
-      } catch {}
+      } catch (e) { swallow(e, "site-browser.ts:announce");}
     });
     page.on("response", (res) => {
       // Capture XHR/fetch bodies from this origin (plus keyword-matched API
@@ -307,7 +309,7 @@ export async function probeInjectedSite(
       const u = res.url();
       const type = res.request().resourceType();
       let sameOrigin = false;
-      try { sameOrigin = new URL(u).origin === pageOrigin; } catch {}
+      try { sameOrigin = new URL(u).origin === pageOrigin; } catch (e) { swallow(e, "site-browser.ts:announce");}
       if (type !== "xhr" && type !== "fetch") return;
       if (!sameOrigin && !interesting.test(u)) return;
       if (bodies.length >= 100) return;
@@ -331,7 +333,8 @@ export async function probeInjectedSite(
         let json: any;
         try {
           json = JSON.parse(body);
-        } catch {
+        } catch (e) {
+          swallow(e, "site-browser.ts:rankBodies");
           continue;
         }
         const found: SiteProof = { source: u };
@@ -356,7 +359,7 @@ export async function probeInjectedSite(
       const keyedRe = /"([A-Za-z_][A-Za-z0-9_]*)"\s*:\s*"(0x[a-fA-F0-9]{40})"/g;
       for (const { url: u, body } of bodies) {
         let origin = "";
-        try { origin = new URL(u).origin; } catch { continue; }
+        try { origin = new URL(u).origin; } catch (e) { swallow(e, "site-browser.ts:harvestAddresses"); continue; }
         if (origin !== pageOrigin) continue;
         const keyedKeys = new Map<string, string>();
         for (const m of body.matchAll(keyedRe)) keyedKeys.set(m[2].toLowerCase(), m[1].toLowerCase());
@@ -428,7 +431,8 @@ export async function probeInjectedSite(
           clicks.push(String(pattern));
           await waitForHitOr(1200);
         }
-      } catch {
+      } catch (e) {
+        swallow(e, "site-browser.ts:waitForHitOr");
         // A control that does not respond says nothing; continue the sequence.
       }
     }
@@ -444,7 +448,7 @@ export async function probeInjectedSite(
       try {
         for (const k of Object.keys(g.localStorage ?? {})) out.ls[k] = g.localStorage.getItem(k);
         for (const k of Object.keys(g.sessionStorage ?? {})) out.ss[k] = g.sessionStorage.getItem(k);
-      } catch {}
+      } catch (e) { swallow(e, "site-browser.ts:waitForHitOr");}
       return out;
     });
     const fromState: SiteProof = { source: "page state" };

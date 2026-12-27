@@ -17,6 +17,7 @@ import fs from "fs";
 import { Wallet } from "ethers";
 import { sessionDir, siweSessionsFile } from "./session-store";
 import { say } from "./logger";
+import { swallow } from "./swallow";
 
 /**
  * A live SIWE login. Deliberately NOT the same type as the stored session in
@@ -112,7 +113,8 @@ function loadPersistedSessions(): void {
         patExp: Number(s.patExp) || 0,
       });
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "opensea-session.ts:loadPersistedSessions");
     // No cache yet, or unreadable — a fresh login is the fallback.
   }
 }
@@ -181,8 +183,9 @@ function persistSessions(): void {
     // refresh_token, so tighten it explicitly.
     try {
       fs.chmodSync(siweSessionsFile(), 0o600);
-    } catch {}
-  } catch {
+    } catch (e) { swallow(e, "opensea-session.ts:persistSessions");}
+  } catch (e) {
+    swallow(e, "opensea-session.ts:persistSessions");
     // A cache that cannot be written must never break a login.
   }
 }
@@ -232,7 +235,8 @@ function jwtExp(token: string): number {
   try {
     const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64").toString());
     return Number(payload.exp) || 0;
-  } catch {
+  } catch (e) {
+    swallow(e, "opensea-session.ts:jwtExp");
     return 0;
   }
 }
@@ -459,7 +463,8 @@ async function createScopedToken(cookie: string): Promise<{ id: string; token: s
         },
         1
       );
-    } catch {
+    } catch (e) {
+      swallow(e, "opensea-session.ts:createScopedToken");
       return null; // transport failure — nothing about the session
     }
     if (r.ok) {
@@ -471,7 +476,8 @@ async function createScopedToken(cookie: string): Promise<{ id: string; token: s
           token: j.token,
           exp: Math.floor(new Date(j.expiresAt).getTime() / 1000) || 0,
         };
-      } catch {
+      } catch (e) {
+        swallow(e, "opensea-session.ts:j");
         return null;
       }
     }
@@ -502,7 +508,8 @@ async function exchangeForWalletJwt(pat: string): Promise<WalletToken | null> {
       exp: Math.floor(Date.now() / 1000) + Number(j.expiresIn) || 0,
       scopes: Array.isArray(j.tokenScopes) ? j.tokenScopes : [],
     };
-  } catch {
+  } catch (e) {
+    swallow(e, "opensea-session.ts:j");
     return null;
   }
 }

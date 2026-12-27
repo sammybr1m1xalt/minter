@@ -13,6 +13,7 @@ import { formatLocalTime } from "./time-format";
 import * as fs from "fs";
 import * as path from "path";
 import chalk from "chalk";
+import { swallow } from "./swallow";
 
 // Resolved lazily rather than at module load, so a caller that changes
 // process.cwd() (tests, embedders) still lands in the directory it expects.
@@ -177,7 +178,7 @@ export function createRunLogger(opts: { mode: string; label?: string }): RunLogg
           .sort()
           .reverse();
         for (const old of logs.slice(50)) {
-          try { fs.unlinkSync(path.join(logDir(), old)); } catch {}
+          try { fs.unlinkSync(path.join(logDir(), old)); } catch (e) { swallow(e, "logger.ts:elapsed");}
         }
       } catch (e) {
         process.stderr.write(`Failed to write log: ${e}\n`);
@@ -228,7 +229,8 @@ export function maskRpc(value: string): string {
   let u: URL;
   try {
     u = new URL(value);
-  } catch {
+  } catch (e) {
+    swallow(e, "logger.ts:maskRpc");
     // Not a URL — a bare API key read from the environment. Echo none of it.
     return "********";
   }

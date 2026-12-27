@@ -16,6 +16,7 @@ import { findTokenPools, VERIFIED_STABLES, type PoolCandidate } from "./lp-find"
 import { mcAggregate, type CallSpec } from "./lp-multicall";
 import { WRAPPED_NATIVE_TOKENS } from "./site-scanner";
 import { askChoice, askText } from "./prompt";
+import { swallow } from "./swallow";
 
 export type LpPoolType = "v2" | "v3" | "v4";
 
@@ -50,7 +51,7 @@ function parseStringResult(raw: any[] | undefined): string | null {
       try {
         const s = META.decodeFunctionResult("symbol", v)[0];
         return typeof s === "string" && s.trim() ? s.trim().slice(0, 16) : null;
-      } catch { return null; }
+      } catch (e) { swallow(e, "lp-pair-menu.ts:parseStringResult"); return null; }
     }
     return v.trim() ? v.trim().slice(0, 16) : null;
   }
@@ -62,7 +63,7 @@ function parseDecimalsResult(raw: any[] | undefined): number | null {
   if (typeof v === "bigint" || typeof v === "number") return Number(v);
   if (typeof v === "string" && /^0x[0-9a-f]+$/i.test(v) && v.length > 66) {
     try { return Number(META.decodeFunctionResult("decimals", v)[0]); }
-    catch { return null; }
+    catch (e) { swallow(e, "lp-pair-menu.ts:parseDecimalsResult"); return null; }
   }
   return null;
 }
@@ -127,7 +128,7 @@ export async function buildPairMenus(opts: {
         const decimals = parseDecimalsResult(agg.reads[`${addr}:decimals`]);
         metaMap.set(addr, { symbol, decimals, depth: metaMap.get(addr)?.depth ?? 0 });
       }
-    } catch {}
+    } catch (e) { swallow(e, "lp-pair-menu.ts:buildPairMenus");}
   }
 
   const stableEntries = candidates

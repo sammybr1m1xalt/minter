@@ -9,6 +9,7 @@
 import chalk from "chalk";
 import { AbiCoder, getAddress, id as keccakId } from "ethers";
 import { fetchExplorerLogs } from "./explorer-logs";
+import { swallow } from "./swallow";
 
 const ETHERSCAN_BASE = "https://api.etherscan.io/v2/api";
 
@@ -86,7 +87,8 @@ export function decodeDropUriLog(log: any): DropUriEvent | null {
       block: Number(log.blockNumber) || 0,
       txHash: String(log.transactionHash ?? ""),
     };
-  } catch {
+  } catch (e) {
+    swallow(e, "dropuri-cli.ts:decodeDropUriLog");
     return null;
   }
 }

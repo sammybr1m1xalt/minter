@@ -30,6 +30,7 @@ import { promptWalletChoice } from "./wallet-pick";
 import { askYesNo } from "./prompt";
 import { rpcCall } from "./token-hot";
 import { ethCall, parseDecimal, type LpCreateArgs } from "./lp-create";
+import { swallow } from "./swallow";
 
 const WETH9 = new Interface(["function deposit() payable"]);
 const ERC20 = new Interface([
@@ -424,7 +425,7 @@ export async function runGasFundedV2Supply(args: {
       try {
         const raw = await ethCall(readUrl, tokenAddr, ERC20.encodeFunctionData("allowance", [signer.address, plan.router]));
         allowance = BigInt(ERC20.decodeFunctionResult("allowance", raw)[0]);
-      } catch {}
+      } catch (e) { swallow(e, "lp-fund.ts:execLeg");}
       if (allowance >= amount) continue;
       const step = await sendLpStep(sendCtx, `approve ${label}`, tokenAddr,
         ERC20.encodeFunctionData("approve", [plan.router, amount]));

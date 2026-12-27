@@ -44,6 +44,7 @@ import { runLoggerCli } from "./log-reader";
 import { runConfirmCli } from "./confirm-cli";
 import { runWalletCli } from "./wallet-cli";
 import { recordInvocationEnd, recordInvocationStart } from "./invocation-log";
+import { enableSwallowLogging, formatSwallowed } from "./swallow";
 import { runDoctor } from "./doctor";
 import { runRevealScanCli } from "./reveal-scan-cli";
 import { runSnipeCli } from "./snipe-cli";
@@ -104,6 +105,8 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   --slippage-bps <n> max swap slippage for --token-buy (default 50 = 0.5%)
   --min-out <raw>    minimum token base units for --token-buy (checked against calldata)
   --dry-run          simulate --token-buy and print the quote without signing
+  --debug            at exit, print the errors the run swallowed (reverted
+                     getters, refused endpoints) — diagnostics only, no signing
   --min-profit-usd <n> / --min-roi <pct> / --max-price-impact <pct>
                      pre-buy profit gate (quote totals + price impact)
   --min-liquidity-usd <n> / --min-volume-usd <n> / --require-verified
@@ -295,6 +298,23 @@ function validateFlags(flags: CliFlags): string | null {
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
+
+  // `--debug` is handled BEFORE dispatch and then removed from the argv: it is a
+  // process-wide diagnostic switch, not a per-command flag, and every command
+  // parses its own arguments. Errors the run swallows are recorded in a bounded
+  // ring buffer (src/swallow.ts) and printed at exit — a report that says
+  // "price: ?" and one that says "the getter reverted" look identical without it.
+  if (args.includes("--debug")) {
+    const at = args.indexOf("--debug");
+    args.splice(at, 1);
+    enableSwallowLogging(process.env.MINTER_DEBUG_SWALLOWS === "1");
+    process.on("exit", () => {
+      const dump = formatSwallowed();
+      // Say "none" explicitly: an empty dump must not be confused with a dump
+      // that failed to print.
+      process.stderr.write(dump ? `\n${dump}\n` : `\nno errors were swallowed during this run (0 recorded)\n`);
+    });
+  }
 
   // Record the invocation BEFORE anything can fail. Runs that die early --
   // a wallet-file command, --doctor, or an abort at the passphrase prompt --

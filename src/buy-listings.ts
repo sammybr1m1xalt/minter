@@ -32,11 +32,13 @@ async function getJson(
     let json: any = null;
     try {
       json = text ? JSON.parse(text) : null;
-    } catch {
+    } catch (e) {
+      swallow(e, "buy-listings.ts:getJson");
       json = null;
     }
     return { status: r.status, json };
-  } catch {
+  } catch (e) {
+    swallow(e, "buy-listings.ts:getJson");
     // No response at all: transport failure, not a verdict about the key.
     return { status: 0, json: null };
   }
@@ -249,10 +251,12 @@ export async function fetchListingBuyTransaction(
     const text = await r.text();
     try {
       json = text ? JSON.parse(text) : null;
-    } catch {
+    } catch (e) {
+      swallow(e, "buy-listings.ts:fetchListingBuyTransaction");
       json = null;
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "buy-listings.ts:fetchListingBuyTransaction");
     return null;
   }
   const tx = json?.fulfillment_data?.transaction ?? null;
@@ -293,6 +297,7 @@ export function printListingLine(l: ListingSummary): string {
 import { Interface, JsonRpcProvider, Wallet, formatEther } from "ethers";
 import { chainKeyFromId, resolveChain, formatNative } from "./chains";
 import { waitForFulfillment, type FulfillmentVerification } from "./fulfillment-verify";
+import { swallow } from "./swallow";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
@@ -331,10 +336,10 @@ async function insufficientFundsVerdict(
   let have: bigint | null = null;
   let want: bigint | null = null;
   if (m) {
-    try { have = BigInt(m[1]); want = BigInt(m[2]); } catch { /* keep unknown */ }
+    try { have = BigInt(m[1]); want = BigInt(m[2]); } catch (e) { swallow(e, "buy-listings.ts:insufficientFundsVerdict"); /* keep unknown */ }
   }
   if (have === null) {
-    try { have = await o.provider.getBalance(o.buyerAddress); } catch { /* keep unknown */ }
+    try { have = await o.provider.getBalance(o.buyerAddress); } catch (e) { swallow(e, "buy-listings.ts:insufficientFundsVerdict"); /* keep unknown */ }
   }
   const haveText = have !== null ? fmt(have, o.chainId) : "unknown";
   const needText = want !== null ? fmt(want, o.chainId) : "unknown";

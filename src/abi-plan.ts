@@ -20,6 +20,7 @@ import {
   type GenericMintPlan,
 } from "./mint-generic";
 import { isIndeterminateRpcError } from "./simulate";
+import { swallow } from "./swallow";
 
 export interface AbiPlanRequest {
   contract: string;
@@ -88,7 +89,8 @@ export function planValueFor(opts: {
         const v = BigInt(raw);
         if (v < 0n) return { ok: false, reason: `${hit} is negative` };
         return { ok: true, value: v };
-      } catch {
+      } catch (e) {
+        swallow(e, "abi-plan.ts:planValueFor");
         return { ok: false, reason: `${hit} is not an integer: ${raw}` };
       }
     }

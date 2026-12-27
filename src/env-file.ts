@@ -10,6 +10,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import { swallow } from "./swallow";
 
 /** The project .env, resolved the same way the loader resolves it. */
 export function projectEnvPath(): string {
@@ -32,7 +33,8 @@ export function setEnvValue(key: string, value: string): void {
   let text = "";
   try {
     text = fs.readFileSync(file, "utf8");
-  } catch {
+  } catch (e) {
+    swallow(e, "env-file.ts:setEnvValue");
     // Absent: create it.
   }
   const lines = text.length ? text.replace(/\n+$/, "").split("\n") : [];
@@ -54,7 +56,8 @@ export function setEnvValue(key: string, value: string): void {
   } catch (e) {
     try {
       fs.unlinkSync(tmp);
-    } catch {
+    } catch (e) {
+      swallow(e, "env-file.ts:setEnvValue");
       // Already gone.
     }
     throw e;

@@ -24,6 +24,7 @@ import { mintableFromCap } from "./mint-cap";
 import { noteKeyCall } from "./opensea-key";
 import { getWalletJwt } from "./opensea-session";
 import { say } from "./logger";
+import { swallow } from "./swallow";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 
@@ -379,7 +380,8 @@ export async function fetchAllActiveDrops(
         const hasPublic = onChainDrops.some(d => d.isPublicStage);
         if (hasPublic) lastReason = undefined;
       }
-    } catch {
+    } catch (e) {
+      swallow(e, "fcfs-drops.ts:json");
       // On-chain failed — return whatever we have (empty)
     }
   }
@@ -1001,7 +1003,8 @@ function parseRestWei(value: string | null): bigint | null {
   if (value == null || !/^\d+$/.test(value)) return null;
   try {
     return BigInt(value);
-  } catch {
+  } catch (e) {
+    swallow(e, "fcfs-drops.ts:parseRestWei");
     return null;
   }
 }
@@ -1089,7 +1092,8 @@ export async function getPhaseEligibility(args: {
     let gql: DropEligibilityResult | null = null;
     try {
       gql = await getDropEligibility(slug, wallet, cookie, apiKey, timeoutMs);
-    } catch {
+    } catch (e) {
+      swallow(e, "fcfs-drops.ts:getPhaseEligibility");
       gql = null;
     }
 
@@ -1866,7 +1870,8 @@ export async function fetchGasState(
 
       const gas = parseGasBlock(json.result as Record<string, any>, chainId);
       if (gas) return gas;
-    } catch {
+    } catch (e) {
+      swallow(e, "fcfs-drops.ts:json");
       // This endpoint could not answer — try the next one.
     } finally {
       clearTimeout(timer);

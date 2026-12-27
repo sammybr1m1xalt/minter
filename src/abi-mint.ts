@@ -21,6 +21,7 @@ import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import { isIndeterminateRpcError } from "./simulate";
 import { decodeRevertData } from "./mint-generic";
 import { priceNameScore } from "./price-readers";
+import { swallow } from "./swallow";
 
 // ── ABI sources ─────────────────────────────────────────────────────────────
 
@@ -193,7 +194,8 @@ function coerceExplicit(value: string, type: string): any | undefined {
       const n = BigInt(v);
       if (n < 0n && type.startsWith("uint")) return undefined;
       return n;
-    } catch {
+    } catch (e) {
+      swallow(e, "abi-mint.ts:coerceExplicit");
       return undefined;
     }
   }
@@ -491,7 +493,8 @@ export async function readPaymentFromRevert(
     for (let i = 0; i + 64 <= hex.length && out.length < 2; i += 64) {
       try {
         out.push(BigInt("0x" + hex.slice(i, i + 64)));
-      } catch {
+      } catch (e) {
+        swallow(e, "abi-mint.ts:wordsOf");
         return null;
       }
     }
@@ -514,7 +517,8 @@ export async function readPaymentFromRevert(
   if (opts.abi?.length) {
     try {
       error = new Interface(opts.abi as any).parseError(zero)?.name ?? null;
-    } catch {
+    } catch (e) {
+      swallow(e, "abi-mint.ts:wordsOf");
       error = null;
     }
   }
@@ -697,7 +701,8 @@ export async function readPriceFromAbi(
           g.inputs.length === 2 ? `${g.name}(1,${amount})` : g.inputs.length === 1 ? `${g.name}(1)` : g.name;
         return { price: g.inputs.length === 2 ? v : v * amount, getter: label };
       }
-    } catch {
+    } catch (e) {
+      swallow(e, "abi-mint.ts:exists");
       continue;
     }
   }

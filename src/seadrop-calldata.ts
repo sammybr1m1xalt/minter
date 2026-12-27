@@ -28,6 +28,7 @@
 // offsets apply.
 
 import { Interface } from "ethers";
+import { swallow } from "./swallow";
 
 const MINT_PARAMS_TUPLE =
   "tuple(uint256 mintPrice, uint256 maxTotalMintableByWallet, uint256 startTime, " +
@@ -83,7 +84,8 @@ export function decodeMintCalldata(data: string): DecodedMintCalldata | null {
       quantity: BigInt(d.quantity),
       dropStageIndex: Number(d.mintParams.dropStageIndex),
     };
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-calldata.ts:decodeMintCalldata");
     return null;
   }
 }
@@ -142,7 +144,8 @@ export function decodeMintParams(data: string): DecodedMintParams | null {
       mintPrice: BigInt(d.mintParams.mintPrice),
       maxTotalMintableByWallet: Number(d.mintParams.maxTotalMintableByWallet),
     };
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-calldata.ts:decodeMintParams");
     return null;
   }
 }

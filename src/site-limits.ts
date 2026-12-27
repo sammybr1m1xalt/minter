@@ -16,6 +16,7 @@
 //     count is reported as a rolling window that says so, instead of silently
 //     assuming midnight UTC.
 
+import { swallow } from "./swallow";
 export interface SitePackLimits {
   packId: string;
   /** Per-wallet cap the site advertises, or null when it publishes none. */
@@ -250,7 +251,8 @@ function apiBases(origin: string): string[] {
   let u: URL;
   try {
     u = new URL(origin);
-  } catch {
+  } catch (e) {
+    swallow(e, "site-limits.ts:apiBases");
     return [];
   }
   const bases = [`${u.protocol}//${u.host}`];
@@ -272,7 +274,8 @@ async function getJson(url: string, timeoutMs: number): Promise<any> {
   const text = await res.text();
   try {
     return JSON.parse(text);
-  } catch {
+  } catch (e) {
+    swallow(e, "site-limits.ts:getJson");
     throw new Error("not JSON");
   }
 }
@@ -322,7 +325,8 @@ export async function fetchSiteLimits(
       try {
         pullRows = extractPullRows(await getJson(`${base}/api/wallet-pulls/${wallet}`, timeoutMs));
         break;
-      } catch {
+      } catch (e) {
+        swallow(e, "site-limits.ts:fetchSiteLimits");
         // Usage stays unknown; the caps above are still worth showing.
         pullRows = null;
       }

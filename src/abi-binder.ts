@@ -9,6 +9,7 @@
 
 import { AbiCoder, getBytes, isAddress } from "ethers";
 import type { GateSolution } from "./mint-gate";
+import { swallow } from "./swallow";
 
 export interface BindContext {
   to: string;
@@ -49,7 +50,7 @@ function typeMatches(type: string, value: unknown): boolean {
   if (/^bytes\d+$/.test(t)) {
     if (typeof value !== "string" || !/^0x([0-9a-fA-F]{2})*$/.test(value)) return false;
     try { return getBytes(value).length === Number(t.slice(5)); }
-    catch { return false; }
+    catch (e) { swallow(e, "abi-binder.ts:typeMatches"); return false; }
   }
   if (t.includes("[") || t.startsWith("tuple")) return Array.isArray(value);
   return false;

@@ -3,6 +3,7 @@
 
 import chalk from "chalk";
 import { parseHexQuantity, parseGasPrice } from "./rpc-blast";
+import { swallow } from "./swallow";
 
 // ── On-chain confirmation sweep ───────────────────────────────────────────────
 
@@ -97,7 +98,8 @@ export async function sweepOnChain(
             effectiveGasPrice: parseGasPrice(receipt.effectiveGasPrice),
           };
         }
-      } catch {
+      } catch (e) {
+        swallow(e, "rpc-health.ts:json");
         // This RPC couldn't answer — try another
       }
       return null;
@@ -130,7 +132,8 @@ export async function sweepOnChain(
             });
             const json = (await res.json()) as any;
             return { answered: true, result: json.result ?? null };
-          } catch {
+          } catch (e) {
+            swallow(e, "rpc-health.ts:json");
             return { answered: false, result: null };
           }
         })

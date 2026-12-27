@@ -7,6 +7,7 @@
 import chalk from "chalk";
 import { Wallet } from "ethers";
 import { askHidden } from "./prompt";
+import { swallow } from "./swallow";
 import {
   decryptWalletText,
   encryptWalletPayload,
@@ -39,7 +40,8 @@ function showWallets(keys: string[]): void {
     let addr: string;
     try {
       addr = new Wallet(k).address;
-    } catch {
+    } catch (e) {
+      swallow(e, "wallet-cli.ts:showWallets");
       console.log(chalk.red("  ✗ a key in the file is not a valid private key"));
       continue;
     }

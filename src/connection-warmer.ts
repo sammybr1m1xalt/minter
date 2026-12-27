@@ -3,6 +3,7 @@
 // by the FCFS path because it may need an API key in the request.
 import chalk from "chalk";
 import { parseRpcEndpoints, type RpcEndpoint } from "./rpc-blast";
+import { swallow } from "./swallow";
 
 export interface RankedEndpoint extends RpcEndpoint {
   latencyMs: number | null; // null = unmeasured (timed out or errored)
@@ -39,7 +40,8 @@ export async function rankRpcEndpoints(
           return { ...ep, latencyMs: Math.round(performance.now() - t0) };
         }
         return { ...ep, latencyMs: null };
-      } catch {
+      } catch (e) {
+        swallow(e, "connection-warmer.ts:json");
         return { ...ep, latencyMs: null };
       }
     })

@@ -1,4 +1,5 @@
 import { formatLocalTime } from "./time-format";
+import { swallow } from "./swallow";
 // ── Scatter.art launchpad integration ──────────────────────────────────────
 //
 // Scatter contracts use a custom mint(auth, quantity, affiliate, signature)
@@ -119,7 +120,8 @@ export async function getScatterCollection(
       creator: j.creator_address || j.owner || null,
       slug,
     };
-  } catch {
+  } catch (e) {
+    swallow(e, "scatter.ts:getScatterCollection");
     return null;
   }
 }
@@ -156,7 +158,8 @@ export async function getEligibleLists(
       list_limit: l.list_limit ?? null,
       unit_size: l.unit_size ?? null,
     }));
-  } catch {
+  } catch (e) {
+    swallow(e, "scatter.ts:getEligibleLists");
     return [];
   }
 }
@@ -194,7 +197,8 @@ export function listPriceBaseUnits(list: ScatterList): bigint | null {
   const padded = (frac + "0".repeat(decimals)).slice(0, decimals);
   try {
     return BigInt(whole || "0") * 10n ** BigInt(decimals) + BigInt(padded || "0");
-  } catch {
+  } catch (e) {
+    swallow(e, "scatter.ts:padded");
     return null;
   }
 }

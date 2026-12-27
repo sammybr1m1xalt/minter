@@ -24,6 +24,7 @@ import { loadHotWallets } from "./hot-cli";
 import { executeUniversalMint } from "./wizard";
 import { askYesNo } from "./prompt";
 import { closePrompts } from "./prompt";
+import { swallow } from "./swallow";
 
 export interface SitePlanStep {
   id: string;
@@ -170,7 +171,7 @@ async function runSteps(
           const text = await res.text();
           if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 160)}`);
           let json: any;
-          try { json = JSON.parse(text); } catch { throw new Error("endpoint did not return JSON"); }
+          try { json = JSON.parse(text); } catch (e) { swallow(e, "site-plan.ts:args"); throw new Error("endpoint did not return JSON"); }
           ctx.steps[step.id] = json;
           if (d.gate === "permit" && /permit/i.test(step.id)) {
             const got = findPermitGate(json, { cookie });
@@ -412,7 +413,7 @@ export async function runSitePlanCli(args: string[]): Promise<number> {
   console.log(chalk.gray("  ✓ Simulated successfully; preSend revalidation and single-use credential guards armed."));
   if (dryRun) {
     console.log(chalk.gray("\n  ✓ Dry run — nothing was signed or sent.\n"));
-    try { plan.cleanup?.(); } catch {}
+    try { plan.cleanup?.(); } catch (e) { swallow(e, "site-plan.ts:val");}
     return 0;
   }
   const ok = yes || (process.stdin.isTTY && (await askYesNo("Broadcast this site-plan transaction?", false)));
@@ -428,12 +429,12 @@ export async function runSitePlanCli(args: string[]): Promise<number> {
     const fee = await new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true }).getFeeData();
     gas.maxFeePerGasWei = fee.maxFeePerGas ?? 0n;
     gas.maxPriorityFeePerGasWei = fee.maxPriorityFeePerGas ?? 0n;
-  } catch {}
+  } catch (e) { swallow(e, "site-plan.ts:val");}
   let out: Awaited<ReturnType<typeof executeUniversalMint>>;
   try {
     out = await executeUniversalMint(plan, [wallet.key], urls, chain, gas, 1);
   } finally {
-    try { plan.cleanup?.(); } catch {}
+    try { plan.cleanup?.(); } catch (e) { swallow(e, "site-plan.ts:val");}
     closePrompts();
   }
   return out.every((o) => o.txHash != null) ? 0 : 1;

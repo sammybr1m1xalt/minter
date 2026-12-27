@@ -31,6 +31,7 @@ import { autoGasBounded } from "./auto-gas";
 import { SEADROP_ADDRESS, buildLocalMintPlanOnProvider } from "./seadrop-public";
 import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import { isIndeterminateRpcError } from "./simulate";
+import { swallow } from "./swallow";
 
 // ── Selector registry ───────────────────────────────────────────────────────
 //
@@ -405,7 +406,8 @@ export async function screenMintContract(
     }
     try {
       return await fn(left);
-    } catch {
+    } catch (e) {
+      swallow(e, "mint-generic.ts:budget");
       // Revert, timeout, transport failure — all mean "no answer".
       return null;
     }
@@ -505,7 +507,8 @@ export async function screenMintContract(
     if (raw == null || raw === "0x") return null;
     try {
       return ERC165_IFACE.decodeFunctionResult("supportsInterface", raw)[0] === true;
-    } catch {
+    } catch (e) {
+      swallow(e, "mint-generic.ts:decodeSupport");
       return null;
     }
   };
@@ -808,7 +811,8 @@ export async function detectMintFunction(
     let data: string;
     try {
       data = iface.encodeFunctionData(name, args);
-    } catch {
+    } catch (e) {
+      swallow(e, "mint-generic.ts:detectMintFunction");
       continue;
     }
 
@@ -892,7 +896,8 @@ export async function detectPrice(
         const total = arity === 2 ? value : value * amount;
         return { price: total, reader: reader.sig, source: reader.source };
       }
-    } catch {
+    } catch (e) {
+      swallow(e, "mint-generic.ts:detectPrice");
       continue;
     }
   }
@@ -1072,7 +1077,8 @@ export function decodeRevertData(raw: unknown): string | undefined {
     if (!parsed) return undefined;
     const args = parsed.args.map((a: any) => (typeof a === "bigint" ? a.toString() : String(a)));
     return args.length ? `${parsed.name}(${args.join(",")})` : parsed.name;
-  } catch {
+  } catch (e) {
+    swallow(e, "mint-generic.ts:decodeRevertData");
     return undefined;
   }
 }

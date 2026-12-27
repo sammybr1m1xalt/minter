@@ -18,6 +18,7 @@ import { ErrorFragment, FunctionFragment, Interface, id } from "ethers";
 import type { ChainProfile } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { fetchAbi } from "./abi-mint";
+import { swallow } from "./swallow";
 
 const IMPL_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 const BEACON_SLOT = "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50";
@@ -411,7 +412,7 @@ export async function inspectAllSelectors(
       const errData = r.error?.data;
       if (errData && errData !== "0x") {
         let errorName: string | undefined;
-        try { errorName = iface?.parseError(errData)?.name; } catch {}
+        try { errorName = iface?.parseError(errData)?.name; } catch (e) { swallow(e, "selector-inspect.ts:probeOne");}
         return { ...base, probe: "revert-data", errorName, labelNote };
       }
       if (!r.ok) {

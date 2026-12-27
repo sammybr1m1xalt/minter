@@ -4,6 +4,7 @@
 // that isn't available. Addresses (0x…) bypass slug resolution entirely.
 
 import { SEADROP_ADDRESS } from "./seadrop-public";
+import { swallow } from "./swallow";
 
 const REST_URL = "https://api.opensea.io/api/v2/collections";
 const GQL_URL = "https://gql.opensea.io/graphql";
@@ -24,7 +25,8 @@ async function htmlScrapeCollection(slug: string, timeoutMs = 10000): Promise<{ 
     });
     if (!res.ok) return null;
     html = await res.text();
-  } catch {
+  } catch (e) {
+    swallow(e, "slug-resolver.ts:htmlScrapeCollection");
     return null;
   }
 
@@ -63,7 +65,8 @@ async function restCollectionBySlug(slugOrAddress: string, apiKey = "", timeoutM
   let res: Response;
   try {
     res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
-  } catch {
+  } catch (e) {
+    swallow(e, "slug-resolver.ts:restCollectionBySlug");
     return null;
   }
 
@@ -129,7 +132,8 @@ async function gqlCollectionBySlug(slug: string, timeoutMs = 10000): Promise<Gql
       body,
       signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch {
+  } catch (e) {
+    swallow(e, "slug-resolver.ts:gqlCollectionBySlug");
     return null;
   }
 
@@ -168,7 +172,8 @@ async function gqlSearchByAddress(address: string, timeoutMs = 10000): Promise<G
       body,
       signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch {
+  } catch (e) {
+    swallow(e, "slug-resolver.ts:gqlSearchByAddress");
     return [];
   }
 
@@ -181,7 +186,8 @@ async function gqlSearchByAddress(address: string, timeoutMs = 10000): Promise<G
   let json: any;
   try {
     json = (await res.json()) as any;
-  } catch {
+  } catch (e) {
+    swallow(e, "slug-resolver.ts:gqlSearchByAddress");
     return [];
   }
   if (json.errors && json.errors.length > 0) return [];

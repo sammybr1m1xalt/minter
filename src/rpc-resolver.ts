@@ -14,6 +14,7 @@
 import chalk from "chalk";
 import { resolveChain, type ChainProfile } from "./chains";
 import { maskRpc } from "./logger";
+import { swallow } from "./swallow";
 
 interface ResolvedRpcs {
   urls: string[];
@@ -187,7 +188,8 @@ async function probe(
     let json: { result?: string; error?: { message?: string } };
     try {
       json = JSON.parse(text);
-    } catch {
+    } catch (e) {
+      swallow(e, "rpc-resolver.ts:probe");
       return { chainId: null, error: `HTTP ${res.status} (non-JSON response)` };
     }
     if (json.result) return { chainId: parseInt(json.result, 16) };

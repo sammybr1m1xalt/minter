@@ -99,6 +99,7 @@ import { formatRemaining, formatLocalTime } from "./time-format";
 import { blastToAll, waitForReceipt, type RpcEndpoint } from "./rpc-blast";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { parsePriceToWei } from "./opensea-gql";
+import { swallow } from "./swallow";
 import {
   fetchSignedPayload,
   fetchSignedPayloadWithSession,
@@ -1000,7 +1001,8 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
             )
           );
         }
-      } catch {
+      } catch (e) {
+        swallow(e, "wizard.ts:is");
         // Best-effort diagnostic — never block the refusal on it.
       }
 
@@ -1551,7 +1553,8 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
     // destroy the wizard finishes its work but the process never exits.
     try {
       provider.destroy();
-    } catch {
+    } catch (e) {
+      swallow(e, "wizard.ts:answer");
       // Already destroyed.
     }
   }
@@ -1638,7 +1641,8 @@ export async function executeUniversalMint(
       // event loop stays busy forever.
       try {
         simProvider.destroy();
-      } catch {
+      } catch (e) {
+        swallow(e, "wizard.ts:executeUniversalMint");
         // Already destroyed.
       }
     }
@@ -1687,7 +1691,8 @@ export async function executeUniversalMint(
     // destroy the process never exits.
     try {
       nonceProvider.destroy();
-    } catch {
+    } catch (e) {
+      swallow(e, "wizard.ts:executeUniversalMint");
       // Already destroyed.
     }
   }
@@ -1850,7 +1855,7 @@ function cookiesToStoredSession(cookies: string): StoredSession | null {
       const payload = JSON.parse(Buffer.from(parts[1], "base64").toString());
       exp = (payload.exp || 0) * 1000; // JWT exp is in seconds → ms
     }
-  } catch {}
+  } catch (e) { swallow(e, "wizard.ts:cookiesToStoredSession");}
 
   return {
     accessToken: token,
@@ -2417,7 +2422,8 @@ export async function promptKeys(log: RunLogger, spec?: string | null): Promise<
     let wallet: Wallet;
     try {
       wallet = new Wallet(normalized);
-    } catch {
+    } catch (e) {
+      swallow(e, "wizard.ts:promptKeys");
       console.log(chalk.red("  ✗ Not a valid private key — try again."));
       continue;
     }
@@ -2483,7 +2489,8 @@ export async function promptWalletPassphrase(): Promise<void> {
   if (text == null) return;
   try {
     if (readWalletFile(text).kind !== "encrypted") return;
-  } catch {
+  } catch (e) {
+    swallow(e, "wizard.ts:promptWalletPassphrase");
     return; // A malformed file is reported by the loader, not here.
   }
   if (sessionWalletPassphrase) return;
@@ -2501,7 +2508,8 @@ export function loadEnvKeys(): LoadedWallet[] {
     let w: Wallet;
     try {
       w = new Wallet(pk.trim());
-    } catch {
+    } catch (e) {
+      swallow(e, "wizard.ts:add");
       return;
     }
     if (seen.has(w.address.toLowerCase())) return;
@@ -2828,7 +2836,7 @@ function printBanner(): void {
 }
 
 function labelOf(url: string): string {
-  try { return new URL(url).hostname; } catch { return url; }
+  try { return new URL(url).hostname; } catch (e) { swallow(e, "wizard.ts:labelOf"); return url; }
 }
 
 function short(addr: string): string {

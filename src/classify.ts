@@ -20,6 +20,7 @@ import { AbiCoder, id, Interface } from "ethers";
 import { CHAINS, resolveChain, type ChainProfile } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { rpcCall, CAPABILITY_SELECTORS } from "./token-hot";
+import { swallow } from "./swallow";
 
 const CALL_TIMEOUT_MS = Math.min(8_000, Math.max(3000, Number(process.env.RPC_TIMEOUT_MS || 8_000)));
 const ZERO_WORD = "0x" + "0".repeat(64);
@@ -228,7 +229,7 @@ export function buildClassification(r: ClassificationReads): Classification {
 
 async function tryCall(url: string, to: string, data: string): Promise<string | null> {
   try { return await rpcCall<string>(url, "eth_call", [{ to, data }, "latest"], CALL_TIMEOUT_MS); }
-  catch { return null; }
+  catch (e) { swallow(e, "classify.ts:tryCall"); return null; }
 }
 
 /** Read the minimum on-chain evidence needed by buildClassification(). */
@@ -241,38 +242,51 @@ export async function classifyContract(
     try {
       const c = await rpcCall<string>(url, "eth_getCode", [address, "latest"], CALL_TIMEOUT_MS);
       if (typeof c === "string") { code = c; break; }
-    } catch {}
+    } catch (e) { swallow(e, "classify.ts:classifyContract");}
   }
   const readUrl = urls[0];
   const supports = async (idHex: string): Promise<boolean | null> => {
     const raw = await tryCall(readUrl, address, I.encodeFunctionData("supportsInterface", [idHex]));
     if (!raw || raw === "0x") return null;
-    try { return I.decodeFunctionResult("supportsInterface", raw)[0] === true; } catch { return null; }
+    try { return I.decodeFunctionResult("supportsInterface", raw)[0] === true; } catch (e) { swallow(e, "classify.ts:supports"); return null; }
   };
   // Full signatures are required because `balanceOf(address)` and
   // `balanceOf(address,uint256)` share a name and ethers rejects ambiguity.
   const getter = async (sig: string, ...args: unknown[]): Promise<boolean> => {
     const raw = await tryCall(readUrl, address, I.encodeFunctionData(sig, args));
     if (!raw || raw === "0x") return false;
-    try { I.decodeFunctionResult(sig, raw); return true; } catch { return false; }
+    try { I.decodeFunctionResult(sig, raw); return true; } catch (e) { swallow(e, "classify.ts:getter"); return false; }
   };
   const rawOwner = await tryCall(readUrl, address, I.encodeFunctionData("owner"));
   let owner: string | null = null;
-  try {
-    const o = String(I.decodeFunctionResult("owner", rawOwner!)[0]).toLowerCase();
-    if (o !== "0x" + "0".repeat(40)) owner = o;
-  } catch {}
+  // Decode only an ANSWER. `decodeFunctionResult(sig, null)` throws
+  // INVALID_ARGUMENT ("invalid BytesLike value"), which is not "no owner" — it is
+  // the absence of an answer, and treating the two the same hid which one
+  // happened.
+  if (rawOwner && rawOwner !== "0x") {
+    try {
+      const o = String(I.decodeFunctionResult("owner", rawOwner)[0]).toLowerCase();
+      if (o !== "0x" + "0".repeat(40)) owner = o;
+    } catch (e) { swallow(e, "classify.ts:owner");}
+  }
   let impl: string | null = null;
   try {
     const slot = await rpcCall<string>(readUrl, "eth_getStorageAt", [address, EIP1967_IMPL_SLOT, "latest"], CALL_TIMEOUT_MS);
     if (typeof slot === "string" && /^0x[0-9a-f]{64}$/i.test(slot) && BigInt(slot) !== 0n) {
       impl = "0x" + slot.slice(-40).toLowerCase();
     }
-  } catch {}
+  } catch (e) { swallow(e, "classify.ts:getter");}
   const rawSymbol = await tryCall(readUrl, address, I.encodeFunctionData("symbol"));
   const rawName = await tryCall(readUrl, address, I.encodeFunctionData("name"));
-  const sym = (() => { try { const s = I.decodeFunctionResult("symbol", rawSymbol!)[0]; return typeof s === "string" && s.trim() ? s.trim().slice(0, 16) : null; } catch { return null; } })();
-  const nam = (() => { try { const s = I.decodeFunctionResult("name", rawName!)[0]; return typeof s === "string" && s.trim() ? s.trim().slice(0, 24) : null; } catch { return null; } })();
+  const decodeText = (sig: string, raw: string | null, max: number): string | null => {
+    if (!raw || raw === "0x") return null;
+    try {
+      const s = I.decodeFunctionResult(sig, raw)[0];
+      return typeof s === "string" && s.trim() ? s.trim().slice(0, max) : null;
+    } catch (e) { swallow(e, `classify.ts:${sig}`); return null; }
+  };
+  const sym = decodeText("symbol", rawSymbol, 16);
+  const nam = decodeText("name", rawName, 24);
 
   // Only Base hosts the B20 factory precompile; never claim B20 on another chain.
   let isB20: boolean | null = null;
@@ -281,7 +295,7 @@ export async function classifyContract(
   if (chain.key === "base") {
     const rawB20 = await tryCall(readUrl, B20_FACTORY, B20_IS_B20 + lower.slice(2).padStart(64, "0"));
     if (rawB20 && rawB20 !== "0x") {
-      try { isB20 = BigInt(rawB20) === 1n; } catch {}
+      try { isB20 = BigInt(rawB20) === 1n; } catch (e) { swallow(e, "classify.ts:nam");}
     }
     if (isB20) {
       const [rawPaused, rawCap] = await Promise.all([
@@ -293,8 +307,8 @@ export async function classifyContract(
           b20PausedFeatures = AbiCoder.defaultAbiCoder().decode(["uint8[]"], rawPaused)[0]
             .map((x: any) => Number(x));
         }
-      } catch {}
-      try { if (rawCap && rawCap !== "0x") b20SupplyCap = BigInt(rawCap); } catch {}
+      } catch (e) { swallow(e, "classify.ts:nam");}
+      try { if (rawCap && rawCap !== "0x") b20SupplyCap = BigInt(rawCap); } catch (e) { swallow(e, "classify.ts:nam");}
     }
   }
   const [s721, s1155, s20, s5679_721, s5679_1155, s5679_20,
@@ -395,7 +409,7 @@ export async function runClassifyCli(
       if (Number(BigInt(await rpcCall<string>(u, "eth_chainId", [], CALL_TIMEOUT_MS))) === chain.chainId) {
         readUrl = u; break;
       }
-    } catch {}
+    } catch (e) { swallow(e, "classify.ts:runClassifyCli");}
   }
   if (!readUrl) {
     console.error(chalk.red(`\n❌ No RPC served ${chain.name} (chain id ${chain.chainId}). Nothing was sent.\n`));

@@ -20,6 +20,7 @@
 // HH:MM is read in the MACHINE'S LOCAL timezone, the same zone the reports
 // are printed in. A fixed offset made a time typed from the screen resolve to
 // a different instant on hosts in other zones.
+import { swallow } from "./swallow";
 /** Parse a "when" spec into an absolute unix-seconds timestamp. */
 export function parseWhen(spec: string, nowMs: number = Date.now()): number {
   const s = String(spec).trim().toLowerCase();
@@ -96,7 +97,8 @@ export function isValidWhen(spec: string): boolean {
   try {
     parseWhen(spec);
     return true;
-  } catch {
+  } catch (e) {
+    swallow(e, "schedule.ts:isValidWhen");
     return false;
   }
 }

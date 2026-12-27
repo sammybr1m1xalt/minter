@@ -13,6 +13,7 @@ import { resolveChain } from "./chains";
 import { getValidApiKey } from "./opensea-key";
 import { resolveContractToSlug } from "./slug-resolver";
 import { resolveRpcsForChain } from "./rpc-resolver";
+import { swallow } from "./swallow";
 
 function emptyListing(tokenId: string, error: string): ListingSummary {
   return {
@@ -42,12 +43,13 @@ async function readJson(url: string, timeoutMs = 8000): Promise<any | null> {
       redirect: "follow",
     });
     if (!r.ok) {
-      try { await r.body?.cancel(); } catch { /* ignore */ }
+      try { await r.body?.cancel(); } catch (e) { swallow(e, "snipe-target.ts:readJson"); /* ignore */ }
       return null;
     }
     const text = await r.text();
-    try { return JSON.parse(text); } catch { return null; }
-  } catch {
+    try { return JSON.parse(text); } catch (e) { swallow(e, "snipe-target.ts:readJson"); return null; }
+  } catch (e) {
+    swallow(e, "snipe-target.ts:readJson");
     return null;
   }
 }

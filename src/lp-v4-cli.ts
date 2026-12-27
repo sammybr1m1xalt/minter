@@ -23,6 +23,7 @@ import {
   type LpCreateArgs,
 } from "./lp-create";
 import type { DexDeployment } from "./lp-dexes";
+import { swallow } from "./swallow";
 
 const ZERO = ZeroAddress;
 
@@ -67,7 +68,7 @@ async function ensureClApprovals(ctx: V4CliCtx, signer: Wallet, permit2: string,
       const raw = await ethCall(ctx.readUrl, a.token,
         CL_ABIS.ERC20.encodeFunctionData("allowance", [signer.address, a.permit2]));
       erc20Allowance = BigInt(CL_ABIS.ERC20.decodeFunctionResult("allowance", raw)[0]);
-    } catch {}
+    } catch (e) { swallow(e, "lp-v4-cli.ts:send");}
     if (erc20Allowance < a.amount) {
       await send(`approve Permit2 for ${a.token}`, a.token,
         CL_ABIS.ERC20.encodeFunctionData("approve", [a.permit2, a.amount]));
@@ -77,7 +78,7 @@ async function ensureClApprovals(ctx: V4CliCtx, signer: Wallet, permit2: string,
       const raw = await ethCall(ctx.readUrl, a.permit2,
         CL_ABIS.PERMIT2.encodeFunctionData("allowance", [signer.address, a.spender, a.token]));
       p2 = CL_ABIS.PERMIT2.decodeFunctionResult("allowance", raw);
-    } catch {}
+    } catch (e) { swallow(e, "lp-v4-cli.ts:send");}
     if (!p2 || BigInt(p2[0]) < a.amount || Number(p2[1]) < Math.floor(Date.now() / 1000) + 60) {
       const expiration = Math.min(4_294_967_295, Math.floor(Date.now() / 1000) + 3600);
       await send(`Permit2 approve ${a.token}`, a.permit2,
@@ -259,7 +260,7 @@ export async function runLpV4Cli(ctx: V4CliCtx): Promise<number> {
       const poolId = clPoolId(key);
       const existing = await ethCall(readUrl, dex.factory, CL_ABIS.PM.encodeFunctionData("getSlot0", [poolId]));
       let initialized = false;
-      try { initialized = BigInt(CL_ABIS.PM.decodeFunctionResult("getSlot0", existing!)[0]) > 0n; } catch {}
+      try { initialized = BigInt(CL_ABIS.PM.decodeFunctionResult("getSlot0", existing!)[0]) > 0n; } catch (e) { swallow(e, "lp-v4-cli.ts:pairToken");}
       if (initialized) {
         console.error(chalk.yellow(`\n  CL pool ${poolId} already exists — use --supply --pool-id ${poolId} instead.\n`));
         return 1;

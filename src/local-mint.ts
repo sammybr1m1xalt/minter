@@ -20,6 +20,7 @@ import { simulateTx, classifyRevert, isIndeterminateRpcError, type SimulateResul
 import { autoGasBounded } from "./auto-gas";
 import { assertPriceProtection } from "./price-protection";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
+import { swallow } from "./swallow";
 
 /** How many of the fastest endpoints to fire at before escalating to the rest. */
 const BLAST_FIRST_WAVE = 2;
@@ -79,7 +80,8 @@ async function resolveChainId(rpcUrls: string[], timeoutMs = 4000): Promise<numb
         if (json.result == null) return null;
         const id = parseInt(json.result, 16);
         return Number.isFinite(id) ? id : null;
-      } catch {
+      } catch (e) {
+        swallow(e, "local-mint.ts:json");
         return null;
       }
     })
@@ -123,7 +125,8 @@ async function resolveNonces(wallets: Wallet[], rpcUrls: string[]): Promise<Nonc
               url,
               nonce: parsed != null && Number.isFinite(parsed) ? parsed : null,
             });
-          } catch {
+          } catch (e) {
+            swallow(e, "local-mint.ts:json");
             perEndpoint.push({ url, nonce: null });
           }
         })
@@ -302,7 +305,8 @@ export async function localPublicSnipe(opts: LocalSnipeOpts): Promise<LocalSnipe
         // stays busy forever.
         try {
           simProvider.destroy();
-        } catch {
+        } catch (e) {
+          swallow(e, "local-mint.ts:localPublicSnipe");
           // Already destroyed.
         }
       }
@@ -422,7 +426,8 @@ export async function localPublicSnipe(opts: LocalSnipeOpts): Promise<LocalSnipe
       } finally {
         try {
           gasProvider.destroy();
-        } catch {
+        } catch (e) {
+          swallow(e, "local-mint.ts:localPublicSnipe");
           // Already destroyed.
         }
       }
@@ -711,7 +716,8 @@ export async function localPublicSnipe(opts: LocalSnipeOpts): Promise<LocalSnipe
     // destroy the mint finishes but the process never exits.
     try {
       provider.destroy();
-    } catch {
+    } catch (e) {
+      swallow(e, "local-mint.ts:dispatchMs");
       // Already destroyed.
     }
   }

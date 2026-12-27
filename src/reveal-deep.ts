@@ -11,6 +11,7 @@
 
 import { Interface, type JsonRpcProvider } from "ethers";
 import { fetchAbi } from "./abi-mint";
+import { swallow } from "./swallow";
 
 export interface DeepPointers {
   /** Human-readable provenance for each pointer, e.g. "baseTokenURI()". */
@@ -98,7 +99,8 @@ async function readStringGetter(
     if (typeof value === "string") return value;
     if (typeof value === "bigint") return value.toString();
     return null;
-  } catch {
+  } catch (e) {
+    swallow(e, "reveal-deep.ts:readStringGetter");
     return null;
   }
 }
@@ -184,7 +186,8 @@ export async function collectDeepPointers(opts: {
           let logs: any[] = [];
           try {
             logs = await provider.getLogs({ address: contract, fromBlock: from, toBlock: head, topics: [topic] });
-          } catch {
+          } catch (e) {
+            swallow(e, "reveal-deep.ts:score");
             // Etherscan V2 serves ranged getLogs on Ethereum where free RPCs
             // refuse them. Keep the fallback key-free when unavailable.
             const key = opts.etherscanKey;
@@ -199,7 +202,8 @@ export async function collectDeepPointers(opts: {
               });
               const j: any = await r.json();
               if (j.status === "1" && Array.isArray(j.result)) logs = j.result;
-            } catch {
+            } catch (e) {
+              swallow(e, "reveal-deep.ts:score");
               // A refused event sweep is not evidence the event never fired.
             }
           }
@@ -216,7 +220,8 @@ export async function collectDeepPointers(opts: {
                 out.sources.push(`${ev.name}@${log.blockNumber} -> ${val.slice(0, 160)}`);
                 out.uris.push(val);
               }
-            } catch {
+            } catch (e) {
+              swallow(e, "reveal-deep.ts:score");
               // Another event can share a topic prefix; ignore undecodable rows.
             }
           }

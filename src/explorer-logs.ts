@@ -14,6 +14,7 @@
 // (honouring Retry-After), and — when it still cannot read a page — returns
 // `truncated: true` with the reason instead of pretending the scan finished.
 
+import { swallow } from "./swallow";
 export interface ExplorerLogsOptions {
   /** Full endpoint, e.g. https://api.etherscan.io/v2/api */
   url: string;
@@ -140,7 +141,8 @@ export async function fetchExplorerLogs(opts: ExplorerLogsOptions): Promise<Expl
           let body: any;
           try {
             body = await res.json();
-          } catch {
+          } catch (e) {
+            swallow(e, "explorer-logs.ts:fetchExplorerLogs");
             lastTransport = "not JSON";
             wait = base * 2 ** (attempt - 1);
             continue;

@@ -24,6 +24,7 @@ import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { askText, askYesNo } from "./prompt";
 import { loadHotWallets } from "./hot-cli";
 import { parseTargetRanks } from "./hot-cli";
+import { swallow } from "./swallow";
 
 // `mintSeaDrop` on the collection is SeaDrop-singleton-only. Targeting it as a
 // raw selector from an EOA always reverts OnlyAllowedSeaDrop. The public stage
@@ -175,7 +176,8 @@ async function readOpensInfo(
             ? `${g.name}: ${new Date(n * 1000).toISOString()}`
             : `${g.name}: ${n}`
       );
-    } catch {
+    } catch (e) {
+      swallow(e, "mint-inspect.ts:readOpensInfo");
       // A getter that exists but reverts says nothing about timing.
     }
   }
@@ -186,7 +188,8 @@ async function readOpensInfo(
       const raw = await provider.call({ to: address, data: iface.encodeFunctionData(g.name, []) });
       const v = iface.decodeFunctionResult(g.name, raw)[0];
       parts.push(`${g.name}: ${typeof v === "bigint" ? v.toString() : v}`);
-    } catch {
+    } catch (e) {
+      swallow(e, "mint-inspect.ts:readOpensInfo");
       // Ignore unreadable phase getters.
     }
   }
@@ -262,7 +265,8 @@ async function readWalletLimits(
       const data = iface.encodeFunctionData(name, name === "mintedBy" ? [from] : []);
       const raw = await provider.call({ to: address, data });
       values[name] = iface.decodeFunctionResult(name, raw);
-    } catch {
+    } catch (e) {
+      swallow(e, "mint-inspect.ts:readWalletLimits");
       // A getter that reverts gives no limit information.
     }
   }
@@ -464,7 +468,8 @@ export async function inspectMintSelectors(
             rowPrice = paid.price;
             priceSource = paid.error ? `revert:${paid.error}` : "revert";
           }
-        } catch {
+        } catch (e) {
+          swallow(e, "mint-inspect.ts:inspectMintSelectors");
           // Keep the contract-level estimate; it is labelled as such.
         }
       }
@@ -499,7 +504,8 @@ export async function inspectMintSelectors(
             let errorName = "";
             try {
               errorName = iface.parseError(raw)?.name ?? "";
-            } catch {
+            } catch (e) {
+              swallow(e, "mint-inspect.ts:exists");
               // Older ABI or an error the interface does not know.
             }
             const text = `${errorName} ${e?.reason ?? e?.shortMessage ?? ""}`;
@@ -664,7 +670,8 @@ export function decodeRevertWithAbi(
     if (!parsed) return null;
     const args = (parsed.args ?? []).map((a: any) => String(a));
     return { name: parsed.name, args: args.join(", ") };
-  } catch {
+  } catch (e) {
+    swallow(e, "mint-inspect.ts:args");
     return null;
   }
 }

@@ -19,6 +19,7 @@
 import { JsonRpcProvider } from "ethers";
 import { resolveChain } from "./chains";
 import { SEADROP_ADDRESS } from "./seadrop-public";
+import { swallow } from "./swallow";
 
 // ── ERC165 interface IDs ────────────────────────────────────────────────────
 // ERC165 works by asking a contract "do you support interface X?" — the answer
@@ -113,7 +114,8 @@ async function withProviderFailover<T>(
       // explicit destroy the process never exits.
       try {
         provider.destroy();
-      } catch {
+      } catch (e) {
+        swallow(e, "contract-verify.ts:withProviderFailover");
         // Already destroyed.
       }
     }
@@ -155,7 +157,8 @@ export async function isContract(
     // A delegated EOA is not a contract we can mint from.
     if (isDelegatedEoaCode(code)) return false;
     return true;
-  } catch {
+  } catch (e) {
+    swallow(e, "contract-verify.ts:isContract");
     return false;
   }
 }
@@ -178,7 +181,8 @@ async function supportsInterface(
     });
     // ABI-encoded bool: 32 bytes, 0...01 for true, 0...00 for false.
     return result === "0x" + "0".repeat(63) + "1";
-  } catch {
+  } catch (e) {
+    swallow(e, "contract-verify.ts:supportsInterface");
     // A revert means the contract does not implement ERC165 at all.
     return null;
   }
@@ -220,7 +224,8 @@ export async function detectStandardFallback(
       try {
         await provider.call({ to: address, data: "0x00fdd58e" + a + id });
         return { standard: "erc1155", erc165Supported: false };
-      } catch {
+      } catch (e) {
+        swallow(e, "contract-verify.ts:detectStandardFallback");
         // try the next argument
       }
     }
@@ -232,7 +237,8 @@ export async function detectStandardFallback(
     try {
       await provider.call({ to: address, data: "0x70a08231" + a });
       return { standard: "erc721", erc165Supported: false };
-    } catch {
+    } catch (e) {
+      swallow(e, "contract-verify.ts:detectStandardFallback");
       // try the next address
     }
   }
@@ -242,7 +248,8 @@ export async function detectStandardFallback(
     try {
       await provider.call({ to: address, data: "0x6352211e" + id });
       return { standard: "erc721", erc165Supported: false };
-    } catch {
+    } catch (e) {
+      swallow(e, "contract-verify.ts:detectStandardFallback");
       // try the next id
     }
   }

@@ -17,6 +17,7 @@ import type { ChainProfile } from "./chains";
 import { dexesForChain, type DexDeployment } from "./lp-dexes";
 import type { DiscoveredPool } from "./pool-discover";
 import type { SwapQuote } from "./token-buy";
+import { swallow } from "./swallow";
 
 const ROUTER_V2 = new Interface([
   "function factory() view returns (address)",
@@ -180,7 +181,7 @@ async function fetchV3Quote(
     try {
       const spotOut = await quoteExact(tinyIn) * 1000n;
       if (spotOut > expectedOut) priceImpact = (Number(spotOut - expectedOut) / Number(spotOut) * 100).toFixed(2);
-    } catch { /* price impact stays unknown */ }
+    } catch (e) { swallow(e, "dex-quote.ts:quoteExact"); /* price impact stays unknown */ }
   }
   const minOut = expectedOut * BigInt(10_000 - slippageBps) / 10_000n;
   if (minOut <= 0n) throw new Error("min-out rounds to zero — refusing");

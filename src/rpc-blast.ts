@@ -4,6 +4,7 @@
 
 import chalk from "chalk";
 import { keccak256 } from "ethers";
+import { swallow } from "./swallow";
 
 export interface RpcEndpoint {
   url: string;
@@ -42,7 +43,7 @@ function labelFromUrl(url: string, index: number): string {
   if (lower.includes("alchemy")) return "ALCHEMY";
   if (lower.includes("flashbots")) return "FLASHBOTS-PROTECT";
   if (lower.includes("llamarpc")) {
-    try { return new URL(url).hostname; } catch { return "llamarpc"; }
+    try { return new URL(url).hostname; } catch (e) { swallow(e, "rpc-blast.ts:labelFromUrl"); return "llamarpc"; }
   }
   if (lower.includes("quicknode")) return "QUICKNODE";
   if (lower.includes("infura")) return "INFURA";
@@ -51,7 +52,8 @@ function labelFromUrl(url: string, index: number): string {
   if (lower.includes("cloudflare")) return "CLOUDFLARE";
   try {
     return new URL(url).hostname;
-  } catch {
+  } catch (e) {
+    swallow(e, "rpc-blast.ts:labelFromUrl");
     return `RPC[${index}]`;
   }
 }
@@ -236,7 +238,8 @@ export function parseGasPrice(value: unknown): bigint | null {
   if (value == null || value === "") return null;
   try {
     return BigInt(value as string);
-  } catch {
+  } catch (e) {
+    swallow(e, "rpc-blast.ts:parseGasPrice");
     return null;
   }
 }

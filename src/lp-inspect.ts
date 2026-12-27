@@ -27,6 +27,7 @@ import { scanSwapVolume } from "./lp-swap-volume";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { rpcCall, CAPABILITY_SELECTORS } from "./token-hot";
 import { fetchTokenUsdPrice } from "./token-profit";
+import { swallow } from "./swallow";
 import {
   classifyLpRisk, feeAprPct, ilScenarios, positionFeeUsd, breakEvenTurnoverUsd,
   LP_TIER_POLICY, type LpTokenInfo,
@@ -237,8 +238,8 @@ async function inspectPool(
   };
   const d0 = dec(t0!), d1 = dec(t1!);
   const s0 = sym(t0!), s1 = sym(t1!);
-  const bal0 = (() => { try { return BigInt(meta(t0!, "balanceOf") ?? 0); } catch { return null; } })();
-  const bal1 = (() => { try { return BigInt(meta(t1!, "balanceOf") ?? 0); } catch { return null; } })();
+  const bal0 = (() => { try { return BigInt(meta(t0!, "balanceOf") ?? 0); } catch (e) { swallow(e, "lp-inspect.ts:bal0"); return null; } })();
+  const bal1 = (() => { try { return BigInt(meta(t1!, "balanceOf") ?? 0); } catch (e) { swallow(e, "lp-inspect.ts:bal1"); return null; } })();
   const res = first.reads.getReserves;
   const raw0 = version === "v2" && res ? BigInt(res[0]) : bal0;
   const raw1 = version === "v2" && res ? BigInt(res[1]) : bal1;
@@ -256,7 +257,7 @@ async function inspectPool(
     try {
       const s = Number(BigInt(spotRaw)) / 2 ** 96;
       if (s > 0 && d0 != null && d1 != null) spot1Per0 = s * s * 10 ** (d0 - d1);
-    } catch { /* spot unknown */ }
+    } catch (e) { swallow(e, "lp-inspect.ts:bal1"); /* spot unknown */ }
   }
   const notes: string[] = [];
   if (apiKey && p0 == null && p1 == null) notes.push("OpenSea returned no USD prices for either token");
@@ -313,7 +314,7 @@ async function inspectPool(
       const code = await rpcCall<string>(urls[0], "eth_getCode", [addrToCheck, "latest"], SCAN_TIMEOUT_MS);
       const owner = addrToCheck === pool ? null : (meta(addrToCheck, "owner") as string | null);
       for (const f of await capabilityFlags(typeof code === "string" ? code : "", owner)) flags.add(f);
-    } catch { notes.push(`bytecode unreadable for ${addrToCheck} — safety unknown`); }
+    } catch (e) { swallow(e, "lp-inspect.ts:implied"); notes.push(`bytecode unreadable for ${addrToCheck} — safety unknown`); }
   }
   const risk = classifyLpRisk({
     tvlUsd, volumeUsd, feePct, windowDays, token0: t0Info, token1: t1Info,

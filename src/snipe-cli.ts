@@ -9,6 +9,7 @@ import { resolveChain, chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { normalizeIpfsLink } from "./reveal-scan-cli";
 import { scrapeOne, scrapeMany, printTargetedScrape, resolveListingContext } from "./snipe-target";
+import { swallow } from "./swallow";
 
 interface SnipeArgs {
   target: string | null;
@@ -153,7 +154,8 @@ async function pickRpc(urls: string[], chainId: number): Promise<string> {
       });
       const body: any = await res.json();
       if (Number(body?.result) === chainId) return url;
-    } catch {
+    } catch (e) {
+      swallow(e, "snipe-cli.ts:pickRpc");
       // Next endpoint.
     }
   }

@@ -6,6 +6,7 @@
 
 import { AbiCoder, id } from "ethers";
 import { rpcCall } from "./token-hot";
+import { swallow } from "./swallow";
 
 export const SWAP_V2 = id("Swap(address,uint256,uint256,uint256,uint256,address)");
 export const SWAP_V3 = id("Swap(address,address,int256,int256,uint160,uint128,int24)");
@@ -50,7 +51,7 @@ export async function scanSwapVolume(
           topics: [topic],
         }], LOG_TIMEOUT_MS);
         break;
-      } catch { /* next endpoint */ }
+      } catch (e) { swallow(e, "lp-swap-volume.ts:scanSwapVolume"); /* next endpoint */ }
     }
     if (!logs) { failed++; continue; }
     for (const l of logs) {
@@ -64,7 +65,7 @@ export async function scanSwapVolume(
           sum1 += BigInt(d[1]) < 0n ? -BigInt(d[1]) : BigInt(d[1]);
         }
         swaps++;
-      } catch { /* ignore malformed log */ }
+      } catch (e) { swallow(e, "lp-swap-volume.ts:scanSwapVolume"); /* ignore malformed log */ }
     }
   }
   return {

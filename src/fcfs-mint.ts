@@ -54,6 +54,7 @@ import { reconcileQuantity } from "./mint-cap";
 import { sessionDir, legacySessionFile, legacyHomeSessionFile } from "./session-store";
 import { say } from "./logger";
 import { warmConnections, pingRpcs, rankRpcEndpoints, settleRanking, type RankedEndpoint } from "./connection-warmer";
+import { swallow } from "./swallow";
 
 /** How many of the fastest endpoints to fire at before escalating to the rest. */
 const BLAST_FIRST_WAVE = 2;
@@ -358,7 +359,7 @@ function migrateLegacySession(): void {
     if (fs.existsSync(SESSION_FILE) || !fs.existsSync(LEGACY_SESSION_FILE)) return;
     fs.copyFileSync(LEGACY_SESSION_FILE, SESSION_FILE);
     console.log(chalk.gray(`  OpenSea: migrated the cached session from ${LEGACY_SESSION_FILE}`));
-  } catch {}
+  } catch (e) { swallow(e, "fcfs-mint.ts:migrateLegacySession");}
 }
 
 export interface StoredSession {
@@ -375,7 +376,8 @@ export async function loadStoredSession(): Promise<StoredSession | null> {
     const s = JSON.parse(raw) as StoredSession;
     if (Date.now() >= s.expiresAt) return null; // expired — caller renews
     return s;
-  } catch {
+  } catch (e) {
+    swallow(e, "fcfs-mint.ts:loadStoredSession");
     return null;
   }
 }
@@ -767,7 +769,8 @@ async function postMintRequest(
     } finally {
       clearTimeout(timer);
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "fcfs-mint.ts:postMintRequest");
     return null;
   }
 }
@@ -998,7 +1001,8 @@ function jwtExpiryMs(token: string): number | null {
     if (parts.length < 2) return null;
     const payload = JSON.parse(Buffer.from(parts[1], "base64").toString());
     return typeof payload.exp === "number" ? payload.exp * 1000 : null;
-  } catch {
+  } catch (e) {
+    swallow(e, "fcfs-mint.ts:jwtExpiryMs");
     return null;
   }
 }
@@ -1041,7 +1045,8 @@ export async function refreshSessionToken(
     };
     await saveStoredSession(s);
     return s;
-  } catch {
+  } catch (e) {
+    swallow(e, "fcfs-mint.ts:refreshSessionToken");
     return null;
   }
 }
@@ -1316,7 +1321,8 @@ async function repairStaleNonces(
               "nonce repair"
             );
             break;
-          } catch {
+          } catch (e) {
+            swallow(e, "fcfs-mint.ts:repairStaleNonces");
             // Try the next endpoint.
           }
         }
@@ -1356,7 +1362,8 @@ async function repairStaleNonces(
     for (const p of providers) {
       try {
         p.destroy();
-      } catch {
+      } catch (e) {
+        swallow(e, "fcfs-mint.ts:repairStaleNonces");
         // Already destroyed.
       }
     }
@@ -1489,20 +1496,23 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
             );
             prewarmedNonces.set(i, n);
             return;
-          } catch {
+          } catch (e) {
+            swallow(e, "fcfs-mint.ts:executeFcfsSnipe");
             // Try the next endpoint. Non-fatal either way: phase 2 reads it
             // again with a full budget.
           }
         }
       })
     );
-  } catch {
+  } catch (e) {
+    swallow(e, "fcfs-mint.ts:executeFcfsSnipe");
     // Provider setup failed — phase 2 reads nonces itself.
   } finally {
     for (const provider of prewarmProviders) {
       try {
         provider.destroy();
-      } catch {
+      } catch (e) {
+        swallow(e, "fcfs-mint.ts:executeFcfsSnipe");
         // Already destroyed.
       }
     }
@@ -1722,7 +1732,8 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
               },
             );
             return p ? { walletIndex, addr, payload: p } : null;
-          } catch {
+          } catch (e) {
+            swallow(e, "fcfs-mint.ts:executeFcfsSnipe");
             return null;
           }
         })
@@ -2025,7 +2036,8 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
   try {
     const preFire = await settleRanking(ranking, 0);
     if (preFire && preFire.length > 0 && preFire[0].url) fireUrl = preFire[0].url;
-  } catch {
+  } catch (e) {
+    swallow(e, "fcfs-mint.ts:fireWave");
     // Fall back to the first configured endpoint.
   }
   const fireProvider = new JsonRpcProvider(fireUrl, chainId, {
@@ -2147,7 +2159,8 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
   } finally {
     try {
       fireProvider.destroy();
-    } catch {
+    } catch (e) {
+      swallow(e, "fcfs-mint.ts:fireWave");
       // Already destroyed.
     }
   }

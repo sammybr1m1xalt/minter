@@ -5,6 +5,7 @@
 // Machine-readable timestamps (ISO strings in API payloads and on-disk caches)
 // intentionally stay UTC — they are not reports and must remain parseable.
 
+import { swallow } from "./swallow";
 const ZONE_FORMATTER =
   typeof Intl !== "undefined"
     ? new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
@@ -17,7 +18,8 @@ function zoneLabel(date: Date): string {
       ZONE_FORMATTER.formatToParts(date).find((p) => p.type === "timeZoneName")
         ?.value ?? ""
     );
-  } catch {
+  } catch (e) {
+    swallow(e, "time-format.ts:zoneLabel");
     return "";
   }
 }

@@ -18,6 +18,7 @@
 
 import * as crypto from "crypto";
 import * as fs from "fs";
+import { swallow } from "./swallow";
 
 const ENVELOPE_VERSION = 1;
 const KDF_NAME = "scrypt";
@@ -156,7 +157,8 @@ export function decryptWalletText(envelope: WalletEnvelope, passphrase: string):
   decipher.setAuthTag(tag);
   try {
     return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
-  } catch {
+  } catch (e) {
+    swallow(e, "wallet-file.ts:decryptWalletText");
     throw new Error("wrong passphrase, or the encrypted wallet file is damaged.");
   }
 }
@@ -169,7 +171,8 @@ export function readWalletFilePath(filePath: string): string | null {
   try {
     if (!fs.existsSync(filePath)) return null;
     return fs.readFileSync(filePath, "utf8");
-  } catch {
+  } catch (e) {
+    swallow(e, "wallet-file.ts:readWalletFilePath");
     return null;
   }
 }
@@ -188,7 +191,8 @@ export function writeWalletFileAtomic(filePath: string, text: string): void {
   } catch (e) {
     try {
       fs.unlinkSync(tmp);
-    } catch {
+    } catch (e) {
+      swallow(e, "wallet-file.ts:writeWalletFileAtomic");
       // Already gone.
     }
     throw e;

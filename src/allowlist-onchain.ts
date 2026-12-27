@@ -18,6 +18,7 @@
 
 import { JsonRpcProvider, Interface, zeroPadValue, getAddress } from "ethers";
 import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
+import { swallow } from "./swallow";
 
 // keccak256("AllowListUpdated(address,bytes32,bytes32,string[],string)")
 const ALLOWLIST_UPDATED_TOPIC0 =
@@ -66,7 +67,8 @@ export async function fetchAllowListUri(
       DEFAULT_READ_TIMEOUT_MS,
       "getBlockNumber"
     );
-  } catch {
+  } catch (e) {
+    swallow(e, "allowlist-onchain.ts:fetchAllowListUri");
     return null;
   }
 
@@ -85,7 +87,8 @@ export async function fetchAllowListUri(
         DEFAULT_READ_TIMEOUT_MS,
         "eth_getLogs"
       );
-    } catch {
+    } catch (e) {
+      swallow(e, "allowlist-onchain.ts:fetchAllowListUri");
       // This endpoint caps the range harder than assumed, so retry the SAME
       // window with a smaller chunk. `continue` used to jump a full chunk
       // forward, so a capped endpoint walked 24 identical ranges and never
@@ -102,7 +105,8 @@ export async function fetchAllowListUri(
       try {
         const parsed = iface.parseLog(last as any);
         return normalizeUri(parsed?.args?.allowListURI);
-      } catch {
+      } catch (e) {
+        swallow(e, "allowlist-onchain.ts:fetchAllowListUri");
         return null;
       }
     }
@@ -175,7 +179,8 @@ export function toMintParams(mp: any): bigint[] {
     if (!/^\d+$/.test(s)) return 0n;
     try {
       return BigInt(s);
-    } catch {
+    } catch (e) {
+      swallow(e, "allowlist-onchain.ts:read");
       return 0n;
     }
   };

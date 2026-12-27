@@ -17,6 +17,7 @@ import chalk from "chalk";
 import { sweepOnChain, summarizeOnChain } from "./rpc-health";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { newestRunLog } from "./log-reader";
+import { swallow } from "./swallow";
 
 /** A transaction hash is 0x + 64 hex. Anything else is not silently dropped. */
 const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
@@ -111,7 +112,8 @@ function allRunLogs(): string[] {
       .sort()
       .reverse()
       .map((f) => path.join(dir, f));
-  } catch {
+  } catch (e) {
+    swallow(e, "confirm-cli.ts:allRunLogs");
     return [];
   }
 }

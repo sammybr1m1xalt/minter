@@ -7,6 +7,7 @@
 // no zero-filling, no credentials persisted to disk.
 
 import { isAddress, getBytes } from "ethers";
+import { swallow } from "./swallow";
 
 export type GateSolution =
   | { kind: "merkle"; proof: string[]; flags?: string[] }
@@ -37,7 +38,7 @@ function nonNegInt(v: unknown): bigint | null {
   if (typeof v === "bigint" && v >= 0n) return v;
   if (typeof v === "number" && Number.isSafeInteger(v) && v >= 0) return BigInt(v);
   if (typeof v === "string" && /^\d+$/.test(v.trim())) {
-    try { return BigInt(v.trim()); } catch { return null; }
+    try { return BigInt(v.trim()); } catch (e) { swallow(e, "mint-gate.ts:nonNegInt"); return null; }
   }
   return null;
 }
@@ -80,7 +81,7 @@ export function parsePermitGate(
     return fail("permit lacks a hex 'signature'");
   }
   try { getBytes(signature); }
-  catch { return fail("permit signature is not valid bytes"); }
+  catch (e) { swallow(e, "mint-gate.ts:fail"); return fail("permit signature is not valid bytes"); }
   const buyer = typeof obj.buyer === "string" && isAddress(obj.buyer) ? obj.buyer.toLowerCase() : undefined;
   const termsId = nonNegInt(obj.termsId ?? obj.packId) ?? undefined;
   const count = nonNegInt(obj.count ?? obj.quantity) ?? undefined;

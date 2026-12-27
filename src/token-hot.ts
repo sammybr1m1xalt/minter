@@ -29,6 +29,7 @@ import { getValidApiKey } from "./opensea-key";
 import { scanSwapVolume } from "./lp-swap-volume";
 import { planLogPages, planLogSlices, fallbackUrlsFor, fetchLogsWithRetry } from "./log-caps";
 import { dexesForChain } from "./lp-dexes";
+import { swallow } from "./swallow";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 
@@ -253,7 +254,7 @@ async function factoryShapesFor(
       if (typeof code === "string" && code.length > 2) {
         out.push({ address: uniV3, sig: POOL_CREATED, topics: [POOL_CREATED, null, null, null] });
       }
-    } catch { /* never invent an unverified factory */ }
+    } catch (e) { swallow(e, "token-hot.ts:factoryShapesFor"); /* never invent an unverified factory */ }
   }
   return out;
 }
@@ -276,7 +277,7 @@ function collectFactoryLogs(
       try {
         const d = AbiCoder.defaultAbiCoder().decode(["string", "string", "uint8", "bytes"], l.data ?? "0x");
         name = String(d[0]); symbol = String(d[1]); decimals = Number(d[2]);
-      } catch { /* metadata optional */ }
+      } catch (e) { swallow(e, "token-hot.ts:collectFactoryLogs"); /* metadata optional */ }
       b20Created.push({ address: token, variant, name, symbol, decimals, block });
       continue;
     }
@@ -288,7 +289,7 @@ function collectFactoryLogs(
         ? AbiCoder.defaultAbiCoder().decode(["address", "uint256"], l.data ?? "0x")[0]
         : AbiCoder.defaultAbiCoder().decode(["int24", "address"], l.data ?? "0x")[1];
       pool = String(decoded).toLowerCase();
-    } catch { /* pool address optional */ }
+    } catch (e) { swallow(e, "token-hot.ts:collectFactoryLogs"); /* pool address optional */ }
     for (const t of [t0, t1]) {
       if (!t) continue;
       const c = touch(t, block);
@@ -329,7 +330,7 @@ async function scanFactoryOnly(
         await makeCall(factories[0].address)(url, Math.max(0, to - probe + 1), to, factories[0].topics);
         span = probe;
         break;
-      } catch { /* next endpoint or smaller span */ }
+      } catch (e) { swallow(e, "token-hot.ts:makeCall"); /* next endpoint or smaller span */ }
     }
     if (span) break;
   }
@@ -529,7 +530,8 @@ async function postBatch(url: string, payload: unknown, timeoutMs: number): Prom
     const head = body.find((r: any) => r.id === 2);
     if (!call?.result || typeof call.result !== "string") return null;
     return { raw: call.result, block: hexNum(head?.result), url };
-  } catch {
+  } catch (e) {
+    swallow(e, "token-hot.ts:postBatch");
     return null;
   }
 }
@@ -566,19 +568,20 @@ export async function screenToken(
   let out: any[];
   try {
     out = MC.decodeFunctionResult("aggregate3", answers[0].raw)?.[0];
-  } catch {
+  } catch (e) {
+    swallow(e, "token-hot.ts:answers");
     return emptyScreen(urls.length);
   }
   const read = (i: number, fn: string): any => {
     try {
       return out[i]?.success ? TOKEN.decodeFunctionResult(fn, out[i].returnData) : null;
-    } catch { return null; }
+    } catch (e) { swallow(e, "token-hot.ts:read"); return null; }
   };
   const dec = read(2, "decimals");
   const decimals = dec != null ? Number(dec[0]) : null;
   const supplyRaw = read(3, "totalSupply");
   let supply: bigint | null = null;
-  try { supply = supplyRaw != null ? BigInt(supplyRaw[0]) : null; } catch {}
+  try { supply = supplyRaw != null ? BigInt(supplyRaw[0]) : null; } catch (e) { swallow(e, "token-hot.ts:read");}
   const ownerRaw = read(4, "owner");
   const owner = ownerRaw?.[0] ? String(ownerRaw[0]).toLowerCase() : null;
   const nameRaw = read(0, "name");
@@ -613,7 +616,7 @@ export async function screenToken(
         if (lower.includes(sel.slice(2))) flags.push(`warn:${label}-selector`);
       }
     }
-  } catch { /* code unreadable — never claim safety */ }
+  } catch (e) { swallow(e, "token-hot.ts:read"); /* code unreadable — never claim safety */ }
 
   return {
     name, symbol, decimals, supply, owner, reserves, liquidity, flags,
@@ -653,7 +656,7 @@ async function osGet(path: string, apiKey: string): Promise<any | null> {
       signal: AbortSignal.timeout(8_000),
     });
     return res.ok ? await res.json() : null;
-  } catch { return null; }
+  } catch (e) { swallow(e, "token-hot.ts:osGet"); return null; }
 }
 
 /** One OpenSea pass: details, multi-window activity, liquidity pools and OHLCV. */
@@ -728,7 +731,7 @@ export async function enrichHotToken(
         to: pool, data: TOKEN.encodeFunctionData("token0"),
       }, "latest"], SCREEN_TIMEOUT_MS).catch(() => null);
       let isToken0 = false;
-      try { isToken0 = "0x" + t0Raw!.slice(-40).toLowerCase() === candidate.address; } catch {}
+      try { isToken0 = "0x" + t0Raw!.slice(-40).toLowerCase() === candidate.address; } catch (e) { swallow(e, "token-hot.ts:enrichHotToken");}
       const vol = await scanSwapVolume(urls, pool, version, range.from, range.to);
       rawTokenSum += isToken0 ? vol.sum0 : vol.sum1;
       totalSwaps += vol.swaps;
@@ -740,7 +743,7 @@ export async function enrichHotToken(
       // Two-sided token sums halved to approximate one-sided USD volume.
       onchainSwapUsd = Number(rawTokenSum) / 10 ** screen.decimals * market.usdPrice / 2;
     }
-  } catch { /* on-chain swap detail stays unknown */ }
+  } catch (e) { swallow(e, "token-hot.ts:enrichHotToken"); /* on-chain swap detail stays unknown */ }
   return { screen, market, onchainSwaps, onchainSwapUsd, onchainSwapDetail };
 }
 

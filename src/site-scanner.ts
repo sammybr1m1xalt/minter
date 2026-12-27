@@ -22,6 +22,7 @@
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
+import { swallow } from "./swallow";
 export interface AddressCandidate {
   address: string;
   /** 0–100. Higher = more likely to be the collection contract. */
@@ -214,7 +215,8 @@ function base64ToUtf8(b64: string): string | null {
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return new TextDecoder().decode(bytes);
-  } catch {
+  } catch (e) {
+    swallow(e, "site-scanner.ts:base64ToUtf8");
     return null;
   }
 }
@@ -821,7 +823,8 @@ function pathOf(p: string): string | null {
   if (!/^(https?:)?\/\//i.test(p)) return p;
   try {
     return new URL(p, "https://placeholder.invalid").pathname;
-  } catch {
+  } catch (e) {
+    swallow(e, "site-scanner.ts:pathOf");
     return null;
   }
 }
@@ -884,7 +887,8 @@ export function expandApiPaths(
       const last = segs[segs.length - 1];
       if (/^[a-zA-Z0-9._-]+$/.test(last)) pageSlug = last;
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "site-scanner.ts:expandApiPaths");
     // Malformed URL — no slug substitution.
   }
 
@@ -937,7 +941,8 @@ function deriveAppRoot(pageUrl: string): string | null {
       return `/${first}/`;
     }
     return null;
-  } catch {
+  } catch (e) {
+    swallow(e, "site-scanner.ts:deriveAppRoot");
     return null;
   }
 }
@@ -963,7 +968,8 @@ function deriveAppRootFromContent(
   let origin: string;
   try {
     origin = new URL(pageUrl).origin;
-  } catch {
+  } catch (e) {
+    swallow(e, "site-scanner.ts:deriveAppRootFromContent");
     return null;
   }
 
@@ -975,7 +981,8 @@ function deriveAppRootFromContent(
       let u: URL;
       try {
         u = new URL(m[1], pageUrl);
-      } catch {
+      } catch (e) {
+        swallow(e, "site-scanner.ts:deriveAppRootFromContent");
         continue;
       }
       if (u.origin !== origin) continue;
@@ -1007,7 +1014,8 @@ export function extractScriptUrls(html: string, baseUrl: string): string[] {
       if (u.origin !== base.origin) continue;
       if (!/\.m?js$/i.test(u.pathname)) continue;
       out.add(u.toString());
-    } catch {
+    } catch (e) {
+      swallow(e, "site-scanner.ts:extractScriptUrls");
       // Malformed URL — skip.
     }
   }
@@ -1143,7 +1151,8 @@ export function extractChunkUrls(js: string, bundleUrl: string): string[] {
         // Skip the bundle we are already reading.
         if (u.toString() === base.toString()) continue;
         out.add(u.toString());
-      } catch {
+      } catch (e) {
+        swallow(e, "site-scanner.ts:extractChunkUrls");
         // Malformed reference — skip.
       }
     }
@@ -1252,7 +1261,8 @@ export function extractWebpackChunkUrls(js: string, baseUrl: string): string[] {
       `"use strict"; return (function (${param}) { return (${body}); })`
     )() as (id: string) => unknown;
     if (typeof filenameFor !== "function") return [];
-  } catch {
+  } catch (e) {
+    swallow(e, "site-scanner.ts:actually");
     return [];
   }
 
@@ -1260,14 +1270,16 @@ export function extractWebpackChunkUrls(js: string, baseUrl: string): string[] {
     let filename: unknown;
     try {
       filename = filenameFor(id);
-    } catch {
+    } catch (e) {
+      swallow(e, "site-scanner.ts:actually");
       continue;
     }
     if (typeof filename !== "string" || filename.length === 0) continue;
     try {
       const ref = /^https?:\/\//.test(filename) ? filename : publicPath + filename;
       out.add(new URL(ref, baseUrl).toString());
-    } catch {
+    } catch (e) {
+      swallow(e, "site-scanner.ts:actually");
       // Malformed reference — skip.
     }
   }
@@ -1306,7 +1318,8 @@ export async function fetchBundlesBfs(
             signal: AbortSignal.timeout(Math.max(500, remaining)),
           });
           return r.ok ? await r.text() : "";
-        } catch {
+        } catch (e) {
+          swallow(e, "site-scanner.ts:drain");
           return "";
         }
       });
@@ -1414,7 +1427,8 @@ export async function scanWithBundles(
     if (!res.ok) return null;
     const body = await readBodyWithCap(res, MAX_BODY_BYTES);
     html = body.text;
-  } catch {
+  } catch (e) {
+    swallow(e, "site-scanner.ts:scanWithBundles");
     return null;
   }
 
@@ -1516,7 +1530,8 @@ export async function scanWithBundles(
         }
       }
       return found;
-    } catch {
+    } catch (e) {
+      swallow(e, "site-scanner.ts:tryUrl");
       apiCalls.push({ url: apiUrl, ok: false, addressesFound: 0 });
       return -1;
     }
@@ -1623,7 +1638,8 @@ export async function scanUrl(
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch {
+  } catch (e) {
+    swallow(e, "site-scanner.ts:scanUrl");
     return null;
   }
 
@@ -1632,7 +1648,8 @@ export async function scanUrl(
   let html: string;
   try {
     html = await res.text();
-  } catch {
+  } catch (e) {
+    swallow(e, "site-scanner.ts:scanUrl");
     return null;
   }
 

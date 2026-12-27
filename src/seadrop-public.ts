@@ -12,6 +12,7 @@
 
 import { Contract, Interface, JsonRpcProvider } from "ethers";
 import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
+import { swallow } from "./swallow";
 
 export const SEADROP_ADDRESS = "0x00005EA00Ac477B1030CE78506496e8C2dE24bf5";
 
@@ -156,7 +157,8 @@ export async function fetchPublicDrop(
       timeoutMs,
       "read the public drop"
     );
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-public.ts:fetchPublicDrop");
     // Convenience wrapper: null here means "no drop OR the read failed". Use
     // buildLocalMintPlanAttempt when the difference matters — it reports which.
     return null;
@@ -214,7 +216,8 @@ async function readFeeRecipient(
 function destroyProvider(provider: JsonRpcProvider): void {
   try {
     provider.destroy();
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-public.ts:destroyProvider");
     // Already destroyed.
   }
 }
@@ -259,7 +262,8 @@ export async function getMintMechanisms(
       timeoutMs,
       "read the mint mechanisms"
     );
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-public.ts:getMintMechanisms");
     // Best-effort means best-effort: a provider failure is not evidence about
     // the drop, and throwing here would abort the wizard that asked the
     // question. The caller only uses this to explain a refusal.
@@ -278,14 +282,16 @@ async function readMintMechanisms(
   let tokenGated: string[] = [];
   try {
     signers = Array.from(await seadrop.getSigners(nftContract) as string[]);
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-public.ts:readMintMechanisms");
     /* not supported on this SeaDrop variant */
   }
   try {
     tokenGated = Array.from(
       await seadrop.getTokenGatedAllowedTokens(nftContract) as string[]
     );
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-public.ts:readMintMechanisms");
     /* not supported on this SeaDrop variant */
   }
   return { signers, tokenGated };
@@ -383,7 +389,8 @@ export async function buildLocalMintPlanAttempt(
 function safeHost(url: string): string {
   try {
     return new URL(url).host;
-  } catch {
+  } catch (e) {
+    swallow(e, "seadrop-public.ts:safeHost");
     return "the endpoint";
   }
 }

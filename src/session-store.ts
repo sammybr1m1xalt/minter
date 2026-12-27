@@ -4,6 +4,7 @@
 // modules is how they drift apart.
 
 import path from "path";
+import { swallow } from "./swallow";
 
 let cachedDir: string | null = null;
 
@@ -26,14 +27,14 @@ export function sessionDir(): string {
     const d = path.resolve(explicit);
     try {
       require("fs").mkdirSync(d, { recursive: true, mode: 0o700 });
-    } catch {}
+    } catch (e) { swallow(e, "session-store.ts:sessionDir");}
     cachedDir = d;
     return cachedDir;
   }
   const d = path.join(path.resolve(__dirname, ".."), ".minter-session");
   try {
     require("fs").mkdirSync(d, { recursive: true, mode: 0o700 });
-  } catch {}
+  } catch (e) { swallow(e, "session-store.ts:sessionDir");}
   cachedDir = d;
   return cachedDir;
 }

@@ -6,6 +6,7 @@
 import chalk from "chalk";
 import { Interface, JsonRpcProvider } from "ethers";
 import { withDeadlineOrThrow } from "./deadline";
+import { swallow } from "./swallow";
 
 const SUPPLY_IFACE = new Interface(["function totalSupply() view returns (uint256)"]);
 
@@ -38,12 +39,14 @@ export async function readMintedSupply(
       );
       const [value] = SUPPLY_IFACE.decodeFunctionResult("totalSupply()", raw);
       return value as bigint;
-    } catch {
+    } catch (e) {
+      swallow(e, "supply-position.ts:readMintedSupply");
       // Try the next endpoint.
     } finally {
       try {
         provider.destroy();
-      } catch {
+      } catch (e) {
+        swallow(e, "supply-position.ts:readMintedSupply");
         // Already destroyed.
       }
     }

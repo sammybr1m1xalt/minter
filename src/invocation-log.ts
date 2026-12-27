@@ -13,21 +13,44 @@
 import * as fs from "fs";
 import * as path from "path";
 import { redactArgv } from "./logger";
+import { swallow } from "./swallow";
 
-function logPath(): string {
+function logDir(): string {
   const moduleDir = __dirname;
   const repoRoot = moduleDir.endsWith("dist") ? path.dirname(moduleDir) : moduleDir;
-  return path.resolve(repoRoot, ".minter-logs", "invocations.log");
+  return path.resolve(repoRoot, ".minter-logs");
+}
+
+function logPath(): string {
+  return path.join(logDir(), "invocations.log");
+}
+
+let dirReady = false;
+
+/**
+ * Create the log directory once.
+ *
+ * appendFileSync does not create missing directories, so on a fresh clone every
+ * invocation line failed with ENOENT and was swallowed — the whole invocation
+ * history, and `--logger` with it, silently did not exist. Found by asking the
+ * new `--debug` dump which errors were being swallowed.
+ */
+function ensureLogDir(): void {
+  if (dirReady) return;
+  fs.mkdirSync(logDir(), { recursive: true, mode: 0o700 });
+  dirReady = true;
 }
 
 /** Append one line. Never throws: a diagnostic must not stop a run. */
 export function appendInvocation(line: string): void {
   try {
+    ensureLogDir();
     fs.appendFileSync(logPath(), `${new Date().toISOString()}  ${line}\n`, {
       encoding: "utf8",
       mode: 0o600,
     });
-  } catch {
+  } catch (e) {
+    swallow(e, "invocation-log.ts:appendInvocation");
     // No log directory, read-only disk — the run must still proceed.
   }
 }

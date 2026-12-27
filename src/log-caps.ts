@@ -22,6 +22,7 @@
 // end of the fallback list, not deleted. Unusable windows are still reported
 // honestly as UNKNOWN rather than as an empty chain.
 
+import { swallow } from "./swallow";
 export interface LogCap {
   url: string;
   /** Blocks per page this endpoint accepted; 0 means unusable for unaddressed logs. */
@@ -57,7 +58,7 @@ export interface LogCapOptions {
 }
 
 function hostOf(url: string): string {
-  try { return new URL(url).host; } catch { return "invalid-url"; }
+  try { return new URL(url).host; } catch (e) { swallow(e, "log-caps.ts:hostOf"); return "invalid-url"; }
 }
 
 /** Extract an RPC's advertised maximum block range from an error message. */
@@ -126,7 +127,7 @@ export async function planLogPages(opts: LogCapOptions): Promise<LogCapPlan> {
       try {
         const n = await opts.blockNumber(url);
         if (Number.isInteger(n) && n > 0) ownHead = n;
-      } catch { /* fall back to shared head */ }
+      } catch (e) { swallow(e, "log-caps.ts:planLogPages"); /* fall back to shared head */ }
     }
     const ownTo = ownHead != null ? Math.min(to, ownHead) : to;
     const smallFrom = Math.max(0, ownTo - smallSpan + 1);
@@ -191,7 +192,7 @@ export async function planLogPages(opts: LogCapOptions): Promise<LogCapPlan> {
     try {
       const again = await opts.call(r.url, r.witnessFrom, r.witnessTo, opts.witnessTopics);
       if (again.length > 0) { r.witness = again.length; return; }
-    } catch { /* keep demotion */ }
+    } catch (e) { swallow(e, "log-caps.ts:planLogPages"); /* keep demotion */ }
     r.demoted = true;
   }));
 

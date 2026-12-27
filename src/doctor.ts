@@ -31,6 +31,7 @@ import { loadEnvKeys } from "./wizard";
 import { walletFileState } from "./wallet-file";
 import { historyIsReliable } from "./historical";
 import { JsonRpcProvider } from "ethers";
+import { swallow } from "./swallow";
 
 type Level = "ok" | "warn" | "fail" | "info";
 
@@ -58,7 +59,8 @@ const ICON: Record<Level, string> = {
 function hostOf(url: string): string {
   try {
     return new URL(url).host;
-  } catch {
+  } catch (e) {
+    swallow(e, "doctor.ts:hostOf");
     // A URL that does not parse may be a bare credential; echo none of it.
     return "••••••••";
   }
@@ -105,7 +107,8 @@ async function probeRpc(url: string, timeoutMs: number): Promise<RpcProbe> {
     let json: any;
     try {
       json = JSON.parse(text);
-    } catch {
+    } catch (e) {
+      swallow(e, "doctor.ts:probeRpc");
       return {
         url,
         latencyMs,

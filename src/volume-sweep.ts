@@ -19,6 +19,7 @@ import { resolveRpcsForChain } from "./rpc-resolver";
 import { scanTokenChain } from "./token-hot";
 import { getValidApiKey } from "./opensea-key";
 import { buildOnchainSweepRow } from "./onchain-sweep";
+import { swallow } from "./swallow";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 const WINDOW_SECONDS: Record<string, number> = {
@@ -182,7 +183,8 @@ async function getJson(path: string, apiKey: string, timeoutMs = 8_000): Promise
     });
     if (!res.ok) return null;
     return await res.json();
-  } catch {
+  } catch (e) {
+    swallow(e, "volume-sweep.ts:getJson");
     return null;
   }
 }

@@ -17,6 +17,7 @@ import { ethCall, parseDecimal, readTokenMeta, type LpCreateArgs } from "./lp-cr
 import { runGasFundedV2Supply } from "./lp-fund";
 import { rpcCall } from "./token-hot";
 import { SELECTORS, type DexDeployment } from "./lp-dexes";
+import { swallow } from "./swallow";
 
 const FACTORY = new Interface([
   "function getPair(address,address) view returns (address)",
@@ -87,7 +88,7 @@ export async function runLpSupplyCli(ctx: SupplyCtx): Promise<number> {
     try {
       const raw = await ethCall(readUrl, dex.factory, FACTORY.encodeFunctionData("feeAmountTickSpacing", [feePips]));
       tickSpacing = Number(FACTORY.decodeFunctionResult("feeAmountTickSpacing", raw)[0]);
-    } catch {}
+    } catch (e) { swallow(e, "lp-supply.ts:v");}
     if (tickSpacing <= 0) {
       console.error(chalk.red(`\n❌ Fee ${opts.feePct}% (${feePips} pips) is not enabled on ${dex.factory}.\n`));
       return 2;
@@ -296,7 +297,7 @@ export async function runLpSupplyCli(ctx: SupplyCtx): Promise<number> {
       try {
         const raw = await ethCall(readUrl, tokenAddr, ERC20.encodeFunctionData("allowance", [signer.address, spender]));
         allowance = BigInt(ERC20.decodeFunctionResult("allowance", raw)[0]);
-      } catch {}
+      } catch (e) { swallow(e, "lp-supply.ts:factory");}
       if (allowance >= amount) continue;
       const step = await sendLpStep(sendCtx, `approve ${label}`, tokenAddr,
         ERC20.encodeFunctionData("approve", [spender, amount]));

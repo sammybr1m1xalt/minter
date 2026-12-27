@@ -17,6 +17,7 @@
 import { Interface } from "ethers";
 import { dexesForChain } from "./lp-dexes";
 import { rpcCall } from "./token-hot";
+import { swallow } from "./swallow";
 
 const rpc = (url: string, method: string, params: unknown[]) =>
   rpcCall<any>(url, method, params, CALL_TIMEOUT_MS);
@@ -86,7 +87,7 @@ async function call<T>(
     try {
       const raw = await rpc(url, "eth_call", [{ to, data }, "latest"]);
       if (typeof raw === "string" && raw !== "0x") return decode(raw);
-    } catch { /* next endpoint */ }
+    } catch (e) { swallow(e, "pool-discover.ts:call"); /* next endpoint */ }
   }
   return null;
 }

@@ -28,6 +28,7 @@
 import chalk from "chalk";
 import * as fs from "fs";
 import * as path from "path";
+import { swallow } from "./swallow";
 
 // Resolved from this module's own location, so the pool lands inside the
 // project regardless of the caller's cwd — dist/index.js can be invoked from
@@ -44,7 +45,7 @@ const KEY_CACHE_DIR = (() => {
   // Project-local by default. .gitignore already excludes .minter-cache/, and
   // keeping it beside the code makes it obvious where the plaintext keys live.
   const d = path.join(PACKAGE_ROOT, ".minter-cache");
-  try { fs.mkdirSync(d, { recursive: true, mode: 0o700 }); } catch {}
+  try { fs.mkdirSync(d, { recursive: true, mode: 0o700 }); } catch (e) { swallow(e, "opensea-key.ts:KEY_CACHE_DIR");}
   return d;
 })();
 
@@ -159,7 +160,8 @@ interface QuotaState {
 function readQuota(): QuotaState {
   try {
     return JSON.parse(fs.readFileSync(QUOTA_FILE, "utf-8")) as QuotaState;
-  } catch {
+  } catch (e) {
+    swallow(e, "opensea-key.ts:readQuota");
     return {
       rate_limited_today: false,
       last_429_at: 0,
@@ -172,7 +174,7 @@ function readQuota(): QuotaState {
 function writeQuota(state: QuotaState): void {
   try {
     fs.writeFileSync(QUOTA_FILE, JSON.stringify(state, null, 2), { encoding: "utf-8", mode: 0o600 });
-  } catch {}
+  } catch (e) { swallow(e, "opensea-key.ts:writeQuota");}
 }
 
 /**
@@ -247,7 +249,7 @@ function migrateLegacyPool(): void {
     if (!Array.isArray(pool) || pool.length === 0) return;
     fs.writeFileSync(KEY_POOL_FILE, JSON.stringify(pool, null, 2), { encoding: "utf-8", mode: 0o600 });
     console.log(chalk.gray(`  OpenSea: imported ${pool.length} key(s) from ${LEGACY_POOL_FILE}`));
-  } catch {}
+  } catch (e) { swallow(e, "opensea-key.ts:migrateLegacyPool");}
 }
 
 export function loadKeyPool(): KeyPoolEntry[] {
@@ -258,7 +260,8 @@ export function loadKeyPool(): KeyPoolEntry[] {
     const pool = JSON.parse(raw) as KeyPoolEntry[];
     // Auto-prune stale keys on every load — expired or older than 7 days
     poolCache = pruneStaleKeys(pool);
-  } catch {
+  } catch (e) {
+    swallow(e, "opensea-key.ts:loadKeyPool");
     poolCache = [];
   }
   // Return a copy: callers push/filter/mutate freely without corrupting the cache.
@@ -273,7 +276,7 @@ export function saveKeyPool(pool: KeyPoolEntry[]): void {
   // mint; the in-memory copy still serves this run.
   try {
     fs.writeFileSync(KEY_POOL_FILE, JSON.stringify(pool, null, 2), { encoding: "utf-8", mode: 0o600 });
-  } catch {}
+  } catch (e) { swallow(e, "opensea-key.ts:saveKeyPool");}
 }
 
 // ── Probe a single key ────────────────────────────────────────────────────
@@ -670,7 +673,7 @@ export function syncEnvKey(apiKey: string): void {
 
   const envPath = path.join(PACKAGE_ROOT, ".env");
   let text = "";
-  try { text = fs.readFileSync(envPath, "utf-8"); } catch {}
+  try { text = fs.readFileSync(envPath, "utf-8"); } catch (e) { swallow(e, "opensea-key.ts:syncEnvKey");}
 
   // Compare against the FILE, not process.env — the shell may export a
   // different value, and the point is to keep the file itself current.
@@ -686,7 +689,7 @@ export function syncEnvKey(apiKey: string): void {
     fs.writeFileSync(envPath, next, { encoding: "utf-8", mode: 0o600 });
     process.env.OPENSEA_API_KEY = apiKey;
     console.log(chalk.gray("  OpenSea: wrote the active key back to .env (OPENSEA_API_KEY)."));
-  } catch {}
+  } catch (e) { swallow(e, "opensea-key.ts:syncEnvKey");}
 }
 
 // ── Mint fresh keys (shared by the refresh and the empty-pool path) ───────
@@ -771,7 +774,8 @@ const mintFreeKey = async (
       name: body.name || "agent_free",
       expires_at: body.expires_at || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     };
-  } catch {
+  } catch (e) {
+    swallow(e, "opensea-key.ts:body");
     return null;
   }
 };

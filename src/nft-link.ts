@@ -16,6 +16,7 @@ export interface LinkTarget {
 // target-resolver.ts; a second copy here had already drifted (it knew "matic"
 // and "arbitrum" as raw strings, not as the keys src/chains.ts uses).
 import { chainSlug } from "./target-resolver";
+import { swallow } from "./swallow";
 
 function normalizeChain(segment: string): string {
   const key = segment.trim();
@@ -67,7 +68,8 @@ function parseUrl(raw: string): LinkTarget {
       .split("/")
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
-  } catch {
+  } catch (e) {
+    swallow(e, "nft-link.ts:parseUrl");
     throw new Error(`Could not parse "${raw}" as a URL`);
   }
 

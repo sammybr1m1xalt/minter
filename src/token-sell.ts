@@ -21,6 +21,7 @@ import { autoGasBounded } from "./auto-gas";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { simulateTx } from "./simulate";
 import { assertQuoteSafety, fetchSwapQuote } from "./token-buy";
+import { swallow } from "./swallow";
 
 const ERC20_IFACE = new Interface([
   "function allowance(address owner, address spender) view returns (uint256)",
@@ -65,7 +66,8 @@ export async function readReceivedTokenAmount(
       found = true;
     }
     return found ? total : null;
-  } catch {
+  } catch (e) {
+    swallow(e, "token-sell.ts:readReceivedTokenAmount");
     return null;
   }
 }
@@ -177,7 +179,7 @@ export async function executeTokenAutoSell(opts: AutoSellOptions): Promise<numbe
     data: ERC20_IFACE.encodeFunctionData("allowance", [signer.address, exit.q.to]),
   });
   let allowance = 0n;
-  try { allowance = BigInt(ERC20_IFACE.decodeFunctionResult("allowance", allowRaw)[0]); } catch {}
+  try { allowance = BigInt(ERC20_IFACE.decodeFunctionResult("allowance", allowRaw)[0]); } catch (e) { swallow(e, "token-sell.ts:getExitQuote");}
   if (allowance < received) {
     console.log(chalk.gray(`  Approving ${received} base units for router ${exit.q.to}…`));
     try {

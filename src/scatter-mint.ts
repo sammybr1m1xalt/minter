@@ -42,6 +42,7 @@ import {
   ScatterListPayment,
 } from "./scatter";
 import type { GasMode } from "./sell-after-mint";
+import { swallow } from "./swallow";
 
 /** How many of the fastest endpoints to fire at before escalating to the rest. */
 const BLAST_FIRST_WAVE = 2;
@@ -84,13 +85,15 @@ export async function readScatterProgress(
   try {
     const n = await contract.minted(minter, root);
     walletMinted = Number(n);
-  } catch {
+  } catch (e) {
+    swallow(e, "scatter-mint.ts:readScatterProgress");
     /* this contract version does not expose it */
   }
   try {
     const n = await contract.listSupply(root);
     listMinted = Number(n);
-  } catch {
+  } catch (e) {
+    swallow(e, "scatter-mint.ts:readScatterProgress");
     /* this contract version does not expose it */
   }
   return { walletMinted, listMinted };
@@ -508,7 +511,8 @@ export async function executeScatterMint(args: ScatterExecArgs): Promise<Scatter
   } finally {
     try {
       provider.destroy();
-    } catch {
+    } catch (e) {
+      swallow(e, "scatter-mint.ts:executeScatterMint");
       // Already destroyed.
     }
   }
@@ -672,7 +676,7 @@ export async function runScatterBranchCli(
         provider,
       });
     } finally {
-      try { provider.destroy(); } catch { /* already destroyed */ }
+      try { provider.destroy(); } catch (e) { swallow(e, "scatter-mint.ts:altEnv"); /* already destroyed */ }
     }
     if (!planned.plan) {
       console.log(chalk.yellow(`  ✗ ${planned.reason}`));

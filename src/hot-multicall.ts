@@ -15,6 +15,7 @@
 import { Interface } from "ethers";
 import { deriveHotLimit, type HotLimit, type HotLimitReads } from "./hot-limits";
 import { SEADROP_ADDRESS } from "./seadrop-public";
+import { swallow } from "./swallow";
 
 export const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
 
@@ -86,7 +87,8 @@ const num = (v: unknown): number | null => {
     const raw = Array.isArray(v) ? v[0] : v;
     const n = Number(raw);
     return Number.isSafeInteger(n) && n >= 0 ? n : null;
-  } catch {
+  } catch (e) {
+    swallow(e, "hot-multicall.ts:num");
     return null;
   }
 };
@@ -115,7 +117,8 @@ async function post(url: string, payload: unknown, timeoutMs: number): Promise<A
     const head = body.find((r: any) => r.id === 2);
     if (!call?.result || typeof call.result !== "string") return null;
     return { url, raw: call.result, block: hexNum(head?.result) };
-  } catch {
+  } catch (e) {
+    swallow(e, "hot-multicall.ts:post");
     return null;
   }
 }
@@ -128,7 +131,8 @@ function decode(raw: string, specs: CallSpec[]): Record<string, any> {
     try {
       if (!out[i]?.success || typeof out[i].returnData !== "string") return;
       reads[spec.key] = spec.iface.decodeFunctionResult(spec.fn, out[i].returnData);
-    } catch {
+    } catch (e) {
+      swallow(e, "hot-multicall.ts:decode");
       // allowFailure means one missing getter must not lose the other reads.
     }
   });

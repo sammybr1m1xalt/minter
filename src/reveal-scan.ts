@@ -29,6 +29,7 @@
 
 import { Interface, JsonRpcProvider } from "ethers";
 import { collectDeepPointers, extractUris, type DeepPointers } from "./reveal-deep";
+import { swallow } from "./swallow";
 
 const META_IFACE = new Interface([
   "function baseURI() view returns (string)",
@@ -102,7 +103,8 @@ async function callString(
     const raw = await (provider as any).call({ to, data });
     const [value] = META_IFACE.decodeFunctionResult(sig, raw);
     return value as string;
-  } catch {
+  } catch (e) {
+    swallow(e, "reveal-scan.ts:callString");
     return null;
   }
 }
@@ -151,7 +153,8 @@ export async function inspectPublicCid(
         if (!r.ok) {
           try {
             await r.body?.cancel();
-          } catch {
+          } catch (e) {
+            swallow(e, "reveal-scan.ts:inspectPublicCid");
             // Ignore.
           }
           continue;
@@ -175,7 +178,8 @@ export async function inspectPublicCid(
           } finally {
             try {
               await reader.cancel();
-            } catch {
+            } catch (e) {
+              swallow(e, "reveal-scan.ts:inspectPublicCid");
               // Already closed.
             }
           }
@@ -208,11 +212,13 @@ export async function inspectPublicCid(
         try {
           const j = JSON.parse(text);
           note = `${typeof j?.name === "string" ? `json name="${j.name.slice(0, 60)}"` : "json"} via ${gateway}`;
-        } catch {
+        } catch (e) {
+          swallow(e, "reveal-scan.ts:inspectPublicCid");
           note = `${text.slice(0, 60)} via ${gateway}`;
         }
         return { cid, kind: "file", fileCount: 1, gateway, sample: [text.slice(0, 120)], note, url };
-      } catch {
+      } catch (e) {
+        swallow(e, "reveal-scan.ts:inspectPublicCid");
         // Try the next suffix / gateway.
       }
     }
@@ -290,7 +296,8 @@ export async function scanReveal(opts: RevealScanOptions): Promise<RevealScanRes
       await p.getBlockNumber();
       provider = p;
       break;
-    } catch {
+    } catch (e) {
+      swallow(e, "reveal-scan.ts:scanReveal");
       // Next endpoint.
     }
   }
@@ -408,7 +415,8 @@ export async function scanReveal(opts: RevealScanOptions): Promise<RevealScanRes
             });
           }
         }
-      } catch {
+      } catch (e) {
+        swallow(e, "reveal-scan.ts:alreadyStated");
         // A log sweep is best-effort; some endpoints refuse ranged getLogs.
       }
     }
@@ -482,7 +490,8 @@ export async function scanReveal(opts: RevealScanOptions): Promise<RevealScanRes
   } finally {
     try {
       provider.destroy();
-    } catch {
+    } catch (e) {
+      swallow(e, "reveal-scan.ts:alreadyStated");
       // Already destroyed.
     }
   }

@@ -15,6 +15,7 @@
 import { AbiCoder, Interface, keccak256, ZeroAddress } from "ethers";
 import { rpcCall } from "./token-hot";
 import { SELECTORS, type DexDeployment } from "./lp-dexes";
+import { swallow } from "./swallow";
 
 const coder = AbiCoder.defaultAbiCoder();
 const CALL_TIMEOUT_MS = Math.min(10_000, Math.max(3000, Number(process.env.RPC_TIMEOUT_MS || 8_000)));
@@ -150,7 +151,7 @@ async function ethCall(url: string, to: string, data: string, value?: bigint): P
     const tx: Record<string, string> = { to, data };
     if (value && value > 0n) tx.value = "0x" + value.toString(16);
     return await rpcCall<string>(url, "eth_call", [tx, "latest"], CALL_TIMEOUT_MS);
-  } catch { return null; }
+  } catch (e) { swallow(e, "lp-v4.ts:ethCall"); return null; }
 }
 function hasCode(code: string | null, selector: string): boolean {
   return typeof code === "string" && code.length > 2 && code.toLowerCase().includes(selector.slice(2));
@@ -234,7 +235,7 @@ export async function readClPool(
       tick: Number(slot[1]), lpFee: Number(slot[3]),
       liquidity: BigInt(liqRaw), source,
     };
-  } catch { return null; }
+  } catch (e) { swallow(e, "lp-v4.ts:readClPool"); return null; }
 }
 
 /** Bounded, address-scoped log reader for CL pool creation events.
@@ -258,7 +259,7 @@ async function readBoundedLogs(
           toBlock: `0x${end.toString(16)}`, topics: [topic],
         }], CALL_TIMEOUT_MS);
         break;
-      } catch { /* next endpoint */ }
+      } catch (e) { swallow(e, "lp-v4.ts:readBoundedLogs"); /* next endpoint */ }
     }
     if (!logs) { failed++; continue; }
     out.push(...logs);
@@ -286,7 +287,7 @@ export async function discoverClPools(
     try {
       const a = FLAP_CL_IFACE.decodeEventLog("FlapTokenCLPoolCreated", l.data, l.topics.slice(1));
       if (a.token.toLowerCase() === target) poolIds.push({ id: a.poolId.toLowerCase(), source: "flap-cl-migration" });
-    } catch {}
+    } catch (e) { swallow(e, "lp-v4.ts:discoverClPools");}
   }
 
   const init = await readBoundedLogs(urls, dex.factory, PM.getEvent("Initialize")!.topicHash, head, scanBlocks);
@@ -300,7 +301,7 @@ export async function discoverClPools(
       const c0 = l.topics[2] ? "0x" + l.topics[2].slice(-40).toLowerCase() : "";
       const c1 = l.topics[3] ? "0x" + l.topics[3].slice(-40).toLowerCase() : "";
       if (c0 === target || c1 === target) poolIds.push({ id, source: "cl-manager-initialize" });
-    } catch {}
+    } catch (e) { swallow(e, "lp-v4.ts:discoverClPools");}
   }
 
   const seen = new Set<string>();

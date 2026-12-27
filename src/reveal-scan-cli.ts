@@ -13,6 +13,7 @@ import { fetchBestListing, fetchCollectionListings, printListingLine, formatRari
 import { resolveContractToSlug } from "./slug-resolver";
 import { resolveChain, chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
+import { swallow } from "./swallow";
 
 function parseArgs(args: string[]): {
   contract: string | null;
@@ -159,7 +160,8 @@ async function probeOpenseaToken(
     let body: any = null;
     try {
       body = JSON.parse(text);
-    } catch {
+    } catch (e) {
+      swallow(e, "reveal-scan-cli.ts:probeOpenseaToken");
       out.error = `HTTP ${r.status}, non-JSON body (${text.slice(0, 80)})`;
       return out;
     }
@@ -193,7 +195,8 @@ async function readTokenUriJson(uri: string | null, timeoutMs = 15_000): Promise
       const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: "follow" });
       if (!r.ok) continue;
       return JSON.parse(await r.text());
-    } catch {
+    } catch (e) {
+      swallow(e, "reveal-scan-cli.ts:readTokenUriJson");
       // Next gateway.
     }
   }
@@ -279,7 +282,8 @@ export async function fetchListingPrices(
       for (const id of ids) if (!byToken.has(id)) byToken.set(id, emptyListing(id, "not listed"));
       return { byToken, source: "collection" };
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "reveal-scan-cli.ts:fetchListingPrices");
     // A refused collection read is not evidence that nothing is listed.
   }
   await Promise.all(

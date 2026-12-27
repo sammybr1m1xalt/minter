@@ -19,6 +19,7 @@ import { VERIFIED_DEXES, SELECTORS, type DexDeployment } from "./lp-dexes";
 import { mcAggregate, hexNum, type CallSpec } from "./lp-multicall";
 import { rpcCall } from "./token-hot";
 import { WRAPPED_NATIVE_TOKENS } from "./site-scanner";
+import { swallow } from "./swallow";
 
 const ZERO = "0x" + "0".repeat(40);
 const CHUNK_BLOCKS = 2000;
@@ -151,7 +152,8 @@ async function probeFactoryLogs(
   let head: number;
   try {
     head = hexNum(await rpcCall<string>(urls[0], "eth_blockNumber", [], CALL_TIMEOUT_MS)) ?? -1;
-  } catch {
+  } catch (e) {
+    swallow(e, "lp-find.ts:probeFactoryLogs");
     return { found, partial: true, scannedBlocks: 0, detail: "eth_blockNumber unreadable — creation logs skipped" };
   }
   if (head < 0) return { found, partial: true, scannedBlocks: 0, detail: "eth_blockNumber unreadable" };
@@ -187,7 +189,7 @@ async function probeFactoryLogs(
           const j: any = await res.json();
           if (Array.isArray(j)) { replies = j; break; }
         }
-      } catch {}
+      } catch (e) { swallow(e, "lp-find.ts:probeFactoryLogs");}
     }
     if (!replies) { failed++; continue; }
     scanned += end - start + 1;
@@ -212,7 +214,7 @@ async function probeFactoryLogs(
             address: addr, version: dep.version as "v2" | "v3", dex: dep.dex, feePips,
             sources: ["factory-log"], depthScore: null,
           });
-        } catch {}
+        } catch (e) { swallow(e, "lp-find.ts:probeFactoryLogs");}
       }
     }
   }
@@ -245,9 +247,9 @@ async function rankByDepth(
     const r = agg.reads[`${c.address}:reserves`];
     const l = agg.reads[`${c.address}:liquidity`];
     if (c.version === "v2" && r) {
-      try { c.depthScore = Number(BigInt(r[0]) * BigInt(r[1])); } catch {}
+      try { c.depthScore = Number(BigInt(r[0]) * BigInt(r[1])); } catch (e) { swallow(e, "lp-find.ts:rankByDepth");}
     } else if (l) {
-      try { c.depthScore = Number(BigInt(l[0])); } catch {}
+      try { c.depthScore = Number(BigInt(l[0])); } catch (e) { swallow(e, "lp-find.ts:rankByDepth");}
     }
   }
   return agg.coverage;

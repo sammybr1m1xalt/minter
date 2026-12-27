@@ -5,6 +5,7 @@
 // name the ids, and ownership is re-confirmed on-chain before anything is
 // offered for sale.
 
+import { swallow } from "./swallow";
 import {
   AbiCoder,
   Contract,
@@ -356,7 +357,8 @@ export function extractMintedTokenIds(
       if (topicToAddress(topics[2]) !== wanted) continue;
       try {
         push(BigInt(log.data).toString());
-      } catch {
+      } catch (e) {
+        swallow(e, "sell-after-mint.ts:logAddr");
         // Malformed data — skip the log rather than abort the whole receipt.
       }
     } else if (topic === ERC1155_TRANSFER_SINGLE) {
@@ -366,7 +368,8 @@ export function extractMintedTokenIds(
       try {
         const [tokenId] = abiCoder.decode(["uint256", "uint256"], log.data);
         push(tokenId.toString());
-      } catch {
+      } catch (e) {
+        swallow(e, "sell-after-mint.ts:logAddr");
         // skip
       }
     } else if (topic === ERC1155_TRANSFER_BATCH) {
@@ -376,7 +379,8 @@ export function extractMintedTokenIds(
       try {
         const [tokenIds] = abiCoder.decode(["uint256[]", "uint256[]"], log.data);
         for (const t of tokenIds) push(t.toString());
-      } catch {
+      } catch (e) {
+        swallow(e, "sell-after-mint.ts:logAddr");
         // skip
       }
     }
@@ -528,7 +532,8 @@ export function chooseOffer(
     if (net == null) continue;
     try {
       assertSaleProfitable(net, costWei, symbol);
-    } catch {
+    } catch (e) {
+      swallow(e, "sell-after-mint.ts:chooseOffer");
       continue;
     }
     return { offer, netWei: net };
@@ -612,7 +617,8 @@ export async function liveGasQuote(
     return quote
       ? { maxFeePerGas: quote.maxFeePerGas, maxPriorityFeePerGas: quote.maxPriorityFeePerGas }
       : null;
-  } catch {
+  } catch (e) {
+    swallow(e, "sell-after-mint.ts:liveGasQuote");
     return null;
   }
 }
@@ -790,7 +796,8 @@ export async function executeSellAfterMint(
         if (owner.toLowerCase() === wallet.address.toLowerCase()) {
           result.heldTokenIds.push(id);
         }
-      } catch {
+      } catch (e) {
+        swallow(e, "sell-after-mint.ts:executeSellAfterMint");
         // Not held (or not ERC721) — skip it.
       }
     }

@@ -29,6 +29,7 @@ import {
 } from "./lp-dexes";
 import { runLpV4Cli } from "./lp-v4-cli";
 import { runLpSupplyCli } from "./lp-supply";
+import { swallow } from "./swallow";
 
 const FACTORY = new Interface([
   "function factory() view returns (address)",
@@ -274,18 +275,18 @@ export async function readTokenMeta(url: string, addr: string) {
     const s = await ethCall(url, addr, ERC20.encodeFunctionData("symbol"));
     const d = ERC20.decodeFunctionResult("symbol", s)[0];
     if (typeof d === "string" && d.trim()) symbol = d.trim().slice(0, 16);
-  } catch {}
+  } catch (e) { swallow(e, "lp-create.ts:readTokenMeta");}
   try {
     const raw = await ethCall(url, addr, ERC20.encodeFunctionData("decimals"));
     decimals = Number(ERC20.decodeFunctionResult("decimals", raw)[0]);
-  } catch { throw new Error(`could not read decimals() for ${addr} — refusing to guess`); }
+  } catch (e) { swallow(e, "lp-create.ts:readTokenMeta"); throw new Error(`could not read decimals() for ${addr} — refusing to guess`); }
   try {
     const raw = await ethCall(url, addr, ERC20.encodeFunctionData("owner"));
     const o = String(ERC20.decodeFunctionResult("owner", raw)[0]).toLowerCase();
     if (o !== ZERO) owner = o;
-  } catch {}
+  } catch (e) { swallow(e, "lp-create.ts:readTokenMeta");}
   let code = "0x";
-  try { code = await rpcCall<string>(url, "eth_getCode", [addr, "latest"], CALL_TIMEOUT_MS); } catch {}
+  try { code = await rpcCall<string>(url, "eth_getCode", [addr, "latest"], CALL_TIMEOUT_MS); } catch (e) { swallow(e, "lp-create.ts:readTokenMeta");}
   const flags: string[] = [];
   if (owner) flags.push("notice:owner-privileges");
   const lower = code.toLowerCase();
@@ -418,7 +419,7 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
       const raw = await ethCall(readUrl, dex.factory,
         FACTORY.encodeFunctionData("feeAmountTickSpacing", [feePips]));
       tickSpacing = Number(FACTORY.decodeFunctionResult("feeAmountTickSpacing", raw)[0]);
-    } catch { tickSpacing = 0; }
+    } catch (e) { swallow(e, "lp-create.ts:v"); tickSpacing = 0; }
     if (!tickSpacing || tickSpacing <= 0) {
       const enabled: Record<number, number> = {};
       for (const f of STANDARD_TIERS) {
@@ -426,7 +427,7 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
           const r = await ethCall(readUrl, dex.factory, FACTORY.encodeFunctionData("feeAmountTickSpacing", [f]));
           const ts = Number(FACTORY.decodeFunctionResult("feeAmountTickSpacing", r)[0]);
           if (ts > 0) enabled[f / 10_000] = ts;
-        } catch {}
+        } catch (e) { swallow(e, "lp-create.ts:v");}
       }
       console.error(chalk.red(
         `\n❌ Fee ${opts.feePct}% (${feePips} pips) is NOT enabled on factory ${dex.factory}. ` +
@@ -486,7 +487,8 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
       console.log(chalk.yellow(`\n  Pool already exists: ${existing}. Use --lp-inspect instead of creating another.\n`));
       return 1;
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "lp-create.ts:pairToken");
     console.log(chalk.yellow("  ⚠ Could not read existing-pool getter — continuing with create simulation only."));
   }
 
@@ -625,7 +627,7 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
     try {
       const raw = await ethCall(readUrl, tokenAddr, ERC20.encodeFunctionData("allowance", [signer.address, spender]));
       allowance = BigInt(ERC20.decodeFunctionResult("allowance", raw)[0]);
-    } catch {}
+    } catch (e) { swallow(e, "lp-create.ts:pairToken");}
     if (allowance >= amount) continue;
     const step = await sendStep(ctx, `approve ${label}`, tokenAddr,
       ERC20.encodeFunctionData("approve", [spender, amount]));

@@ -9,6 +9,7 @@ import { ChainProfile } from "./chains";
 import { askChoice, askNumber, askYesNo } from "./prompt";
 import { formatLocalTime } from "./time-format";
 import { SIGNED_GAS_FLOOR } from "./auto-gas";
+import { swallow } from "./swallow";
 import {
   executeSellAfterMint,
   fetchUsdPrice,
@@ -127,7 +128,8 @@ async function currentBaseFeeGwei(rpcUrls: string[]): Promise<number | null> {
       if (base == null) continue;
       const gwei = parseInt(base, 16) / 1e9;
       if (Number.isFinite(gwei) && gwei > 0) return gwei;
-    } catch {
+    } catch (e) {
+      swallow(e, "wizard-helpers.ts:json");
       // Try the next endpoint.
     }
   }
@@ -270,7 +272,7 @@ export async function promptTiming(dropStartTime: Date | null): Promise<{ target
 }
 
 function labelOf(url: string): string {
-  try { return new URL(url).hostname; } catch { return url; }
+  try { return new URL(url).hostname; } catch (e) { swallow(e, "wizard-helpers.ts:labelOf"); return url; }
 }
 
 // ── Sell-after-mint ─────────────────────────────────────────────────────────
@@ -344,7 +346,7 @@ export async function planSellAfterMint(ctx: SellPromptContext): Promise<SellPla
     base = latest?.baseFeePerGas != null && latest.baseFeePerGas > 0n ? latest.baseFeePerGas : null;
     tip = feeData?.maxPriorityFeePerGas ?? null;
   } finally {
-    try { estProvider.destroy(); } catch { /* already destroyed */ }
+    try { estProvider.destroy(); } catch (e) { swallow(e, "wizard-helpers.ts:planSellAfterMint"); /* already destroyed */ }
   }
 
   // Without a live base fee AND a live tip there is no honest quote. The

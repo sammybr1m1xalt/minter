@@ -7,6 +7,7 @@
 // and volatility screens. Any required datum that cannot be read stays `null`
 // (`unknown`) and refuses the trade — never fabricated.
 
+import { swallow } from "./swallow";
 const OPENSEA_BASE = "https://api.opensea.io";
 
 export interface TokenProfitOptions {
@@ -74,7 +75,8 @@ async function getJson(path: string, apiKey: string, timeoutMs = 8_000): Promise
     });
     if (!res.ok) return null;
     return await res.json();
-  } catch {
+  } catch (e) {
+    swallow(e, "token-profit.ts:getJson");
     return null; // missing data is unknown, never a fabricated zero
   }
 }

@@ -31,6 +31,7 @@ import { promptWalletChoice } from "./wallet-pick";
 import { dexRouterForChain, fetchDexBuyQuote } from "./dex-quote";
 import { discoverPools } from "./pool-discover";
 import { askYesNo } from "./prompt";
+import { swallow } from "./swallow";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -233,11 +234,12 @@ export async function fetchSwapQuote(
   let value = 0n;
   try {
     value = tx.value_hex ? BigInt(tx.value_hex) : BigInt(tx.value ?? "0");
-  } catch {
+  } catch (e) {
+    swallow(e, "token-buy.ts:fetchSwapQuote");
     throw new Error("swap quote returned an unparseable native value — refusing");
   }
   let gasLimit: bigint | null = null;
-  try { if (tx.gas_limit != null) gasLimit = BigInt(tx.gas_limit); } catch {}
+  try { if (tx.gas_limit != null) gasLimit = BigInt(tx.gas_limit); } catch (e) { swallow(e, "token-buy.ts:fetchSwapQuote");}
 
   const routes = j?.quote?.routes;
   if (!Array.isArray(routes) || !routes.length) {
@@ -251,7 +253,8 @@ export async function fetchSwapQuote(
   try {
     expectedOut = BigInt(String(last?.to_quantity ?? ""));
     minOut = BigInt(String(last?.min_to_quantity ?? ""));
-  } catch {
+  } catch (e) {
+    swallow(e, "token-buy.ts:fetchSwapQuote");
     throw new Error("swap quote did not report expected and minimum output — refusing");
   }
   const costs = Array.isArray(j?.quote?.costs)
@@ -283,7 +286,8 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     return 2;
   }
   let amountWei: bigint;
-  try { amountWei = parseEther(opts.amountEth); } catch {
+  try { amountWei = parseEther(opts.amountEth); } catch (e) {
+    swallow(e, "token-buy.ts:runTokenBuyCli");
     console.error(chalk.red(`❌ Invalid --amount "${opts.amountEth}".`));
     return 2;
   }

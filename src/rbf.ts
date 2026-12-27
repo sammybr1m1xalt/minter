@@ -17,6 +17,7 @@ import chalk from "chalk";
 import { Wallet } from "ethers";
 import { blastToAll, prepareBlast, type RpcEndpoint } from "./rpc-blast";
 import { formatNative, resolveChain } from "./chains";
+import { swallow } from "./swallow";
 
 export interface RbfOptions {
   /** When false the module is inert and no extra RPC calls are made. */
@@ -68,7 +69,8 @@ async function rpcGet<T = any>(
       });
       const json: any = await res.json();
       if (json?.result != null) return json.result as T;
-    } catch {
+    } catch (e) {
+      swallow(e, "rbf.ts:rpcGet");
       // Try the next endpoint.
     }
   }
@@ -79,7 +81,8 @@ function hexBig(value: unknown): bigint | null {
   if (value == null) return null;
   try {
     return BigInt(value as string);
-  } catch {
+  } catch (e) {
+    swallow(e, "rbf.ts:hexBig");
     return null;
   }
 }

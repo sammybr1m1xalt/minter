@@ -6,6 +6,7 @@
 
 import { Interface } from "ethers";
 import { MULTICALL3 } from "./hot-multicall";
+import { swallow } from "./swallow";
 
 export const MC = new Interface([
   "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)",
@@ -64,7 +65,8 @@ export async function mcAggregate(
       const head = body.find((r: any) => r.id === 2);
       if (!call?.result || typeof call.result !== "string") return null;
       return { raw: call.result, block: hexNum(head?.result), url };
-    } catch {
+    } catch (e) {
+      swallow(e, "lp-multicall.ts:mcAggregate");
       return null;
     }
   });
@@ -82,7 +84,8 @@ export async function mcAggregate(
   let out: any[];
   try {
     out = MC.decodeFunctionResult("aggregate3", answers[0].raw)?.[0];
-  } catch {
+  } catch (e) {
+    swallow(e, "lp-multicall.ts:answers");
     return { reads: {}, coverage: `${answers.length}/${urls.length} answered`, disagreement: true };
   }
   const reads: Record<string, any[]> = {};
@@ -91,7 +94,7 @@ export async function mcAggregate(
       if (out[i]?.success && typeof out[i].returnData === "string") {
         reads[s.key] = s.iface.decodeFunctionResult(s.fn, out[i].returnData) as any[];
       }
-    } catch { /* allowFailure: one missing getter must not lose the others */ }
+    } catch (e) { swallow(e, "lp-multicall.ts:answers"); /* allowFailure: one missing getter must not lose the others */ }
   });
   return {
     reads,

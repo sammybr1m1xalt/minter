@@ -39,6 +39,7 @@ import { simulateTx, classifyRevert } from "./simulate";
 import { getAllowlistRoot, checkAllowlist } from "./allowlist-onchain";
 import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import type { GateSolution } from "./mint-gate";
+import { swallow } from "./swallow";
 
 export type MintAdapter =
   | "seadrop-public"
@@ -121,7 +122,7 @@ export async function precheckUniversalPlan(
 
 /** Invalidate a single-use credential once any send attempt has been made. */
 export function consumeUniversalCredential(plan: UniversalMintPlan): void {
-  try { plan.consumeCredential?.(); } catch {}
+  try { plan.consumeCredential?.(); } catch (e) { swallow(e, "universal-mint.ts:consumeUniversalCredential");}
   if (plan.gate?.kind === "permit") {
     // Drop the credential reference so a later RBF bump cannot reuse it.
     plan.gate = { kind: "none" };
@@ -454,7 +455,8 @@ export async function findAllUniversalMints(
         }
       }
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "universal-mint.ts:findAllUniversalMints");
     // Not a SeaDrop contract — not an error.
   }
 
@@ -473,7 +475,8 @@ export async function findAllUniversalMints(
         screen: generic.screen,
       });
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "universal-mint.ts:findAllUniversalMints");
     // Registry probe failed — the ABI path may still work.
   }
 
@@ -516,7 +519,8 @@ export async function findAllUniversalMints(
         });
       }
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "universal-mint.ts:findAllUniversalMints");
     // ABI fetch failed — return whatever the earlier adapters found.
   }
 

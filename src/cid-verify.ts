@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { swallow } from "./swallow";
 
 /**
  * CID verification for IPFS metadata.
@@ -87,7 +88,8 @@ export function cidDigest(cid: string): Uint8Array | null {
       if (code !== SHA256_CODE || len !== DIGEST_LEN || dStart + DIGEST_LEN !== b.length) return null;
       return b.slice(dStart, dStart + DIGEST_LEN);
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "cid-verify.ts:cidDigest");
     return null;
   }
   return null;
@@ -132,7 +134,8 @@ export async function verifyIpfsDocument(
         bytes: bytes.length,
         reason: verdict === "mismatch" ? "gateway bytes do not hash to the trusted CID" : null,
       };
-    } catch {
+    } catch (e) {
+      swallow(e, "cid-verify.ts:verifyIpfsDocument");
       // Another gateway, or UNKNOWN if neither answers.
     }
   }

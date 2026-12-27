@@ -12,6 +12,7 @@
 
 import { Interface, type JsonRpcProvider } from "ethers";
 import { withRpcTimeout } from "./rpc-timeout";
+import { swallow } from "./swallow";
 
 export interface HotLimit {
   /** Compact form for the ranking table and the ready-to-send summary. */
@@ -61,7 +62,8 @@ function asCount(value: any): number | null {
     const raw = Array.isArray(value) ? value[0] : value;
     const n = Number(raw);
     return Number.isSafeInteger(n) && n >= 0 ? n : null;
-  } catch {
+  } catch (e) {
+    swallow(e, "hot-limits.ts:asCount");
     return null;
   }
 }
@@ -97,7 +99,8 @@ export async function probeHotLimit(
         `${name}()`
       );
       return GETTERS.decodeFunctionResult(name, raw);
-    } catch {
+    } catch (e) {
+      swallow(e, "hot-limits.ts:read");
       return null;
     }
   };

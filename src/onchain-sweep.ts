@@ -27,6 +27,7 @@ import {
 } from "./token-hot";
 import { SWAP_V2, SWAP_V3 } from "./lp-swap-volume";
 import type { SweepRow } from "./volume-sweep";
+import { swallow } from "./swallow";
 
 export const VOL_WINDOWS = ["5m", "1h", "4h", "24h"] as const;
 export type VolWindow = typeof VOL_WINDOWS[number];
@@ -78,7 +79,7 @@ export async function fetchNativeUsdPrice(
       // A stale feed (> 24h old) is not a current USD anchor.
       if (answer <= 0n || updatedAt < Math.floor(Date.now() / 1000) - 86_400) continue;
       return { usd: Number(answer) / 10 ** dec, source: `Chainlink ${chainKey} native/USD` };
-    } catch { /* next endpoint */ }
+    } catch (e) { swallow(e, "onchain-sweep.ts:fetchNativeUsdPrice"); /* next endpoint */ }
   }
   return { usd: null, source: "native/USD feed unreadable" };
 }
@@ -130,7 +131,7 @@ export async function poolDepthNative(
       tokenRaw: reserveToken,
       priceTokenPerNative: Number(reserveToken) / Number(reserveWrapped),
     };
-  } catch { return null; }
+  } catch (e) { swallow(e, "onchain-sweep.ts:token0"); return null; }
 }
 
 interface WindowRange { from: number; to: number; complete: boolean; detail: string }
@@ -185,7 +186,7 @@ async function readSwapVolumeNative(
           quoteSum += a < 0n ? -a : a;
         }
         swaps++;
-      } catch { /* ignore malformed log */ }
+      } catch (e) { swallow(e, "onchain-sweep.ts:call"); /* ignore malformed log */ }
     }
   }
   // Both sides of every swap are counted; halve to approximate one-sided volume.
@@ -232,9 +233,9 @@ export async function buildOnchainSweepRow(
     rpcCall<string>(urls[0], "eth_call", [{ to: address, data: TOKEN.encodeFunctionData("symbol") }, "latest"], CALL_TIMEOUT_MS).catch(() => null),
   ]);
   let supply = 0n, decimals = 18;
-  try { if (supplyRaw && supplyRaw !== "0x") supply = BigInt(supplyRaw); } catch {}
-  try { if (decRaw && decRaw !== "0x") decimals = Number(TOKEN.decodeFunctionResult("decimals", decRaw)[0]); } catch {}
-  try { if (symRaw && symRaw !== "0x") base.symbol = String(TOKEN.decodeFunctionResult("symbol", symRaw)[0]).slice(0, 12); } catch {}
+  try { if (supplyRaw && supplyRaw !== "0x") supply = BigInt(supplyRaw); } catch (e) { swallow(e, "onchain-sweep.ts:wrapped");}
+  try { if (decRaw && decRaw !== "0x") decimals = Number(TOKEN.decodeFunctionResult("decimals", decRaw)[0]); } catch (e) { swallow(e, "onchain-sweep.ts:wrapped");}
+  try { if (symRaw && symRaw !== "0x") base.symbol = String(TOKEN.decodeFunctionResult("symbol", symRaw)[0]).slice(0, 12); } catch (e) { swallow(e, "onchain-sweep.ts:wrapped");}
 
   const native = await fetchNativeUsdPrice(chain.key, urls, nativeUsdOverride);
   base.nativeUsd = native.usd;

@@ -16,6 +16,7 @@ import path from "path";
 import { Interface, JsonRpcProvider } from "ethers";
 import { DEFAULT_GATEWAYS } from "./reveal-scan";
 import { verifyIpfsBytes, type CidVerdict } from "./cid-verify";
+import { swallow } from "./swallow";
 
 // Scored tokens are cached per directory CID. The gateways throttle a single IP
 // hard, so a full table is usually several runs' worth; without a cache every
@@ -62,7 +63,8 @@ export function loadRarityIndex(cid: string): string[] {
     const raw = JSON.parse(fs.readFileSync(indexCacheFile(cid), "utf-8")) as RarityIndexCache;
     if (raw?.cid !== cid || !Array.isArray(raw.entries)) return [];
     return raw.entries.filter((e: unknown): e is string => typeof e === "string");
-  } catch {
+  } catch (e) {
+    swallow(e, "rarity.ts:loadRarityIndex");
     return [];
   }
 }
@@ -77,7 +79,8 @@ export function saveRarityIndex(cid: string, entries: string[]): void {
       { encoding: "utf-8", mode: 0o600 }
     );
     fs.renameSync(tmp, indexCacheFile(cid));
-  } catch {
+  } catch (e) {
+    swallow(e, "rarity.ts:saveRarityIndex");
     // The cache is an optimisation, not a requirement.
   }
 }
@@ -101,7 +104,8 @@ export function loadRarityCache(cid: string): TokenTraits[] {
           displayType: typeof tr?.displayType === "string" ? tr.displayType : null,
         })),
       }));
-  } catch {
+  } catch (e) {
+    swallow(e, "rarity.ts:loadRarityCache");
     // No cache, unreadable cache, or a foreign shape: start empty rather than
     // trusting a file we cannot read.
     return [];
@@ -121,7 +125,8 @@ export function saveRarityCache(cid: string, tokens: TokenTraits[]): void {
       mode: 0o600,
     });
     fs.renameSync(tmp, cacheFile(cid));
-  } catch {
+  } catch (e) {
+    swallow(e, "rarity.ts:saveRarityCache");
     // A cache write failure must not fail the run.
   }
 }
@@ -409,11 +414,12 @@ export async function listDirectoryEntries(
           redirect: "follow",
         });
         if (!r.ok) {
-          try { await r.body?.cancel(); } catch { /* ignore */ }
+          try { await r.body?.cancel(); } catch (e) { swallow(e, "rarity.ts:parse"); /* ignore */ }
           return null;
         }
         return { base, text: await r.text() };
-      } catch {
+      } catch (e) {
+        swallow(e, "rarity.ts:parse");
         return null;
       }
     })
@@ -436,11 +442,12 @@ export async function listDirectoryEntries(
           redirect: "follow",
         });
         if (!r.ok) {
-          try { await r.body?.cancel(); } catch { /* ignore */ }
+          try { await r.body?.cancel(); } catch (e) { swallow(e, "rarity.ts:parse"); /* ignore */ }
           continue;
         }
         return parse(await r.text(), base);
-      } catch {
+      } catch (e) {
+        swallow(e, "rarity.ts:parse");
         // Next gateway.
       }
     }
@@ -560,7 +567,8 @@ export async function readAggregateMapping(
         if (!tokens.some((t) => t.traits.length > 0)) continue;
         tokens.sort((a, b) => a.tokenId - b.tokenId);
         return { tokens, file: label, shape: Array.isArray(doc) ? "array" : "object" };
-      } catch {
+      } catch (e) {
+        swallow(e, "rarity.ts:readAggregateMapping");
         // Next gateway.
       }
     }
@@ -702,7 +710,8 @@ export async function crawlTraits(opts: CrawlOptions): Promise<CrawlResult> {
             ignoredTraits += parsed.missingValue + parsed.unknownDisplayType;
             got = { tokenId: id, traits: parsed.traits, ...(verdict ? { cidVerification: verdict } : {}) };
             break;
-          } catch {
+          } catch (e) {
+            swallow(e, "rarity.ts:worker");
             // Timeout or network: try once more, then give up on this token.
           }
         }
@@ -747,16 +756,17 @@ export function decodeOnchainMetadata(uri: string | null | undefined): any | nul
   let json: string | null = null;
   if (uri.startsWith("data:application/json;base64,")) {
     try { json = Buffer.from(uri.slice("data:application/json;base64,".length), "base64").toString("utf8"); }
-    catch { return null; }
+    catch (e) { swallow(e, "rarity.ts:decodeOnchainMetadata"); return null; }
   } else if (uri.startsWith("data:application/json,")) {
     try { json = decodeURIComponent(uri.slice("data:application/json,".length)); }
-    catch { return null; }
+    catch (e) { swallow(e, "rarity.ts:decodeOnchainMetadata"); return null; }
   }
   if (!json) return null;
   try {
     const parsed = JSON.parse(json);
     return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
+  } catch (e) {
+    swallow(e, "rarity.ts:decodeOnchainMetadata");
     return null;
   }
 }
@@ -814,7 +824,8 @@ export async function crawlOnchainTraits(opts: OnchainCrawlOptions): Promise<Cra
       await p.getBlockNumber();
       provider = p;
       break;
-    } catch {
+    } catch (e) {
+      swallow(e, "rarity.ts:crawlOnchainTraits");
       // Next endpoint: pinning [0] disables the redundancy.
     }
   }
@@ -843,7 +854,8 @@ export async function crawlOnchainTraits(opts: OnchainCrawlOptions): Promise<Cra
           detected = true;
           break;
         }
-      } catch {
+      } catch (e) {
+        swallow(e, "rarity.ts:uri");
         // Next name / id.
       }
     }
@@ -891,7 +903,8 @@ export async function crawlOnchainTraits(opts: OnchainCrawlOptions): Promise<Cra
           new Promise<string>((_, rej) => setTimeout(() => rej(new Error("tokenURI timeout")), perCall)),
         ]);
         uri = iface.decodeFunctionResult(fn, raw)[0] as string;
-      } catch {
+      } catch (e) {
+        swallow(e, "rarity.ts:worker");
         out.failed++;
         done++;
         opts.onProgress?.(done, out.tokens.length);
@@ -912,6 +925,6 @@ export async function crawlOnchainTraits(opts: OnchainCrawlOptions): Promise<Cra
   await Promise.all(Array.from({ length: workers }, worker));
   out.tokens.sort((a, b) => a.tokenId - b.tokenId);
   out.elapsedMs = Date.now() - started;
-  try { provider.destroy(); } catch { /* already gone */ }
+  try { provider.destroy(); } catch (e) { swallow(e, "rarity.ts:worker"); /* already gone */ }
   return out;
 }

@@ -31,6 +31,7 @@ import { localPublicSnipe } from "./local-mint";
 import { fetchAbi, deriveMintCandidates } from "./abi-mint";
 import { planLogPages, planLogSlices, fallbackUrlsFor, fetchLogsWithRetry } from "./log-caps";
 import { loadEnvKeys, promptWalletPassphrase, selectFromLoaded, walletFilePath, type LoadedWallet } from "./wizard";
+import { swallow } from "./swallow";
 
 const ZERO_TOPIC = "0x" + "0".repeat(64);
 const ERC721_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -317,7 +318,8 @@ export async function deriveBlockRange(
       tTo = hexNum(head?.timestamp) ?? 0;
       tFrom = hexNum(older?.timestamp) ?? 0;
       if (tTo && tFrom) break;
-    } catch {
+    } catch (e) {
+      swallow(e, "hot-cli.ts:deriveBlockRange");
       continue;
     }
   }
@@ -333,7 +335,8 @@ export async function deriveBlockRange(
         const blk = await rpcCall<any>(url, "eth_getBlockByNumber", [`0x${from.toString(16)}`, false]);
         tf = hexNum(blk?.timestamp) ?? 0;
         if (tf) break;
-      } catch {
+      } catch (e) {
+        swallow(e, "hot-cli.ts:deriveBlockRange");
         continue;
       }
     }
@@ -653,7 +656,8 @@ export async function creationTimes(addresses: string[]): Promise<Map<string, nu
       });
       const ts = hexNum(blk?.timestamp);
       out.set(addr, ts ?? null);
-    } catch {
+    } catch (e) {
+      swallow(e, "hot-cli.ts:creationTimes");
       out.set(addr, null);
     }
   }
@@ -684,7 +688,8 @@ export async function pickReadableRpc(urls: string[], chainId: number): Promise<
   for (const url of urls) {
     try {
       if (hexNum(await rpcCall<string>(url, "eth_chainId")) === chainId) return url;
-    } catch {
+    } catch (e) {
+      swallow(e, "hot-cli.ts:pickReadableRpc");
       continue;
     }
   }
@@ -710,7 +715,8 @@ async function looksErc20(provider: JsonRpcProvider, address: string): Promise<b
     });
     iface.decodeFunctionResult("balanceOf", b);
     return true;
-  } catch {
+  } catch (e) {
+    swallow(e, "hot-cli.ts:balanceOf");
     return false;
   }
 }
@@ -721,7 +727,8 @@ async function encodeName(provider: JsonRpcProvider, address: string): Promise<s
     const raw = await provider.call({ to: address, data: iface.encodeFunctionData("name") });
     const v = iface.decodeFunctionResult("name", raw)[0];
     return typeof v === "string" && v.trim() ? v.trim().slice(0, 40) : null;
-  } catch {
+  } catch (e) {
+    swallow(e, "hot-cli.ts:name");
     return null;
   }
 }
@@ -809,7 +816,8 @@ export async function enrich(
           seadropCap = drop.maxTotalMintableByWallet;
           authoritative = true;
         }
-      } catch {
+      } catch (e) {
+        swallow(e, "hot-cli.ts:enrich");
         // no SeaDrop public drop — fall through to the labelled getter
       }
     }
@@ -993,7 +1001,8 @@ async function targetOne(
   try {
     const drop = await fetchPublicDrop(rpc, row.address, HOT_DROP_TIMEOUT_MS);
     freshCap = drop?.maxTotalMintableByWallet ?? null;
-  } catch {
+  } catch (e) {
+    swallow(e, "hot-cli.ts:targetOne");
     // No SeaDrop drop — the getter-based limit below still applies.
   }
   const limitCheck = await probeHotLimit(row.address, provider, wallet.address, {
@@ -1264,7 +1273,8 @@ export async function runHotCli(args: string[]): Promise<number> {
       ? selectFromLoaded(scanWallets, opts.wallets)
       : scanWallets.slice(0, 1);
     probeFrom = picked[0]?.address ?? null;
-  } catch {
+  } catch (e) {
+    swallow(e, "hot-cli.ts:runHotCli");
     probeFrom = scanWallets[0]?.address ?? null;
   }
 

@@ -17,6 +17,7 @@
 
 import { readFileSync } from "node:fs";
 import { Interface } from "ethers";
+import { swallow } from "./swallow";
 
 export interface SuppliedAbi {
   abi: any[];
@@ -183,7 +184,8 @@ export function siteApiBases(siteUrl: string): string[] {
   let u: URL;
   try {
     u = new URL(raw);
-  } catch {
+  } catch (e) {
+    swallow(e, "abi-source.ts:raw");
     push(raw);
     return out;
   }
@@ -231,7 +233,8 @@ export async function fetchSiteManifest(
       let payload: any;
       try {
         payload = JSON.parse(text);
-      } catch {
+      } catch (e) {
+        swallow(e, "abi-source.ts:fetchSiteManifest");
         misses.push(`${base}/api/protocol → not JSON (serves the site's HTML)`);
         continue;
       }
@@ -281,7 +284,8 @@ export async function resolveSiteAbi(
     const text = await res.text();
     try {
       return JSON.parse(text);
-    } catch {
+    } catch (e) {
+      swallow(e, "abi-source.ts:getJson");
       throw new Error(
         `${path} → HTTP ${res.status} but not JSON (${text.trim().slice(0, 12) || "empty"}…)` +
           " — this URL serves the site's HTML"

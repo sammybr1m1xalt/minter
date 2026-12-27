@@ -1,4 +1,5 @@
 import { getAddress, id as keccakId, Interface } from "ethers";
+import { swallow } from "./swallow";
 
 /**
  * Verify what actually landed, not just that a transaction mined.
@@ -64,7 +65,8 @@ export function verifyReceiptLogs(receipt: any, expected: ExpectedFulfillment): 
         try {
           const parsed = ERC1155_IFACE.parseLog({ topics: log.topics, data: log.data });
           if (parsed?.name === "TransferSingle") receivedSet.add(BigInt(parsed.args.id).toString());
-        } catch {
+        } catch (e) {
+          swallow(e, "fulfillment-verify.ts:verifyReceiptLogs");
           // malformed log — not evidence of a transfer
         }
       }
@@ -76,7 +78,8 @@ export function verifyReceiptLogs(receipt: any, expected: ExpectedFulfillment): 
           if (parsed?.name === "TransferBatch") {
             for (const raw of parsed.args.ids) receivedSet.add(BigInt(raw).toString());
           }
-        } catch {
+        } catch (e) {
+          swallow(e, "fulfillment-verify.ts:verifyReceiptLogs");
           // malformed log — not evidence of a transfer
         }
       }

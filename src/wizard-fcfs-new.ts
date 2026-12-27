@@ -55,6 +55,7 @@ import {
   confirmSnipe,
 } from "./wizard-helpers";
 import { formatRemaining, formatLocalTime } from "./time-format";
+import { swallow } from "./swallow";
 
 // ── Main FCFS branch entry ──────────────────────────────────────────────────
 
@@ -120,7 +121,8 @@ export async function runFcfsBranch(
   if (!effectiveSlug) {
     try {
       effectiveSlug = (await resolveContractToSlug(nftContract, apiKey || "")) || undefined;
-    } catch {
+    } catch (e) {
+      swallow(e, "wizard-fcfs-new.ts:runFcfsBranch");
       effectiveSlug = undefined;
     }
   }
@@ -137,7 +139,8 @@ export async function runFcfsBranch(
     wallets.map(async (w) => {
       try {
         return await getSessionCookies(w);
-      } catch {
+      } catch (e) {
+        swallow(e, "wizard-fcfs-new.ts:runFcfsBranch");
         return null;
       }
     }),
@@ -670,7 +673,8 @@ export async function runFcfsBranch(
     // destroy the wizard finishes its work but the process never exits.
     try {
       provider.destroy();
-    } catch {
+    } catch (e) {
+      swallow(e, "wizard-fcfs-new.ts:fmtWhen");
       // Already destroyed.
     }
   }
@@ -1041,7 +1045,8 @@ export async function runEligibilityCheck(
   if (/^0x/i.test(lookupTarget)) {
     try {
       slug = (await resolveContractToSlug(lookupTarget, apiKey || "")) || undefined;
-    } catch {
+    } catch (e) {
+      swallow(e, "wizard-fcfs-new.ts:envRpcs");
       slug = undefined;
     }
     if (slug) console.log(chalk.gray(`  Collection slug: ${slug}`));
@@ -1086,7 +1091,8 @@ export async function runEligibilityCheck(
       try {
         const wallet = new Wallet(w.privateKey);
         cookieByWallet.set(w.address.toLowerCase(), await warmSession(wallet));
-      } catch {
+      } catch (e) {
+        swallow(e, "wizard-fcfs-new.ts:envRpcs");
         cookieByWallet.set(w.address.toLowerCase(), null);
       }
     }),
@@ -1252,7 +1258,7 @@ export async function runFcfsBranchCli(
       }
       const normalized = raw.startsWith("0x") ? raw : `0x${raw}`;
       let wallet: Wallet;
-      try { wallet = new Wallet(normalized); } catch { console.log(chalk.red("  ✗ Not a valid private key — try again.")); continue; }
+      try { wallet = new Wallet(normalized); } catch (e) { swallow(e, "wizard-fcfs-new.ts:altEnv"); console.log(chalk.red("  ✗ Not a valid private key — try again.")); continue; }
       if (seen.has(wallet.address.toLowerCase())) { console.log(chalk.yellow(`  ⚠ Duplicate of ${wallet.address.slice(0,6)}…${wallet.address.slice(-4)} — skipped.`)); continue; }
       seen.add(wallet.address.toLowerCase());
       keys.push(normalized);

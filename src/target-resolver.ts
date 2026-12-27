@@ -27,6 +27,7 @@ import { probeInjectedSite, findBrowserExecutable } from "./site-browser";
 import { fetchSiteManifest } from "./abi-source";
 import { Wallet } from "ethers";
 import chalk from "chalk";
+import { swallow } from "./swallow";
 
 const ADDR = "0x[a-fA-F0-9]{40}";
 
@@ -344,7 +345,8 @@ export function routeHints(siteUrl: string): string[] {
     // the host is the site itself and the query is not a route.
     for (const seg of u.pathname.split("/")) add(seg);
     for (const seg of u.hash.replace(/^#/, "").split("/")) add(seg);
-  } catch {
+  } catch (e) {
+    swallow(e, "target-resolver.ts:raw");
     for (const seg of raw.split(/[\/?#]+/)) add(seg);
   }
   return out;
@@ -432,7 +434,8 @@ async function resolveTargetUnchecked(
           amount: target.amount,
           resolvedViaFallback: false,
         };
-      } catch {
+      } catch (e) {
+        swallow(e, "target-resolver.ts:resolveTargetUnchecked");
         // Fall through to Scatter — a bare slug is ambiguous.
       }
 

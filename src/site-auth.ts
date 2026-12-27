@@ -24,6 +24,7 @@ import {
   extractApiPaths, expandApiPaths, extractScriptUrls, fetchBundlesBfs,
 } from "./site-scanner";
 import { findPermitGate, type GateSolution } from "./mint-gate";
+import { swallow } from "./swallow";
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -100,7 +101,8 @@ function jwtExp(token: string): number {
   try {
     const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64").toString());
     return Number(payload.exp) || 0;
-  } catch {
+  } catch (e) {
+    swallow(e, "site-auth.ts:jwtExp");
     return 0;
   }
 }
@@ -150,7 +152,8 @@ function loadSessions(): void {
         verifyUrls: s.verifyUrls,
       });
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "site-auth.ts:loadSessions");
     // No jar yet, or unreadable — a fresh login is the fallback.
   }
 }
@@ -173,7 +176,8 @@ function persistSessions(): void {
     fs.mkdirSync(sessionDir(), { recursive: true, mode: 0o700 });
     fs.writeFileSync(siteSessionsFile(), JSON.stringify(payload, null, 2), { mode: 0o600 });
     fs.chmodSync(siteSessionsFile(), 0o600);
-  } catch {
+  } catch (e) {
+    swallow(e, "site-auth.ts:persistSessions");
     // A cache that cannot be written must never break a login.
   }
 }
@@ -221,7 +225,8 @@ async function validateCachedSession(
         return false; // redirected to a login page — session died
       }
       if (res.ok) return true;
-    } catch {
+    } catch (e) {
+      swallow(e, "site-auth.ts:validateCachedSession");
       // Try the next candidate.
     }
   }
@@ -285,7 +290,8 @@ export async function probeSiteAuth(
   let u: URL;
   try {
     u = new URL(url);
-  } catch {
+  } catch (e) {
+    swallow(e, "site-auth.ts:probeSiteAuth");
     return null;
   }
   const deadline = Date.now() + timeoutMs;
@@ -297,7 +303,8 @@ export async function probeSiteAuth(
     });
     if (!res.ok) return null;
     html = (await res.text()).slice(0, 5_000_000);
-  } catch {
+  } catch (e) {
+    swallow(e, "site-auth.ts:probeSiteAuth");
     return null;
   }
 
@@ -426,7 +433,8 @@ async function readNonce(res: Response): Promise<{ nonce?: string; message?: str
         if (validNonce(v)) return { nonce: v.trim() };
       }
     }
-  } catch {
+  } catch (e) {
+    swallow(e, "site-auth.ts:readNonce");
     // Plain-text nonce.
   }
   const trimmed = text.trim();
@@ -486,7 +494,8 @@ export async function loginSiteSiwe(
           nonceUrl = full;
           break;
         }
-      } catch {
+      } catch (e) {
+        swallow(e, "site-auth.ts:loginSiteSiwe");
         // Try the next candidate — a path that does not answer says nothing.
       }
     }
@@ -524,7 +533,8 @@ export async function loginSiteSiwe(
   let signature: string;
   try {
     signature = await wallet.signMessage(message);
-  } catch {
+  } catch (e) {
+    swallow(e, "site-auth.ts:loginSiteSiwe");
     return null;
   }
 
@@ -567,7 +577,8 @@ export async function loginSiteSiwe(
             verifiedUrl = full;
             break;
           }
-        } catch {
+        } catch (e) {
+          swallow(e, "site-auth.ts:cachedVerify");
           // Try the next body/endpoint.
         }
       }
@@ -650,7 +661,7 @@ export function findProof(value: any, out: SiteProof, key = ""): void {
     if (s.startsWith("[") || s.startsWith("{")) {
       try {
         findProof(JSON.parse(s), out, key);
-      } catch {}
+      } catch (e) { swallow(e, "site-auth.ts:findProof");}
     }
     return;
   }
@@ -704,7 +715,8 @@ export async function discoverSiteProof(
         let json: any;
         try {
           json = JSON.parse(text);
-        } catch {
+        } catch (e) {
+          swallow(e, "site-auth.ts:discoverSiteProof");
           continue;
         }
         const found: SiteProof = { source: full };
@@ -716,7 +728,8 @@ export async function discoverSiteProof(
           persistSessions();
           return found;
         }
-      } catch {
+      } catch (e) {
+        swallow(e, "site-auth.ts:discoverSiteProof");
         // Try the next endpoint.
       }
     }
@@ -754,7 +767,8 @@ export async function discoverSiteGate(
       return { gate: { kind: "none" }, error: `HTTP ${res.status}: ${text.slice(0, 160)}` };
     }
     let json: any;
-    try { json = JSON.parse(text); } catch {
+    try { json = JSON.parse(text); } catch (e) {
+      swallow(e, "site-auth.ts:discoverSiteGate");
       return { gate: { kind: "none" }, error: "endpoint did not return JSON" };
     }
     return findPermitGate(json, { cookie });
