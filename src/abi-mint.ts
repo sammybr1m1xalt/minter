@@ -369,6 +369,29 @@ export interface ProbeResult {
  *     proof, allowlist, or the sale is closed)
  *   - exists: true, wouldSucceed: true  → the mint would go through
  */
+/**
+ * eth_call with a temporary balance override.
+ *
+ * A payable probe from a wallet that holds nothing fails with OutOfFunds — which
+ * carries no revert data, so a live mint reads as "UNKNOWN / selector absent".
+ * Overriding the caller's balance for the simulation is the difference between
+ * "cannot afford to find out" and an actual answer. Nodes that do not support the
+ * override simply fall through to the plain call.
+ */
+async function callWithBalanceOverride(
+  provider: JsonRpcProvider,
+  tx: { to: string; from: string; data: string; value: bigint }
+): Promise<string> {
+  const override = {
+    [tx.from.toLowerCase()]: { balance: "0x" + (10n ** 22n).toString(16) },
+  };
+  return provider.send("eth_call", [
+    { from: tx.from, to: tx.to, data: tx.data, value: "0x" + tx.value.toString(16) },
+    "latest",
+    override,
+  ]);
+}
+
 export async function probeAbiCandidate(
   contract: string,
   provider: JsonRpcProvider,
@@ -385,22 +408,12 @@ export async function probeAbiCandidate(
     return { candidate, exists: false, wouldSucceed: false, error: `encode failed: ${e?.message}` };
   }
 
-  try {
-    // Bounded: this loop probes every candidate sequentially, and ethers has no
-    // provider timeout of its own.
-    await withRpcTimeout(
-      provider.call({ to: contract, from, data, value }),
-      DEFAULT_READ_TIMEOUT_MS,
-      `probeAbiCandidate(${candidate.name})`
-    );
-    return { candidate, exists: true, wouldSucceed: true };
-  } catch (e: any) {
+  /** Turn any thrown RPC error into a ProbeResult, honestly. */
+  const failure = (e: any): ProbeResult => {
     // A timeout or transport failure is neither "exists" nor "absent".
     if (isIndeterminateRpcError(e)) {
       return {
-        candidate,
-        exists: false,
-        wouldSucceed: false,
+        candidate, exists: false, wouldSucceed: false,
         error: `indeterminate: ${e?.shortMessage ?? e?.message ?? "rpc did not answer"}`,
         revertedWithoutData: true,
       };
@@ -422,12 +435,43 @@ export async function probeAbiCandidate(
     // on state (a bare require(false)). Flag the ambiguity rather than
     // declaring the selector missing.
     return {
-      candidate,
-      exists: false,
-      wouldSucceed: false,
+      candidate, exists: false, wouldSucceed: false,
       error: e?.reason ?? e?.shortMessage ?? "reverted with no data",
       revertedWithoutData: true,
     };
+  };
+
+  // A payable probe needs spendable balance to mean anything: from an empty
+  // wallet the node answers OutOfFunds with no revert data, and a live mint is
+  // then reported as an unknown selector. Override the caller's balance for the
+  // simulation only; nodes that reject overrides fall through to the plain call.
+  if (value > 0n) {
+    try {
+      await withRpcTimeout(
+        callWithBalanceOverride(provider, { to: contract, from, data, value }),
+        DEFAULT_READ_TIMEOUT_MS,
+        `probeAbiCandidate(${candidate.name}) [balance override]`
+      );
+      return { candidate, exists: true, wouldSucceed: true };
+    } catch (e: any) {
+      const errData = e?.data ?? e?.info?.error?.data ?? e?.error?.data;
+      const msg = String(e?.shortMessage ?? e?.message ?? "");
+      const overrideUnsupported = !errData && /state override|not supported|unsupported|invalid argument/i.test(msg);
+      if (!overrideUnsupported) return failure(e);
+    }
+  }
+
+  try {
+    // Bounded: this loop probes every candidate sequentially, and ethers has no
+    // provider timeout of its own.
+    await withRpcTimeout(
+      provider.call({ to: contract, from, data, value }),
+      DEFAULT_READ_TIMEOUT_MS,
+      `probeAbiCandidate(${candidate.name})`
+    );
+    return { candidate, exists: true, wouldSucceed: true };
+  } catch (e: any) {
+    return failure(e);
   }
 }
 

@@ -51,6 +51,10 @@ export interface SelectorReport {
   mintedAllowlist: number | null;
   exists: boolean;
   buildable: boolean;
+  /** True when the selector came from an ABI rather than the guess catalog. */
+  fromAbi: boolean;
+  /** True when that selector is actually present in the contract's runtime code. */
+  inRuntime: boolean;
   candidate: AbiMintCandidate;
   mintSelector: MintSelector | null;
 }
@@ -354,10 +358,10 @@ export async function inspectMintSelectors(
           timeoutMs: opts.timeoutMs ?? 8000,
         });
     const abi = got.abi ?? [];
-    const entries: Array<{ candidate: AbiMintCandidate; ms: MintSelector | null }> = [];
+    const entries: Array<{ candidate: AbiMintCandidate; ms: MintSelector | null; source: "abi" | "catalog" }> = [];
     const seen = new Set<string>();
     for (const c of deriveMintCandidates(abi)) {
-      entries.push({ candidate: c, ms: toMintSelector(c) });
+      entries.push({ candidate: c, ms: toMintSelector(c), source: "abi" });
       seen.add(c.selector.toLowerCase());
     }
     // The hardcoded catalog still probes contracts with no verified ABI — but only
@@ -372,7 +376,7 @@ export async function inspectMintSelectors(
         catalogSkipped++;
         continue;
       }
-      entries.push({ candidate: catalogCandidate(s), ms: s });
+      entries.push({ candidate: catalogCandidate(s), ms: s, source: "catalog" });
       seen.add(s.selector.toLowerCase());
     }
     if (catalogSkipped) {
@@ -392,7 +396,7 @@ export async function inspectMintSelectors(
     // Probe every catalog entry. The previous 24-entry cap silently hid any
     // selector whose rank sat past the cut, so a contract could report "no
     // selectors" while a live mint sat at #25.
-    for (const { candidate, ms } of entries) {
+    for (const { candidate, ms, source } of entries) {
       const cls = classifyCandidate(candidate);
       const synth = synthFromAbi(candidate, {
         to: from, amount, tokenId: 0n, proof: opts.proof, signature: opts.signature,
@@ -460,6 +464,8 @@ export async function inspectMintSelectors(
           mintedTotal: limits.mintedTotal, mintedAllowlist: limits.mintedAllowlist,
           detail: synth.reason ?? "cannot build calldata",
           price: formatNative(price, chain.chainId), priceWei: price, exists: true, buildable: false,
+          fromAbi: source === "abi",
+          inRuntime: source === "abi" || (dispatched ? dispatched.has(candidate.selector.toLowerCase()) : true),
           candidate, mintSelector: ms,
         });
         continue;
@@ -490,6 +496,8 @@ export async function inspectMintSelectors(
         detail, price: formatNative(price, chain.chainId), priceWei: price,
         exists: probe.exists || abi.length > 0,
         buildable: ms != null,
+        fromAbi: source === "abi",
+        inRuntime: source === "abi" || (dispatched ? dispatched.has(candidate.selector.toLowerCase()) : true),
         candidate, mintSelector: ms,
       });
     }
@@ -501,17 +509,7 @@ export async function inspectMintSelectors(
         r.detail = `${r.detail} · ${r.limits}`;
       }
     }
-    const order: Record<string, number> = {
-      ACTIVE: 0, "SALE NOT ACTIVE": 1, "SALE HAS NOT STARTED": 1,
-      "LIMIT EXCEEDED": 2, "SALE HAS ENDED": 3, "WALLET NOT ELIGIBLE": 3,
-      "MAX SUPPLY EXCEEDED": 3, "STAGE SUPPLY EXCEEDED": 3,
-      "QUANTITY EXCEEDS THE PER-WALLET CAP": 3, "INVALID MINT QUANTITY": 3,
-      "PRICE CHANGED SINCE THE PAYLOAD WAS BUILT": 3,
-      "SIGNATURE INVALID OR EXPIRED": 3, "MINT NOT AUTHORISED": 3,
-      GATED: 4, UNKNOWN: 5,
-    };
-    reports.sort((a, b) => (order[a.status] ?? 6) - (order[b.status] ?? 6));
-    reports.forEach((r, i) => (r.rank = i + 1));
+    rankMintReports(reports);
     return reports;
   } finally {
     provider.destroy();
@@ -538,6 +536,36 @@ export function printSelectorTable(reports: SelectorReport[], chain: ChainProfil
         "proof/signature selectors need data this tool never fabricates."
     )
   );
+}
+
+/**
+ * Order candidate mints so the ones that demonstrably exist come first.
+ *
+ * Ranking purely by status put a GATED selector above a live one: on the PressINK
+ * contract `claim(uint256[])` (which needs token ids nobody has) ranked #1 while
+ * `mint(uint256)` — a payable call that simulates cleanly — ranked #4 as UNKNOWN.
+ * Provenance wins over label: a selector the contract really dispatches outranks
+ * one that only exists in the guess catalog, then status, then payable, then the
+ * simpler signature.
+ */
+export function rankMintReports(reports: SelectorReport[]): void {
+  const order: Record<string, number> = {
+    ACTIVE: 0, "SALE NOT ACTIVE": 1, "SALE HAS NOT STARTED": 1,
+    "LIMIT EXCEEDED": 2, "SALE HAS ENDED": 3, "WALLET NOT ELIGIBLE": 3,
+    "MAX SUPPLY EXCEEDED": 3, "STAGE SUPPLY EXCEEDED": 3,
+    "QUANTITY EXCEEDS THE PER-WALLET CAP": 3, "INVALID MINT QUANTITY": 3,
+    "PRICE CHANGED SINCE THE PAYLOAD WAS BUILT": 3,
+    "SIGNATURE INVALID OR EXPIRED": 3, "MINT NOT AUTHORISED": 3,
+    GATED: 4, UNKNOWN: 5,
+  };
+  const key = (r: SelectorReport) =>
+    (r.inRuntime ? 0 : 1) * 10000 +
+    (r.fromAbi ? 0 : 1) * 1000 +
+    (order[r.status] ?? 6) * 100 +
+    (r.candidate.payable ? 0 : 1) * 10 +
+    Math.min(r.candidate.inputs.length, 9);
+  reports.sort((a, b) => key(a) - key(b) || a.selector.localeCompare(b.selector));
+  reports.forEach((r, i) => (r.rank = i + 1));
 }
 
 /** Resolve a rank spec interactively or from --select. */
