@@ -15,6 +15,7 @@ import {
   isPlanBroadcastable, type MintSelector,
 } from "./mint-generic";
 import { classifyRevert } from "./simulate";
+import { buildAbiPlan, exceedsPriceCap, planValueFor } from "./abi-plan";
 import { isValidWhen, parseWhen } from "./schedule";
 import { waitForMintTime } from "./timer";
 import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
@@ -42,7 +43,11 @@ export interface SelectorReport {
   opens: string;
   detail: string;
   price: string;
-  priceWei: bigint;
+  /**
+   * Null when the price is genuinely unknown ("?" in the table). It used to be
+   * 0n, which downstream code cannot tell apart from a free mint.
+   */
+  priceWei: bigint | null;
   /**
    * Where this row's price came from. A contract-wide getter answers for one
    * function at a time and is only an estimate for the rest; "revert" is the
@@ -322,7 +327,7 @@ export async function selectorIsLive(
     });
     if (!synth.ok) return { live: false, reason: synth.reason ?? "cannot build calldata" };
     const probe = await probeAbiCandidate(
-      address, provider, report.candidate, synth.args ?? [], from, report.priceWei
+      address, provider, report.candidate, synth.args ?? [], from, report.priceWei ?? 0n
     );
     if (probe.wouldSucceed) return { live: true, reason: "simulation succeeded" };
     if (!probe.exists) return { live: false, reason: probe.error ?? "selector absent" };
@@ -500,7 +505,8 @@ export async function inspectMintSelectors(
           mintedTotal: limits.mintedTotal, mintedAllowlist: limits.mintedAllowlist,
           detail: synth.reason ?? "cannot build calldata",
           price: priceSource === "none" ? "?" : formatNative(rowPrice, chain.chainId),
-          priceWei: rowPrice, priceSource, exists: true, buildable: false,
+          priceWei: priceSource === "none" ? null : rowPrice, priceSource,
+          exists: true, buildable: false,
           fromAbi: source === "abi",
           inRuntime: source === "abi" || (dispatched ? dispatched.has(candidate.selector.toLowerCase()) : true),
           candidate, mintSelector: ms,
@@ -544,9 +550,13 @@ export async function inspectMintSelectors(
         mintedTotal: limits.mintedTotal, mintedAllowlist: limits.mintedAllowlist,
         detail,
         price: priceSource === "none" ? "?" : formatNative(rowPrice, chain.chainId),
-        priceWei: rowPrice, priceSource,
+        priceWei: priceSource === "none" ? null : rowPrice, priceSource,
         exists: probe.exists || abi.length > 0,
-        buildable: ms != null,
+        // Buildable means "we can encode this right now", which is what the
+        // send path needs. A catalog hit encodes through buildGenericMintTx; an
+        // ABI row encodes through synthFromAbi from the same args that were just
+        // simulated. Anything else is not buildable, and says why in `detail`.
+        buildable: ms != null || (source === "abi" && synth.ok),
         fromAbi: source === "abi",
         inRuntime: source === "abi" || (dispatched ? dispatched.has(candidate.selector.toLowerCase()) : true),
         candidate, mintSelector: ms,
@@ -689,6 +699,14 @@ export async function runSelectedMints(
     /** Off-chain mint data, supplied by the operator or discovered from a site. */
     proof?: string[];
     signature?: string;
+    /** Values the operator supplied for parameters this tool cannot derive. */
+    explicitArgs?: Record<string, string>;
+    /**
+     * Hard ceiling on what a single transaction may spend, from --max-price.
+     * The selector path used to ignore the flag entirely: the report printed a
+     * table and the send went out with no cap at all.
+     */
+    maxPriceWei?: bigint | null;
     /**
      * Re-probe the site for proof at fire time. Used when proof was unavailable
      * at schedule time (a phase-locked site, or a wallet not yet allowlisted).
@@ -793,9 +811,40 @@ export async function runSelectedMints(
         proof,
         signature,
       });
-      plan = seaDropEntry
-        ? ((await buildSeaDropGenericTx(address, buildProvider, wallet.address, amount)) ?? (await forced()))
-        : await forced();
+      // A row that came from the contract's own ABI is built by the same encoder
+      // that produced its simulation. Otherwise a signature outside the hardcoded
+      // catalog is inspectable and unsendable at the same time.
+      const fromAbiRow = report.fromAbi && report.candidate;
+      if (seaDropEntry) {
+        plan = (await buildSeaDropGenericTx(address, buildProvider, wallet.address, amount)) ?? (await forced());
+      } else if (fromAbiRow) {
+        const decided = planValueFor({
+          payable: !!report.candidate!.payable,
+          priceWei: report.priceWei,
+          explicitArgs: opts.explicitArgs,
+          amount,
+        });
+        if (!decided.ok) {
+          failed++;
+          console.log(chalk.yellow(`  ⚠ ${decided.reason} — moving on.`));
+          plan = null;
+          buildProvider.destroy();
+          break;
+        }
+        plan = await buildAbiPlan({
+          contract: address,
+          provider: buildProvider,
+          from: wallet.address,
+          candidate: report.candidate!,
+          amount,
+          value: decided.value,
+          proof,
+          signature,
+          explicitArgs: opts.explicitArgs,
+        });
+      } else {
+        plan = await forced();
+      }
       buildProvider.destroy();
       if (plan && isPlanBroadcastable(plan)) break;
       const why =
@@ -876,6 +925,19 @@ export async function runSelectedMints(
       break;
     }
     if (!plan) continue;
+    // The ceiling is checked on the plan's real value, not on the estimate the
+    // table showed: the price can move between inspection and fire time, and
+    // the only number that spends money is plan.value.
+    if (exceedsPriceCap(plan.value, opts.maxPriceWei)) {
+      failed++;
+      console.log(
+        chalk.yellow(
+          `  ⚠ plan value ${formatNative(plan.value, chain.chainId)} ${chain.nativeSymbol} exceeds ` +
+            `--max-price ${formatNative(opts.maxPriceWei!, chain.chainId)} ${chain.nativeSymbol} — refusing to send.`
+        )
+      );
+      continue;
+    }
     console.log(`  recipient : ${plan.to}`);
     console.log(`  from      : ${wallet.address}`);
     console.log(`  value     : ${formatNative(plan.value, chain.chainId)} ${chain.nativeSymbol}`);

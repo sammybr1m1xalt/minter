@@ -11,6 +11,7 @@ import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-au
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { makeSiteProofRetry, type ProofRetry } from "./site-proof-retry";
 import { formatProofFailure, type ProofTraceEntry } from "./proof-diagnostics";
+import { parsePriceSpec } from "./price-protection";
 import { parseTarget, resolveTarget } from "./target-resolver";
 import { loadHotWallets } from "./hot-cli";
 import { askText, askYesNo } from "./prompt";
@@ -171,6 +172,7 @@ interface MintsArgs {
   abiContract: string | null;
   abiFromSite: string | null;
   explicitArgs: Record<string, string> | null;
+  maxPrice: string | null;
 }
 
 function parseMintsArgs(args: string[]): MintsArgs {
@@ -179,7 +181,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     proof: null, signature: null, site: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
     wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false, siteBrowser: false,
-    abiFile: null, abiUrl: null, abiContract: null, abiFromSite: null, explicitArgs: null,
+    abiFile: null, abiUrl: null, abiContract: null, abiFromSite: null, explicitArgs: null, maxPrice: null,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -214,6 +216,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     else if (a === "--abi-url") out.abiUrl = value(a);
     else if (a === "--abi-contract") out.abiContract = value(a);
     else if (a === "--abi-from-site") out.abiFromSite = value(a);
+    else if (a === "--max-price" || a === "--maxprice") out.maxPrice = value(a);
     else if (a === "--args-json") {
       // Values this tool cannot derive — a permit id and its signature, a terms
       // id, an expiry — supplied by the operator, keyed by ABI parameter name.
@@ -569,6 +572,20 @@ export async function runMintsCli(args: string[]): Promise<number> {
       (await askYesNo("Enable replace-by-fee if a mint has no receipt after 2.5s?", false)));
   const rbf: RbfOptions | undefined = rbfEnabled ? { enabled: true } : undefined;
 
+  // --max-price was accepted by the CLI and ignored on this path, so a capped
+  // run could still spend without a ceiling. Resolve it to wei once, per unit
+  // quantity, and enforce it on each plan.
+  let maxPriceWei: bigint | null = null;
+  if (opts.maxPrice) {
+    try {
+      const spec = parsePriceSpec(opts.maxPrice, Number(numericQty));
+      maxPriceWei = spec?.isUnlimited ? null : spec?.maxPriceWei ?? null;
+      console.log(chalk.gray(`  Max price: ${spec?.display ?? "unlimited"}`));
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ --max-price: ${e?.message ?? e}\n`));
+      return 2;
+    }
+  }
   return runSelectedMints(reports, ranks, contract, chain, {
     wallets: opts.wallets,
     yes: opts.yes,
@@ -581,5 +598,7 @@ export async function runMintsCli(args: string[]): Promise<number> {
     retryProof,
     atMs,
     atGraceMs: opts.atGraceMs,
+    maxPriceWei,
+    explicitArgs: opts.explicitArgs ?? undefined,
   });
 }
