@@ -134,6 +134,29 @@ const STRONG_KEYS = [
  */
 const AMBIGUOUS_KEYS = ["address"];
 
+/**
+ * Deployment-manifest keys: a site's `/api/protocol`-style payload names its
+ * own contracts here (e.g. `{ "addresses": { "packs": "0x…", "workshop": "0x…" } }`).
+ * Generic nouns only, so this stays site-agnostic; slightly below STRONG_KEYS
+ * so an explicit `contractAddress` still wins.
+ */
+const DEPLOYMENT_KEYS = [
+  "addresses", "contracts", "packs", "workshop", "tags", "ledger", "treasury",
+  "registry", "vault", "marketplace", "router", "minter", "sale", "drop",
+];
+
+/**
+ * Keys that usually hold a player/user EOA rather than a contract. They are
+ * demoted AND their frequency bonus is capped so a live site with thousands of
+ * wallet addresses cannot bury its own contract under repeated EOA hits.
+ */
+const EOA_KEYS = [
+  "wallet", "wallets", "host", "receiver", "recipient", "sender", "buyer",
+  "seller", "player", "players", "participant", "participants", "opponent",
+  "challenger", "contestant", "member", "user", "users", "account", "payer",
+  "minteraddress", "invitesigner", "referrer", "affiliate", "signer",
+];
+
 /** Keys that suggest the value is NOT the collection we want. */
 const WEAK_KEYS = [
   "feerecipient",
@@ -518,16 +541,27 @@ export function rankCandidates(
   const source = new Map<string, AddressCandidate["source"]>();
   const keyName = new Map<string, string>();
 
+  const keyRank = (key: string): number => {
+    const k = key.toLowerCase();
+    if (STRONG_KEYS.includes(k)) return 4;
+    if (DEPLOYMENT_KEYS.includes(k)) return 3;
+    if (AMBIGUOUS_KEYS.includes(k)) return 2;
+    if (WEAK_KEYS.includes(k) || EOA_KEYS.includes(k)) return 0;
+    return 1;
+  };
+
   const bump = (addr: string, pts: number, src: AddressCandidate["source"], key?: string) => {
     const a = addr.toLowerCase();
     score.set(a, (score.get(a) ?? 0) + pts);
-    // Keep the STRONGEST source seen, and the key that came with it. Keeping the
-    // first source and the last key reported the weakest provenance under a
-    // misleading key — a "contracts-block" hit shown as "owner".
+    // Keep the STRONGEST source seen, and the strongest KEY seen even when the
+    // source rank ties — otherwise a "wallet" hit can mask the same address's
+    // "packs" deployment key simply by appearing first in the payload.
     const prev = source.get(a);
     if (prev === undefined || sourceRank(src) > sourceRank(prev)) {
       source.set(a, src);
       if (key) keyName.set(a, key);
+    } else if (key && keyRank(key) > keyRank(keyName.get(a) ?? "")) {
+      keyName.set(a, key);
     }
   };
 
@@ -557,6 +591,7 @@ export function rankCandidates(
     keyedDeduped.push(k);
   }
 
+  const eoaKeyed = new Set<string>();
   for (const { address, key } of keyedDeduped) {
     const lowerKey = key.toLowerCase();
     // Nesting depth is a tiebreaker: a shallower object is closer to the page's
@@ -565,10 +600,17 @@ export function rankCandidates(
     const depth = depths?.get(address.toLowerCase()) ?? 0;
     const depthPenalty = Math.min(depth, 10);
 
-    if (WEAK_KEYS.includes(lowerKey) || weakParents?.has(address.toLowerCase())) {
+    if (EOA_KEYS.includes(lowerKey)) {
+      eoaKeyed.add(address.toLowerCase());
+      bump(address, 1, "json-key", key);
+    } else if (WEAK_KEYS.includes(lowerKey) || weakParents?.has(address.toLowerCase())) {
       bump(address, 2, "json-key", key);
     } else if (STRONG_KEYS.includes(lowerKey)) {
       bump(address, Math.max(5, 40 - depthPenalty), "json-key", key);
+      eoaKeyed.delete(address.toLowerCase());
+    } else if (DEPLOYMENT_KEYS.includes(lowerKey)) {
+      bump(address, Math.max(8, 28 - depthPenalty), "json-key", key);
+      eoaKeyed.delete(address.toLowerCase());
     } else if (AMBIGUOUS_KEYS.includes(lowerKey)) {
       // "address" is used for collections AND for stage/payment contracts.
       // Scoring it as strong lets a stage address outrank the collection.
@@ -609,7 +651,12 @@ export function rankCandidates(
   // payment addresses appear once or twice. Capped so a page that repeats one
   // address hundreds of times cannot run away with the ranking.
   for (const [addr, count] of occurrences) {
-    if (count > 1) bump(addr, Math.min(count, 20), source.get(addr) ?? "html-text");
+    if (count > 1) {
+      // Repeated user-wallet EOAs can appear hundreds of times in a live API
+      // payload; cap their frequency bonus so they never outrank contracts.
+      const cap = eoaKeyed.has(addr.toLowerCase()) ? 2 : 20;
+      bump(addr, Math.min(count, cap), source.get(addr) ?? "html-text");
+    }
   }
 
   const out: AddressCandidate[] = [];

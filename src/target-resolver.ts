@@ -452,13 +452,21 @@ async function resolveTargetUnchecked(
       const chain = resolveChain(chainKey);
       if (!chain) return null;
       console.log(chalk.gray(`  ↳ Custom site: scanning ${target.url} for a mint contract…`));
-      const scan = await scanWithBundles(target.url, 8000, 5, 10);
+      const scan = await scanWithBundles(target.url, 12_000, 8, 20);
       const candidates = scan?.candidates ?? [];
+      // Contract-address checks are the honest tiebreaker: a live site may dump
+      // hundreds of player-wallet EOAs into its API, so verify in ranked batches
+      // rather than trusting the first 8 strings. Bounded to 40 reads, parallel
+      // within each batch, returning the highest-ranked contract in order.
       const firstVerified = async (
         list: { address: string; score: number; source: string }[]
       ) => {
-        for (const c of list.slice(0, 8)) {
-          if (await isContract(c.address, chain.chainId)) return c;
+        const window = list.slice(0, 40);
+        for (let i = 0; i < window.length; i += 8) {
+          const batch = window.slice(i, i + 8);
+          const ok = await Promise.all(batch.map((c) => isContract(c.address, chain.chainId)));
+          const idx = ok.findIndex(Boolean);
+          if (idx >= 0) return batch[idx];
         }
         return null;
       };

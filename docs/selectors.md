@@ -9,17 +9,24 @@
     minter --scan <url> [--timeout ms] [--no-bundles]
 
 Fetches a page, pulls every address-shaped string out of the HTML, the inline
-scripts and the linked bundles, and prints them ranked by where they were found,
-with the evidence — source, JSON key, occurrence count.
+scripts, the linked bundles **and the API endpoints those files reference**, and
+prints them ranked by where they were found, with the evidence — source, JSON
+key, occurrence count.
 
 Not boxed to OpenSea, and deliberately **not** ranked by volume: a contract that
-has not minted yet has no volume, so that signal would be useless here. A high
-score is evidence, not proof; verify the candidate on-chain before minting it.
+has not minted yet has no volume, so that signal would be useless here.
+Deployment-manifest keys (`addresses`, `contract`, `packs`, `workshop`, `treasury`,
+…) are boosted, while recurring user-EOA keys (`wallet`, `host`, `receiver`,
+`participant`, `buyer`, …) are demoted and their frequency bonus capped, so a
+game or app that lists hundreds of players in its API cannot bury its own
+contracts. A high score is evidence, not proof; verify the candidate on-chain
+before minting it.
 
 A URL that is **not** an OpenSea/Scatter/Zora/Manifold link is no longer refused
 when used as a target: the resolver scans it with the same site scanner, verifies
-the top candidates on-chain, and continues with the first real contract it
-finds. `--scan` remains the exploratory path when you want to see every
+the highest-ranked candidates on-chain (`isContract`, in ranked batches of up to
+40, so EOAs are eliminated without guessing), and continues with the first real
+contract it finds. A site URL still needs an explicit `--chain` / preferred chain. `--scan` remains the exploratory path when you want to see every
 candidate and its evidence rather than have one chosen for you. Once a site is
 used as a target, the wizard also offers to probe it for a wallet login and an
 allowlist proof — see [Allowlist data and custom-site login](#allowlist-data-and-custom-site-login).
