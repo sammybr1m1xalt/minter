@@ -161,6 +161,9 @@ interface MintsArgs {
   atGraceMs: number;
   watchPhase: number | null;
   watchTimeoutMs: number;
+  /** --when-open: poll until the selector is live (and the site accepts). */
+  whenOpen: boolean;
+  openTimeoutMs: number;
   wallets: string | null;
   rpc: string[];
   rbf: boolean;
@@ -180,6 +183,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     target: null, chain: null, select: null, quantity: null,
     proof: null, signature: null, site: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
+    whenOpen: false, openTimeoutMs: 1_800_000,
     wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false, siteBrowser: false,
     abiFile: null, abiUrl: null, abiContract: null, abiFromSite: null, explicitArgs: null, maxPrice: null,
   };
@@ -202,6 +206,11 @@ function parseMintsArgs(args: string[]): MintsArgs {
       const ms = Number(value(a));
       if (!Number.isFinite(ms) || ms < 0) throw new Error("--at-grace must be a non-negative number of ms.");
       out.atGraceMs = ms;
+    } else if (a === "--when-open" || a === "--open") out.whenOpen = true;
+    else if (a === "--open-timeout") {
+      const n = Number(value(a));
+      if (!Number.isFinite(n) || n <= 0) throw new Error("--open-timeout must be a positive number of milliseconds.");
+      out.openTimeoutMs = Math.floor(n);
     } else if (a === "--watch-phase") {
       const n = Number(value(a));
       if (!Number.isInteger(n) || n < 0) throw new Error("--watch-phase must be a non-negative integer.");
@@ -471,7 +480,7 @@ export async function runMintsCli(args: string[]): Promise<number> {
     // because this wallet is not on its allowlist. Say both, then let the user
     // opt into re-probing at fire time — a schedule without proof is otherwise
     // pointless for a gated selector.
-    const scheduled = !!opts.at || opts.watchPhase !== null;
+    const scheduled = !!opts.at || opts.watchPhase !== null || opts.whenOpen;
     if (scheduled && siteUrl) {
       console.log(
         chalk.yellow(
@@ -505,7 +514,7 @@ export async function runMintsCli(args: string[]): Promise<number> {
           siteUrl,
           wallet: from,
           limits: report?.limits,
-          scheduled: !!opts.at || opts.watchPhase !== null,
+          scheduled: !!opts.at || opts.watchPhase !== null || opts.whenOpen,
         })}\n\nNothing was scheduled or sent.\n`
       )
     );
@@ -587,6 +596,15 @@ export async function runMintsCli(args: string[]): Promise<number> {
       return 2;
     }
   }
+  if (opts.whenOpen) {
+    console.log(
+      chalk.gray(
+        `  --when-open: each selected selector is polled until it simulates clean ` +
+          `(and the site, if any, accepts) — up to ${Math.round(opts.openTimeoutMs / 1000)}s per selector.`
+      )
+    );
+  }
+
   return runSelectedMints(reports, ranks, contract, chain, {
     wallets: opts.wallets,
     yes: opts.yes,
@@ -601,5 +619,8 @@ export async function runMintsCli(args: string[]): Promise<number> {
     atGraceMs: opts.atGraceMs,
     maxPriceWei,
     explicitArgs: opts.explicitArgs ?? undefined,
+    whenOpen: opts.whenOpen,
+    siteUrl,
+    openTimeoutMs: opts.openTimeoutMs,
   });
 }

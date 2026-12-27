@@ -18,6 +18,7 @@ import { classifyRevert } from "./simulate";
 import { buildAbiPlan, exceedsPriceCap, planValueFor } from "./abi-plan";
 import { isValidWhen, parseWhen } from "./schedule";
 import { fetchSiteLimits } from "./site-limits";
+import { waitForReportOpen } from "./when-open";
 import { waitForMintTime } from "./timer";
 import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
@@ -753,6 +754,13 @@ export async function runSelectedMints(
     /** Operator-supplied fire time (unix seconds); re-checks liveness first. */
     atMs?: number;
     atGraceMs?: number;
+    /** --when-open: poll until the selector simulates clean AND the site accepts. */
+    whenOpen?: boolean;
+    /** Site that fronts the contract — its `accepting`/supply gate the wait. */
+    siteUrl?: string | null;
+    /** How long to keep polling for an open mint (default 30 min). */
+    openTimeoutMs?: number;
+    openPollMs?: number;
   } = {}
 ): Promise<number> {
   const defaultAmount = opts.amount ?? 1n;
@@ -827,6 +835,41 @@ export async function runSelectedMints(
     // A forced selector opts out of buildGenericMintTx's SeaDrop shortcut by
     // design — which is exactly what makes mintSeaDrop revert. Use the public
     // singleton plan for that one selector so it can be scheduled and sent.
+    // --when-open: no start timestamp and no phase getter to watch, so the only
+    // evidence of "open" is the call starting to succeed (plus, when a site
+    // fronts the contract, the site accepting with supply left). Polled here —
+    // BEFORE the plan is built — so the transaction that goes out is the one
+    // built from state that was actually open.
+    if (opts.whenOpen) {
+      console.log(chalk.gray(`  --when-open: polling ${report.selector} until it simulates clean…`));
+      const gate = await waitForReportOpen({
+        report,
+        probe: () =>
+          selectorIsLive(address, chain, wallet.address, report, {
+            rpc: opts.rpc,
+            amount,
+            proof,
+            signature,
+          }),
+        site: opts.siteUrl
+          ? () => fetchSiteLimits(opts.siteUrl!, wallet.address, { timeoutMs: 5000 }).catch(() => null)
+          : null,
+        timeoutMs: opts.openTimeoutMs,
+        pollMs: opts.openPollMs,
+        log: (line) => console.log(chalk.gray(line)),
+      });
+      if (!gate.opened) {
+        failed++;
+        console.log(
+          chalk.yellow(
+            `  ⚠ ${report.selector} did not open${gate.terminal ? "" : ` within ${Math.round(gate.waitedMs / 1000)}s`}: ${gate.reason} — moving on.`
+          )
+        );
+        continue;
+      }
+      console.log(chalk.green(`  ✓ open after ${gate.polls} poll(s): ${gate.reason}`));
+    }
+
     const seaDropEntry = report.selector.toLowerCase() === SEADROP_ENTRY_SELECTOR.toLowerCase();
     if (seaDropEntry) {
       console.log(
