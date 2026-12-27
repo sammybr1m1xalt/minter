@@ -5,7 +5,7 @@ import chalk from "chalk";
 import { Wallet } from "ethers";
 import { resolveChain } from "./chains";
 import { dispatchedSelectors, inspectAllSelectors, printSelectorReport } from "./selector-inspect";
-import { loadSuppliedAbi } from "./abi-source";
+import { loadSuppliedAbi, resolveSiteAbi } from "./abi-source";
 import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { makeSiteProofRetry, type ProofRetry } from "./site-proof-retry";
@@ -168,6 +168,7 @@ interface MintsArgs {
   abiFile: string | null;
   abiUrl: string | null;
   abiContract: string | null;
+  abiFromSite: string | null;
 }
 
 function parseMintsArgs(args: string[]): MintsArgs {
@@ -176,7 +177,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     proof: null, signature: null, site: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
     wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false, siteBrowser: false,
-    abiFile: null, abiUrl: null, abiContract: null,
+    abiFile: null, abiUrl: null, abiContract: null, abiFromSite: null,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -210,6 +211,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     else if (a === "--abi-file") out.abiFile = value(a);
     else if (a === "--abi-url") out.abiUrl = value(a);
     else if (a === "--abi-contract") out.abiContract = value(a);
+    else if (a === "--abi-from-site") out.abiFromSite = value(a);
     else if (a === "--site-auth") out.siteAuth = true;
     else if (a === "--site-browser") out.siteBrowser = true;
     else if (a === "--yes" || a === "-y") out.yes = true;
@@ -311,6 +313,20 @@ export async function runMintsCli(args: string[]): Promise<number> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`));
       return 2;
+    }
+  } else {
+    // No ABI handed over: try the site's own protocol manifest, which is the
+    // only naming source for an unverified deployment. A failure here is not
+    // fatal — the report simply stays unnamed, and says so.
+    const origin = opts.abiFromSite ?? siteUrl;
+    if (origin) {
+      try {
+        supplied = await resolveSiteAbi(origin, contract);
+        console.log(chalk.gray(`  ABI: ${supplied.label} (${supplied.abi.length} fragments)`));
+      } catch (e: any) {
+        console.log(chalk.yellow(`  ⚠ Could not discover an ABI from ${origin}: ${e?.message ?? e}`));
+        console.log(chalk.gray("    Pass --abi-file / --abi-url, or --abi-contract to disambiguate."));
+      }
     }
   }
 

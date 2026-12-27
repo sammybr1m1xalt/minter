@@ -141,3 +141,81 @@ describe("what the supplied ABI unblocks", () => {
     expect(fns).toContain("0x49c26d34");
   });
 });
+
+// ── site-manifest discovery ────────────────────────────────────────────────
+
+import { matchContractName, resolveSiteAbi } from "../src/abi-source";
+
+describe("matchContractName", () => {
+  const sets = [
+    { name: "DogTags", abi: [TERMS_COUNT] },
+    { name: "Workshop", abi: [TERMS_COUNT] },
+    { name: "PackFactory", abi: [BUY] },
+    { name: "Ledger", abi: [TERMS_COUNT] },
+  ];
+
+  it("matches manifest address keys to contract names", () => {
+    expect(matchContractName(sets, "packs")).toBe("PackFactory");
+    expect(matchContractName(sets, "tags")).toBe("DogTags");
+    expect(matchContractName(sets, "workshop")).toBe("Workshop");
+    expect(matchContractName(sets, "ledger")).toBe("Ledger");
+  });
+
+  it("does not invent a match", () => {
+    expect(matchContractName(sets, "vault")).toBeNull();
+  });
+});
+
+describe("resolveSiteAbi", () => {
+  const PACKS = "0x2291D812Ed5C2bc1120add9174d0BBE42Ae8E833";
+  const realFetch = globalThis.fetch;
+
+  const stub = (routes: Record<string, any>) => {
+    globalThis.fetch = (async (url: string) => {
+      const path = new URL(url).pathname + (new URL(url).search || "");
+      const body = routes[path] ?? routes[new URL(url).pathname];
+      if (body === undefined) return { ok: false, status: 404, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => body };
+    }) as any;
+  };
+
+  const manifest = {
+    addresses: { tags: "0x079ac6798eE7e600BfbF29692C77E19B841c3fCF", packs: PACKS },
+    interfaces: "_digest123",
+  };
+  const bundle = { contracts: [{ name: "PackFactory", abi: [BUY] }, { name: "DogTags", abi: [TERMS_COUNT] }] };
+
+  it("picks the ABI the manifest's address key names", async () => {
+    stub({ "/api/protocol": manifest, "/api/protocol/interfaces": bundle });
+    const got = await resolveSiteAbi("https://scrapcage.com", PACKS);
+    expect(got.label).toBe("site:https://scrapcage.com#PackFactory");
+    expect(got.abi[0].name).toBe("buy");
+  });
+
+  it("refuses an address the manifest does not list, and says what it does list", async () => {
+    stub({ "/api/protocol": manifest, "/api/protocol/interfaces": bundle });
+    await expect(resolveSiteAbi("https://scrapcage.com", "0x" + "11".repeat(20)))
+      .rejects.toThrow(/does not list .*it lists: tags=/);
+  });
+
+  it("refuses when the bundle has no ABI for that key", async () => {
+    stub({ "/api/protocol": manifest, "/api/protocol/interfaces": { contracts: [{ name: "Other", abi: [BUY] }] } });
+    await expect(resolveSiteAbi("https://scrapcage.com", PACKS)).rejects.toThrow(/no ABI in the bundle matches/);
+  });
+
+  it("refuses a manifest without an interfaces digest", async () => {
+    stub({ "/api/protocol": { addresses: { packs: PACKS } } });
+    await expect(resolveSiteAbi("https://scrapcage.com", PACKS)).rejects.toThrow(/no interfaces digest/);
+  });
+
+  it("surfaces a 404 from the site instead of returning an empty ABI", async () => {
+    stub({});
+    await expect(resolveSiteAbi("https://scrapcage.com", PACKS)).rejects.toThrow(/HTTP 404/);
+  });
+
+  // restore after each
+  it("restores fetch", () => {
+    globalThis.fetch = realFetch;
+    expect(globalThis.fetch).toBe(realFetch);
+  });
+});

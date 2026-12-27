@@ -145,3 +145,105 @@ export async function loadSuppliedAbi(opts: {
     ],
   };
 }
+
+/**
+ * Match a contract name out of a manifest's address keys (`packs`, `tags`,
+ * `workshop`, …) against the contract names inside the ABI payload
+ * (`PackFactory`, `DogTags`, `Workshop`, …). Exact first, then substring, then a
+ * prefix — and never a fuzzy match that could attach the wrong ABI.
+ */
+export function matchContractName(sets: ContractEntry[], hint: string): string | null {
+  const names = sets.map((s) => s.name).filter((n) => n && n !== "abi");
+  const want = hint.toLowerCase();
+  return (
+    names.find((n) => n.toLowerCase() === want) ??
+    names.find((n) => n.toLowerCase().includes(want) || want.includes(n.toLowerCase())) ??
+    names.find((n) => n.toLowerCase().startsWith(want.slice(0, 4))) ??
+    null
+  );
+}
+
+/**
+ * Discover an ABI from the site that owns the contract.
+ *
+ * Protocol-style manifests (ScrapCage's /api/protocol is the reference) publish
+ * both the deployed addresses and a content-addressed ABI bundle, so the tool can
+ * name an unverified contract's selectors without the operator exporting
+ * anything by hand. Only shapes that can be verified are accepted: the address
+ * must be listed, and a named ABI must match it.
+ */
+export async function resolveSiteAbi(
+  origin: string,
+  address: string,
+  opts: { timeoutMs?: number } = {}
+): Promise<SuppliedAbi> {
+  const base = origin.replace(/\/+$/, "");
+  const getJson = async (path: string): Promise<any> => {
+    const res = await fetch(`${base}${path}`, {
+      headers: { accept: "application/json", "user-agent": "minter-selector-report" },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 12_000),
+    });
+    if (!res.ok) throw new Error(`${path} → HTTP ${res.status}`);
+    return res.json();
+  };
+
+  const protocol = await getJson("/api/protocol");
+  const want = address.toLowerCase();
+
+  let key: string | null = null;
+  const addresses = protocol?.addresses;
+  if (addresses && typeof addresses === "object") {
+    for (const [k, v] of Object.entries(addresses)) {
+      if (typeof v === "string" && v.toLowerCase() === want) key = k;
+    }
+  }
+  if (!key && typeof protocol?.market?.address === "string" &&
+      protocol.market.address.toLowerCase() === want) {
+    key = "market";
+  }
+  if (!key) {
+    const listed = [
+      ...Object.entries(addresses ?? {}).map(([k, v]) => `${k}=${v}`),
+      ...(protocol?.market?.address ? [`market=${protocol.market.address}`] : []),
+    ];
+    throw new Error(
+      `site manifest at ${base}/api/protocol does not list ${address}` +
+      (listed.length ? ` — it lists: ${listed.join(", ")}` : "")
+    );
+  }
+
+  const digest =
+    typeof protocol?.interfaces === "string" ? protocol.interfaces
+      : typeof protocol?.interfaces?.digest === "string" ? protocol.interfaces.digest
+        : null;
+  if (!digest) throw new Error("site manifest has no interfaces digest");
+
+  const bundle = await getJson(`/api/protocol/interfaces?digest=${encodeURIComponent(digest)}`);
+  const sets = extractAbiSets(bundle);
+
+  if (key === "market" && Array.isArray(bundle?.market?.abi)) {
+    return {
+      abi: bundle.market.abi,
+      label: `site:${base}#market`,
+      notes: [`ABI discovered from ${base} for market ${address}`],
+    };
+  }
+
+  const name = matchContractName(sets, key);
+  if (!name) {
+    throw new Error(
+      `site manifest maps ${address} → "${key}", but no ABI in the bundle matches that name ` +
+      `(has: ${sets.map((s) => s.name).join(", ")}) — pass --abi-contract explicitly`
+    );
+  }
+  const picked = pickAbiSet(sets, name);
+  if (!picked.ok) throw new Error(picked.reason);
+  return {
+    abi: picked.entry.abi,
+    label: `site:${base}#${picked.entry.name}`,
+    notes: [
+      `ABI discovered from ${base} (${key} → ${picked.entry.name}); ` +
+      `addresses and ABI came from the same manifest`,
+    ],
+  };
+}

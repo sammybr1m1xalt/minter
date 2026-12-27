@@ -478,6 +478,7 @@ export async function runSelectorCli(args: string[]): Promise<number> {
   let abiFile: string | undefined;
   let abiUrl: string | undefined;
   let abiContract: string | undefined;
+  let abiFromSite: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     const val = (flag: string): string => {
@@ -489,12 +490,13 @@ export async function runSelectorCli(args: string[]): Promise<number> {
     else if (a === "--abi-file") abiFile = val(a);
     else if (a === "--abi-url") abiUrl = val(a);
     else if (a === "--abi-contract") abiContract = val(a);
+    else if (a === "--abi-from-site") abiFromSite = val(a);
     else if (a === "--rpc") rpc.push(val(a));
     else if (a === "--etherscan-key") apiKey = val(a);
     else if (a === "--help" || a === "-h") {
       console.log(
         "Usage: minter --selectors <ca> --chain <key> [--rpc <url>] [--etherscan-key <key>]\n" +
-        "       [--abi-file <path> | --abi-url <url>] [--abi-contract <name>]"
+        "       [--abi-file <path> | --abi-url <url> | --abi-from-site <origin>] [--abi-contract <name>]"
       );
       return 0;
     } else if (!a.startsWith("-") && !address) address = a;
@@ -511,6 +513,10 @@ export async function runSelectorCli(args: string[]): Promise<number> {
   if (abiFile || abiUrl) {
     const { loadSuppliedAbi } = await import("./abi-source");
     supplied = await loadSuppliedAbi({ file: abiFile, url: abiUrl, contract: abiContract });
+    console.log(chalk.gray(`  ABI: ${supplied.label} (${supplied.abi.length} fragments)`));
+  } else if (abiFromSite) {
+    const { resolveSiteAbi } = await import("./abi-source");
+    supplied = await resolveSiteAbi(abiFromSite, address);
     console.log(chalk.gray(`  ABI: ${supplied.label} (${supplied.abi.length} fragments)`));
   }
   const report = await inspectAllSelectors(address, chain, {
