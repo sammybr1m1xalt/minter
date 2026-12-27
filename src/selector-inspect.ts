@@ -157,6 +157,19 @@ export function dispatchTable(hits: Push4Hit[]): Push4Hit[] {
   return cur.length > best.length ? cur : best;
 }
 
+/**
+ * Narrow a selector list to the ones whose constant really appears in the code.
+ *
+ * Needed because the sorted-run heuristic is not universal: solc's layout differs
+ * per compiler version and optimisation settings, and a 23 KB ERC-721 on Ink mainnet
+ * produced an ascending run of only 4 while all 64 of its ABI functions were
+ * present as PUSH4 constants. When names exist, presence is the honest test.
+ */
+export function presentSelectors(hits: Push4Hit[], selectors: Iterable<string>): string[] {
+  const present = new Set(hits.map((h) => h.selector.toLowerCase()));
+  return [...selectors].map((s) => s.toLowerCase()).filter((s) => present.has(s)).sort();
+}
+
 /** Back-compat helper: unique sorted PUSH4 list from one or more code blobs. */
 export function extractPush4(code: string): string[] {
   return [...new Set(walkPush4(code).map((h) => h.selector))].sort();
@@ -275,20 +288,35 @@ export async function inspectAllSelectors(
   // of its own (its 130 bytes are fallback + admin slots), so scanning it alone
   // reports nothing.
   const scannedCode = implCode || code;
-  const table = scannedCode
-    ? dispatchTable(walkPush4(scannedCode)).filter(
-        (h) => h.selector !== "0xffffffff" && h.selector !== "0x00000000"
-      )
-    : [];
-  const dispatched = new Set(table.map((h) => h.selector));
-  if (table.length) {
+  const hits = scannedCode ? walkPush4(scannedCode) : [];
+  const ascending = dispatchTable(hits).filter(
+    (h) => h.selector !== "0xffffffff" && h.selector !== "0x00000000"
+  );
+
+  // Two sources of truth, used honestly:
+  //   * names available → every named selector whose constant exists in the code;
+  //   * no names → the sorted-run heuristic, which is exact for the common solc
+  //     layout but not for every compiler version (measured: a 23 KB Ink ERC-721
+  //     yields a 4-entry run while all 64 of its functions are present).
+  let table: { selector: string; at: number }[];
+  if (sigBySel.size) {
+    table = presentSelectors(hits, sigBySel.keys()).map((selector) => ({ selector, at: -1 }));
     notes.push(
-      `dispatch table: ${table.length} entr${table.length === 1 ? "y" : "ies"} between byte ` +
-      `${table[0].at} and ${table[table.length - 1].at} of the scanned code`
+      `names from ABI (${sigBySel.size} functions): ${table.length} selector constant(s) present in the code` +
+      (ascending.length ? ` · bytecode sorted-run heuristic found ${ascending.length}` : "")
     );
-  } else if (scannedCode) {
-    notes.push("no sorted PUSH4 run found — not a standard solc dispatcher (minimal proxy or hand-written)");
+  } else {
+    table = ascending.map((h) => ({ selector: h.selector, at: h.at }));
+    if (table.length) {
+      notes.push(
+        `dispatch table (bytecode heuristic): ${table.length} entr${table.length === 1 ? "y" : "ies"} between byte ` +
+        `${table[0].at} and ${table[table.length - 1].at}`
+      );
+    } else if (scannedCode) {
+      notes.push("no sorted PUSH4 run found and no ABI names — supply --abi-file / --abi-from-site for a full report");
+    }
   }
+  const dispatched = new Set(table.map((h) => h.selector));
 
   const rows: SelectorRow[] = [];
   const toProbe: string[] = [];

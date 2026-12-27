@@ -117,3 +117,27 @@ describe("real bytecode: ScrapCage packs implementation", () => {
     expect(naive.size).toBeGreaterThanOrEqual(table.length);
   });
 });
+
+// ── presence test (used when an ABI supplies names) ─────────────────────────
+import { presentSelectors } from "../src/selector-inspect";
+
+describe("presentSelectors", () => {
+  // Real shape measured on Ink mainnet 0x37c3F265…: 64 ABI functions, all
+  // present as PUSH4 constants, yet the sorted-run heuristic finds only 4.
+  const hex = readFileSync(join(__dirname, "fixtures/packs-impl-dispatch.hex"), "utf8").trim();
+  const hits = walkPush4(hex);
+
+  it("keeps only selectors whose constant exists in the code", () => {
+    const present = presentSelectors(hits, [buySelector, "0xdeadbeef"]);
+    expect(present).toEqual([buySelector]);
+  });
+
+  it("is case-insensitive on both sides", () => {
+    expect(presentSelectors(hits, [buySelector.toUpperCase().replace("0X", "0x")])).toEqual([buySelector]);
+  });
+
+  it("agrees with the sorted run on the canonical layout", () => {
+    const run = dispatchTable(hits).map((h) => h.selector);
+    expect(presentSelectors(hits, run)).toEqual([...run].sort());
+  });
+});
