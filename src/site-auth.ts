@@ -23,6 +23,7 @@ import { sessionDir } from "./session-store";
 import {
   extractApiPaths, expandApiPaths, extractScriptUrls, fetchBundlesBfs,
 } from "./site-scanner";
+import { findPermitGate, type GateSolution } from "./mint-gate";
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -61,6 +62,8 @@ export interface SiteSession {
   /** Endpoints that worked last time, tried first on the next run. */
   proofUrl?: string;
   verifyUrls?: string[];
+  /** Memory-only session (e.g. for server-signed permits); never written to disk. */
+  ephemeral?: boolean;
 }
 
 export interface SiteProof {
@@ -156,6 +159,7 @@ function persistSessions(): void {
   try {
     const payload: PersistedSiteSessions = { version: 1, sessions: {} };
     for (const [key, s] of sessions) {
+      if (s.ephemeral) continue; // permit-backed cookies stay in memory only
       payload.sessions[key] = {
         cookies: Object.fromEntries(s.cookies),
         token: s.token,
@@ -440,7 +444,13 @@ export async function loginSiteSiwe(
   url: string,
   wallet: Wallet,
   profile: SiteAuthProfile,
-  opts: { chainId?: number; timeoutMs?: number } = {}
+  opts: {
+    chainId?: number; timeoutMs?: number;
+    /** Opt in ONLY for sites whose SIWE message layout is verified; default refuses. */
+    allowConstructedSiweMessage?: boolean;
+    /** Keep cookies in memory only (never disk-persist). */
+    ephemeral?: boolean;
+  } = {}
 ): Promise<SiteSession | null> {
   // Never bind a signature to an assumed chain. Every caller knows the target's
   // chain; defaulting to 1 could sign an Ethereum SIWE message for a mint on
@@ -483,6 +493,12 @@ export async function loginSiteSiwe(
     if (nonce || serverMessage) break;
   }
   if (!nonce && !serverMessage) return null;
+  if (!serverMessage && !opts.allowConstructedSiweMessage) {
+    console.log(
+      "  ⚠ Site returned only a nonce, not a full SIWE message — refusing to guess the message layout."
+    );
+    return null;
+  }
   if (nonce && !validNonce(nonce)) {
     console.log("  ⚠ Site returned a malformed nonce — refusing to construct a SIWE message.");
     return null;
@@ -567,6 +583,7 @@ export async function loginSiteSiwe(
     token, exp: token ? jwtExp(token) : 0,
     savedAt: Math.floor(Date.now() / 1000), message,
     verifyUrls: verifiedUrl ? [verifiedUrl] : undefined,
+    ephemeral: opts.ephemeral,
   };
   sessions.set(sessionKey(profile.origin, address), session);
   if (verifiedUrl) {
@@ -705,4 +722,43 @@ export async function discoverSiteProof(
     }
   }
   return null;
+}
+
+/**
+ * Discover a typed server-signed permit gate from an authenticated POST endpoint.
+ * The session cookie is used in memory only; no cookie or permit is ever written
+ * to disk. Returns { gate: { kind: "none" }, error } when the endpoint did not
+ * return a type-valid, unexpired permit.
+ */
+export async function discoverSiteGate(
+  endpoint: string,
+  address: string,
+  session: SiteSession,
+  body: Record<string, unknown>,
+  opts: { timeoutMs?: number } = {}
+): Promise<{ gate: GateSolution; error?: string }> {
+  const cookie = cookieHeader(session.cookies);
+  if (!cookie) return { gate: { kind: "none" }, error: "no session cookie — log in first" };
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", accept: "application/json",
+        "user-agent": UA, cookie,
+      },
+      body: JSON.stringify({ ...body, wallet: address, address }),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      return { gate: { kind: "none" }, error: `HTTP ${res.status}: ${text.slice(0, 160)}` };
+    }
+    let json: any;
+    try { json = JSON.parse(text); } catch {
+      return { gate: { kind: "none" }, error: "endpoint did not return JSON" };
+    }
+    return findPermitGate(json, { cookie });
+  } catch (e: any) {
+    return { gate: { kind: "none" }, error: e?.message ?? String(e) };
+  }
 }

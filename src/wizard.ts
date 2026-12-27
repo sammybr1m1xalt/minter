@@ -81,7 +81,7 @@ import { formatProofFailure, type ProofTraceEntry } from "./proof-diagnostics";
 import { waitForMintTime } from "./timer";
 import { parseWhen } from "./schedule";
 import { parsePriceSpec } from "./price-protection";
-import { findUniversalMint, findAllUniversalMints, explainFailure, UniversalMintPlan } from "./universal-mint";
+import { findUniversalMint, findAllUniversalMints, explainFailure, UniversalMintPlan, precheckUniversalPlan, consumeUniversalCredential } from "./universal-mint";
 import {
   planScatterMint,
   executeScatterMint,
@@ -1567,6 +1567,12 @@ async function executeUniversalMint(
 ): Promise<MintOutcome[]> {
   console.log(chalk.bold.white("\nBroadcasting"));
   console.log(chalk.gray(`  ${walletKeys.length} wallet(s) × ${rpcUrls.length} endpoint(s)`));
+  if (plan.credentialOwner && walletKeys.length > 1) {
+    throw new Error(
+      `credential is bound to ${plan.credentialOwner} — refusing to blast one calldata across ${walletKeys.length} wallets`
+    );
+  }
+  const sendValue = plan.msgValue ?? plan.value;
 
   const results: { wallet: string; ok: boolean; hash?: string; error?: string }[] = [];
   const broadcasts: {
@@ -1591,7 +1597,7 @@ async function executeUniversalMint(
     const txRequest: UniversalTxRequest = {
       to: plan.to,
       data: plan.data,
-      value: plan.value,
+      value: sendValue,
       gasLimit: gas.defaultGasLimit,
       maxFeePerGas: gas.maxFeePerGasWei,
       maxPriorityFeePerGas: gas.maxPriorityFeePerGasWei,
@@ -1607,7 +1613,7 @@ async function executeUniversalMint(
         to: plan.to,
         from: wallet.address,
         data: plan.data,
-        value: plan.value,
+        value: sendValue,
       });
     } finally {
       // ethers keeps a polling timer alive on every provider. Without an
@@ -1629,6 +1635,15 @@ async function executeUniversalMint(
       continue;
     }
 
+    // Freshness revalidation immediately before signing (quote, terms, permit,
+    // --max-price ceiling, wallet binding). Any refusal stops this wallet.
+    const refusals = await precheckUniversalPlan(plan, wallet.address);
+    if (refusals.length) {
+      results.push({ wallet: wallet.address, ok: false, error: refusals.join("; ") });
+      console.log(chalk.yellow(`  ⚠ ${short(wallet.address)} — ${refusals.join("; ")}`));
+      continue;
+    }
+
     try {
       // Read the nonce here, immediately before signing: any intervening wallet
       // activity advances it and every endpoint then rejects the tx as
@@ -1641,6 +1656,7 @@ async function executeUniversalMint(
       });
       const endpoints = parseRpcEndpoints(rpcUrls);
       const { txHash } = blastToAll(signed, endpoints);
+      consumeUniversalCredential(plan); // single-use permits never survive into RBF
       broadcasts.push({ walletIndex: wi, wallet, txRequest, nonce, hash: txHash, endpoints });
       results.push({ wallet: wallet.address, ok: true, hash: txHash });
       console.log(chalk.green(`  ✓ ${short(wallet.address)} — ${short(txHash)}`));

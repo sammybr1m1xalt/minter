@@ -31,6 +31,34 @@ candidate and its evidence rather than have one chosen for you. Once a site is
 used as a target, the wizard also offers to probe it for a wallet login and an
 allowlist proof — see [Allowlist data and custom-site login](#allowlist-data-and-custom-site-login).
 
+## Generic custom-site mint gates
+
+Custom mint sites do not always use a `bytes32[]` merkle proof. The generic core
+in `src/mint-gate.ts`, `src/abi-binder.ts` and `src/universal-mint.ts` supports
+typed credentials and strict ABI binding without site-specific branches:
+
+- **`GateSolution`**: `{kind:"merkle", proof}` | `{kind:"permit", permit, expiry, signature}` |
+  `{kind:"none"}`. `parsePermitGate` / `findPermitGate` accept only type-valid,
+  unexpired server-signed permits (`uint64` permit, `uint40` expiry, hex `bytes`
+  signature); `discoverSiteGate` calls the site's authenticated POST using an
+  **in-memory** session cookie (`SiteSession.ephemeral` skips disk persistence).
+- **Strict ABI binding**: `bindAbiArgs(inputs, binder, ctx)` binds by ABI
+  position + declared type, validates every value against the real ABI (including
+  `AbiCoder` encoding), and **refuses** on any unbound or type-mismatched
+  parameter — never zero-fills. This is required for non-standard signatures such
+  as `buy(uint64,uint8,uint256,uint32,uint64,uint40,bytes)`, where parameter
+  names don't map to universal roles.
+- **Broadcast guards**: `UniversalMintPlan` separates `msgValue` (final native
+  value, e.g. a live quote that is also a `maxTotal` calldata argument) from any
+  static price field, carries an optional `--max-price` ceiling, and exposes
+  `preSend` (freshness revalidation returning refusals) and
+  `consumeCredential` (single-use permit invalidation after any send attempt,
+  including RBF). `executeUniversalMint` calls both immediately before signing
+  and refuses to blast a wallet-bound credential across multiple wallets.
+- **SIWE**: `loginSiteSiwe` refuses a challenge that returns only a nonce unless
+  `allowConstructedSiweMessage` is explicitly opted into — it never guesses the
+  message layout.
+
 ## All selectors (`--selectors` / `--all-selectors`)
 
     minter --selectors <ca> --chain <key> [--rpc <url>] [--etherscan-key <key>]

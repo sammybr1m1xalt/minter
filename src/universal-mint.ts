@@ -38,6 +38,7 @@ import {
 import { simulateTx, classifyRevert } from "./simulate";
 import { getAllowlistRoot, checkAllowlist } from "./allowlist-onchain";
 import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
+import type { GateSolution } from "./mint-gate";
 
 export type MintAdapter =
   | "seadrop-public"
@@ -63,6 +64,66 @@ export interface UniversalMintPlan {
    * positively identify. Absent on the platform paths.
    */
   screen?: ContractScreen;
+  /**
+   * Native value bound independently of any static price field (e.g. a live
+   * quote that also serves as the maxTotal calldata argument). When set, this
+   * is what the broadcast sends.
+   */
+  msgValue?: bigint;
+  /** Operator ceiling: if the final value exceeds it, refuse before sending. */
+  maxPriceWei?: bigint;
+  /** Freshness revalidation immediately before broadcast; non-empty ⇒ abort. */
+  preSend?: (to: string, value: bigint) => Promise<string[]>;
+  /** Invalidate a single-use credential after any send attempt (including RBF). */
+  consumeCredential?: () => void;
+  /** Credential used by this plan, for provenance and wallet-binding checks. */
+  gate?: GateSolution;
+  /** When set, this plan's credential is bound to exactly this buyer address. */
+  credentialOwner?: string;
+}
+
+/**
+ * Final pre-broadcast gate: native-value ceiling, wallet-bound credential check,
+ * and the plan's preSend revalidation hook. Returns honest refusals, never
+ * guesses or falls back to a stale value.
+ */
+export async function precheckUniversalPlan(
+  plan: UniversalMintPlan,
+  walletAddress: string,
+  atMs = Date.now()
+): Promise<string[]> {
+  const refusals: string[] = [];
+  const value = plan.msgValue ?? plan.value;
+  if (plan.maxPriceWei != null && value > plan.maxPriceWei) {
+    refusals.push(`final value ${value} wei exceeds --max-price ceiling ${plan.maxPriceWei} wei`);
+  }
+  if (plan.credentialOwner &&
+      plan.credentialOwner.toLowerCase() !== walletAddress.toLowerCase()) {
+    refusals.push(
+      `credential was issued for ${plan.credentialOwner}, not ${walletAddress} — refusing to reuse across wallets`
+    );
+  }
+  if (plan.gate?.kind === "permit" && plan.gate.expiry <= Math.floor(atMs / 1000)) {
+    refusals.push(`permit expired at ${plan.gate.expiry} before broadcast`);
+  }
+  if (plan.preSend) {
+    try {
+      refusals.push(...await plan.preSend(walletAddress, value));
+    } catch (e: any) {
+      refusals.push(`preSend revalidation failed: ${e?.message ?? e}`);
+    }
+  }
+  return refusals;
+}
+
+/** Invalidate a single-use credential once any send attempt has been made. */
+export function consumeUniversalCredential(plan: UniversalMintPlan): void {
+  try { plan.consumeCredential?.(); } catch {}
+  if (plan.gate?.kind === "permit") {
+    // Drop the credential reference so a later RBF bump cannot reuse it.
+    plan.gate = { kind: "none" };
+    plan.preSend = undefined;
+  }
 }
 
 export interface UniversalMintResult {
