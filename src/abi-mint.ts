@@ -20,6 +20,7 @@ import { Interface, JsonRpcProvider } from "ethers";
 import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import { isIndeterminateRpcError } from "./simulate";
 import { decodeRevertData } from "./mint-generic";
+import { priceNameScore } from "./price-readers";
 
 // ── ABI sources ─────────────────────────────────────────────────────────────
 
@@ -652,42 +653,21 @@ export async function readPriceFromAbi(
   // "mint" also catches LIMITS. On ScrapCage's packs contract this read
   // MAX_MINT() = 50 as the mint price (0.00000000000000005 ETH) while the real
   // price was priceOf(1) = 6470412003285672 wei.
-  const LIMIT_NAME =
-    /(max|min|limit|cap|count|total|supply|minted|remaining|left|paused|start|end|deadline|duration|interval|expiry|version|role|gas|balance|decimals|size|length|odds|weights|nonce)/i;
-  // A quote-style getter takes (id, quantity) and answers with the TOTAL for that
-  // batch, which is the number a payable call actually needs: on ScrapCage
-  // quoteOf(1,10) equalled the charged amount in every sampled sale, while
-  // priceOf(1) is only the price of the next single pull.
-  const viewGetters = getters.filter((f) => {
-    const inputs = f.inputs?.length ?? 0;
-    if (inputs > 2) return false;
-    if (!/^u?int/.test(f.outputs?.[0]?.type ?? "")) return false;
-    const n = f.name.toLowerCase();
-    if (LIMIT_NAME.test(n)) return false;
-    if (inputs === 2 && !/quote|price|cost/.test(n)) return false;
-    if (inputs === 2 && !f.inputs.every((i: any) => /^u?int/.test(i.type))) return false;
-    return /price|cost|fee|mint|sale|quote/.test(n);
-  });
-
-  // Prefer a name that actually says "price", then cost, then fee, then the
-  // looser mint/sale/quote matches.
-  viewGetters.sort((a, b) => {
-    const score = (n: string, inputs: number) => {
-      const s = n.toLowerCase();
-      // A (id, quantity) getter answers for the batch being priced, so it wins
-      // over a per-unit reader even when the quantity happens to be 1.
-      if (inputs === 2) return 0;
-      if (/price/.test(s)) return 1;
-      if (/cost/.test(s)) return 2;
-      if (/fee/.test(s)) return 3;
-      if (/quote/.test(s)) return 4;
-      return 5;
-    };
-    return (
-      score(a.name, a.inputs?.length ?? 0) - score(b.name, b.inputs?.length ?? 0) ||
-      a.name.length - b.name.length
-    );
-  });
+  //
+  // The rules now live in price-readers.ts so this path and the no-ABI probe
+  // agree. Sharing them also fixed a bug here: the old LIMIT regex rejected any
+  // name containing "total", which threw away `totalPrice(uint256)` — the very
+  // batch quote this function exists to read.
+  const ranked = getters
+    .map((g) => ({
+      g,
+      score: priceNameScore(g.name, g.inputs?.length ?? 0),
+    }))
+    .filter((e) => e.score !== null)
+    .filter((e) => /^u?int/.test(e.g.outputs?.[0]?.type ?? ""))
+    .filter((e) => (e.g.inputs?.length ?? 0) <= 2)
+    .filter((e) => e.g.inputs.every((i: any) => /^u?int/.test(i.type)));
+  const viewGetters = ranked.sort((a, b) => (a.score! - b.score!) || a.g.name.length - b.g.name.length).map((e) => e.g);
 
   for (const g of viewGetters) {
     try {
@@ -708,9 +688,14 @@ export async function readPriceFromAbi(
         // A getter that takes no quantity returns a PER-UNIT price; one that
         // takes uint256 (e.g. totalPrice(uint256)) returns the total. Using the
         // per-unit value as msg.value underpaid by `amount ×`, so scale it.
+        // Arity decides what the answer means. A (id, quantity) quote is
+        // already the batch total; a zero-arg or one-arg getter is asked with 1
+        // and therefore answers per unit, so it is scaled by `amount`.
+        // totalPrice(1) is the unit price, priceOf(1) is the price of pack 1 —
+        // scaling is correct for both readings.
         const label =
-          g.inputs.length === 2 ? `${g.name}(1,${amount})` : g.inputs.length === 1 ? `${g.name}(${amount})` : g.name;
-        return { price: g.inputs.length === 0 ? v * amount : v, getter: label };
+          g.inputs.length === 2 ? `${g.name}(1,${amount})` : g.inputs.length === 1 ? `${g.name}(1)` : g.name;
+        return { price: g.inputs.length === 2 ? v : v * amount, getter: label };
       }
     } catch {
       continue;

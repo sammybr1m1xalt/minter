@@ -26,6 +26,7 @@
 //      harbour-check harness under .hermes/cache/scratch exercises it.)
 
 import { id as keccakId, Interface, JsonRpcProvider } from "ethers";
+import { SEED_PRICE_READERS, priceReadCandidates } from "./price-readers";
 import { autoGasBounded } from "./auto-gas";
 import { SEADROP_ADDRESS, buildLocalMintPlanOnProvider } from "./seadrop-public";
 import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
@@ -203,19 +204,16 @@ function pr(sig: string, takesAmount = false): PriceReader {
   return { sig, selector: selectorFor(sig), takesAmount };
 }
 
-export const PRICE_READERS: PriceReader[] = [
-  pr("mintPrice()"),
-  pr("price()"),
-  pr("cost()"),
-  pr("PRICE()"),
-  pr("publicSalePrice()"),
-  pr("publicPrice()"),
-  pr("mintCost()"),
-  pr("salePrice()"),
-  pr("allowlistPrice()"),
-  pr("mintPricePerToken()"),
-  pr("totalPrice(uint256)", true),
-];
+/**
+ * Kept for callers that print or iterate the seed list. It is no longer the
+ * detection surface: detectPrice asks price-readers.ts for a candidate order
+ * derived from the ABI (when one exists) or from the contract's dispatch table.
+ */
+export const PRICE_READERS: PriceReader[] = SEED_PRICE_READERS.map((c) => ({
+  sig: c.sig,
+  selector: c.selector,
+  takesAmount: c.takesAmount,
+}));
 
 // ── SeaDrop detection ───────────────────────────────────────────────────────
 
@@ -855,9 +853,20 @@ export async function detectMintFunction(
 export async function detectPrice(
   contract: string,
   provider: JsonRpcProvider,
-  amount: bigint = 1n
-): Promise<{ price: bigint; reader: string } | null> {
-  for (const reader of PRICE_READERS) {
+  amount: bigint = 1n,
+  opts: {
+    /** A real ABI (supplied, site manifest, or explorer). Readers are derived from it. */
+    abi?: any[] | null;
+    /** Selectors the contract actually dispatches, when known. */
+    dispatched?: Set<string> | null;
+  } = {}
+): Promise<{ price: bigint; reader: string; source: "abi" | "name-list" } | null> {
+  // The old implementation walked an eleven-name list, so a contract whose
+  // getter was called anything else planned msg.value = 0 on a paid mint.
+  // Candidates now come from the ABI when there is one, and from the dispatch
+  // table when there is not.
+  const candidates = priceReadCandidates({ abi: opts.abi, dispatched: opts.dispatched });
+  for (const reader of candidates) {
     // The fragment needs its return type. Without `returns (uint256)` the
     // Interface has no outputs, decodeFunctionResult threw "out of result
     // range" on every call, and detectPrice returned null for every contract —
@@ -865,13 +874,23 @@ export async function detectPrice(
     const iface = new Interface([`function ${reader.sig} view returns (uint256)`]);
     const name = reader.sig.split("(")[0];
     try {
-      const args = reader.takesAmount ? [amount] : [];
+      // Arity decides the meaning of the answer:
+      //   ()          → per-unit price
+      //   (uint256)   → asked with 1, so still per-unit (totalPrice(1) is the
+      //                 unit price; priceOf(1) is the price of pack 1). Scaling
+      //                 it by `amount` is right for BOTH readings.
+      //   (uint256,uint256) → (id, quantity) quote: already the batch total.
+      const arity = reader.sig.includes(",") ? 2 : reader.sig.endsWith("()") ? 0 : 1;
+      const args = arity === 2 ? [1n, amount] : arity === 1 ? [1n] : [];
       const data = iface.encodeFunctionData(name, args);
       const raw = await provider.call({ to: contract, data });
       const decoded = iface.decodeFunctionResult(name, raw);
       const value = decoded[0];
       if (typeof value === "bigint") {
-        return { price: value, reader: reader.sig };
+        // Reading priceOf(1) as the value of a 5-token mint underpaid by 5×,
+        // and reading quoteOf(1,5) as a unit price overpaid by 5×.
+        const total = arity === 2 ? value : value * amount;
+        return { price: total, reader: reader.sig, source: reader.source };
       }
     } catch {
       continue;

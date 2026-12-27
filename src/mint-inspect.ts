@@ -400,9 +400,20 @@ export async function inspectMintSelectors(
       ));
     }
 
-    const priceInfo = abi.length
+    // ABI path first (names + types are known), then the derived/seed probe with
+    // the dispatch table as the filter. The old code ran the eleven-name list on
+    // the no-ABI path only, so an unverified contract with a getter called
+    // anything else reported an unknown price on every row.
+    let priceInfo: { price: bigint; getter?: string; reader?: string } | null = abi.length
       ? await readPriceFromAbi(address, provider, abi, amount)
-      : await detectPrice(address, provider, amount).catch(() => null);
+      : null;
+    if (!priceInfo) {
+      const guessed = await detectPrice(address, provider, amount, {
+        abi: abi.length ? abi : null,
+        dispatched,
+      }).catch(() => null);
+      if (guessed) priceInfo = { price: guessed.price, getter: `${guessed.reader} (${guessed.source})` };
+    }
     const price = priceInfo?.price ?? 0n;
     const opens = await readOpensInfo(address, provider, abi);
     const limits = await readWalletLimits(address, provider, abi, from, amount);
