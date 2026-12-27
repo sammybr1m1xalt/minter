@@ -978,6 +978,14 @@ export async function runSelectedMints(
     console.log(`  quantity  : ${amount}`);
     console.log(`  selector  : ${plan.selector}`);
     console.log(`  gasLimit  : ${plan.gas.gasLimit.toString()}`);
+    // An OP-stack chain charges an L1 data fee on top of execution gas. It used
+    // to be missing from the plan entirely, so the printed cost was low and a
+    // wallet funded to that number failed at broadcast.
+    if (plan.gas.l1Fee !== undefined) {
+      console.log(
+        `  l1 fee    : ${formatNative(plan.gas.l1Fee, chain.chainId)} ${chain.nativeSymbol} — ${plan.gas.l1FeeNote ?? "OP-stack L1 data fee"}`
+      );
+    }
     const ok =
       opts.yes || (process.stdin.isTTY && (await askYesNo("Broadcast this transaction?", false)));
     if (!ok) {

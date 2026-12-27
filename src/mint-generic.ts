@@ -911,6 +911,10 @@ export interface GasPlan {
   maxFeePerGas?: bigint;
   maxPriorityFeePerGas?: bigint;
   gasPrice?: bigint;
+  /** OP-stack L1 data fee ceiling (wei). Absent on chains that charge none. */
+  l1Fee?: bigint;
+  /** Provenance for l1Fee: which oracle reading produced it. */
+  l1FeeNote?: string;
 }
 
 // ── Plan builder ────────────────────────────────────────────────────────────
