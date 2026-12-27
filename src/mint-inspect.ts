@@ -332,6 +332,11 @@ export async function inspectMintSelectors(
   opts: {
     apiKey?: string; rpc?: string[]; amount?: bigint; timeoutMs?: number;
     proof?: string[]; signature?: string;
+    /** ABI supplied by the caller (--abi-file / --abi-url); wins over explorer lookups. */
+    suppliedAbi?: any[];
+    /** Selectors the contract really dispatches, when known. Catalog entries outside
+     *  this set are reported as not-dispatched instead of being probed as stages. */
+    dispatched?: Set<string>;
   } = {}
 ): Promise<SelectorReport[]> {
   const amount = opts.amount ?? 1n;
@@ -339,10 +344,15 @@ export async function inspectMintSelectors(
   if (!urls.length) return [];
   const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
   try {
-    const got = await fetchAbi(chain.chainId, address, {
-      etherscanKey: opts.apiKey,
-      timeoutMs: opts.timeoutMs ?? 8000,
-    });
+    const supplied = Array.isArray(opts.suppliedAbi) && opts.suppliedAbi.length
+      ? opts.suppliedAbi
+      : null;
+    const got = supplied
+      ? { abi: supplied, source: "supplied" as any }
+      : await fetchAbi(chain.chainId, address, {
+          etherscanKey: opts.apiKey,
+          timeoutMs: opts.timeoutMs ?? 8000,
+        });
     const abi = got.abi ?? [];
     const entries: Array<{ candidate: AbiMintCandidate; ms: MintSelector | null }> = [];
     const seen = new Set<string>();
@@ -350,11 +360,25 @@ export async function inspectMintSelectors(
       entries.push({ candidate: c, ms: toMintSelector(c) });
       seen.add(c.selector.toLowerCase());
     }
-    // The hardcoded catalog still probes contracts with no verified ABI.
+    // The hardcoded catalog still probes contracts with no verified ABI — but only
+    // for selectors the contract actually dispatches. Probing a signature the
+    // implementation never installed ("buy(uint256)" on a contract whose buy takes
+    // seven args) reports a phantom stage and hides the real entry point.
+    const dispatched = opts.dispatched && opts.dispatched.size ? opts.dispatched : null;
+    let catalogSkipped = 0;
     for (const s of MINT_SIGNATURES) {
       if (seen.has(s.selector.toLowerCase())) continue;
+      if (dispatched && !dispatched.has(s.selector.toLowerCase())) {
+        catalogSkipped++;
+        continue;
+      }
       entries.push({ candidate: catalogCandidate(s), ms: s });
       seen.add(s.selector.toLowerCase());
+    }
+    if (catalogSkipped) {
+      console.log(chalk.gray(
+        `  ${catalogSkipped} catalog signature(s) skipped — not in the contract's dispatch table`
+      ));
     }
 
     const priceInfo = abi.length

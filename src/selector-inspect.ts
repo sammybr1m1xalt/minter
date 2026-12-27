@@ -175,7 +175,13 @@ async function firstAnswer(
 export async function inspectAllSelectors(
   address: string,
   chain: ChainProfile,
-  opts: { rpc?: string[]; apiKey?: string; timeoutMs?: number } = {}
+  opts: {
+    rpc?: string[]; apiKey?: string; timeoutMs?: number;
+    /** ABI supplied by the caller (--abi-file / --abi-url). Wins over explorer lookups. */
+    abi?: any[];
+    /** Provenance label for the supplied ABI, shown in the report. */
+    abiLabel?: string;
+  } = {}
 ): Promise<SelectorReport> {
   const lower = address.toLowerCase();
   let urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
@@ -189,11 +195,17 @@ export async function inspectAllSelectors(
   urls = [chainCheck.url, ...urls.filter((u) => u !== chainCheck.url)];
 
   const notes: string[] = [];
-  const got = await fetchAbi(chain.chainId, lower, {
-    etherscanKey: opts.apiKey, timeoutMs: opts.timeoutMs ?? 8000,
-  });
+  // A supplied ABI is authoritative: it is usually published by the site that
+  // owns the contract, which is the only source for an unverified deployment.
+  const supplied = Array.isArray(opts.abi) && opts.abi.length ? opts.abi : null;
+  const got = supplied
+    ? { abi: supplied, source: opts.abiLabel ?? "supplied" }
+    : await fetchAbi(chain.chainId, lower, {
+        etherscanKey: opts.apiKey, timeoutMs: opts.timeoutMs ?? 8000,
+      });
   const abi = got.abi ?? [];
   const iface = abi.length ? new Interface(abi) : null;
+  if (supplied) notes.push(`ABI supplied by caller (${opts.abiLabel ?? "supplied"}) — names come from that payload`);
   const sigBySel = new Map<string, string>();
   const errorBySel = new Map<string, string>();
   if (iface) {
@@ -411,6 +423,19 @@ export async function inspectAllSelectors(
   };
 }
 
+/**
+ * Selectors the contract actually dispatches, derived from a finished report.
+ * Feeds --mints so a catalog entry the contract does not implement is called
+ * out instead of being probed and reported as an unknown stage.
+ */
+export function dispatchedSelectors(report: SelectorReport): Set<string> {
+  return new Set(
+    report.rows
+      .filter((r) => r.bucket !== "published-not-dispatched")
+      .map((r) => r.selector.toLowerCase())
+  );
+}
+
 export function printSelectorReport(report: SelectorReport, chain: ChainProfile): void {
   console.log(chalk.bold.white(`\nAll selectors on ${chain.name} (${chain.key}) · ${report.address}`));
   console.log(chalk.gray(`  ${report.coverage}`));
@@ -450,6 +475,9 @@ export async function runSelectorCli(args: string[]): Promise<number> {
   let chainKey: string | null = null;
   const rpc: string[] = [];
   let apiKey: string | undefined;
+  let abiFile: string | undefined;
+  let abiUrl: string | undefined;
+  let abiContract: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     const val = (flag: string): string => {
@@ -458,10 +486,16 @@ export async function runSelectorCli(args: string[]): Promise<number> {
       return v;
     };
     if (a === "--chain") chainKey = val(a).toLowerCase();
+    else if (a === "--abi-file") abiFile = val(a);
+    else if (a === "--abi-url") abiUrl = val(a);
+    else if (a === "--abi-contract") abiContract = val(a);
     else if (a === "--rpc") rpc.push(val(a));
     else if (a === "--etherscan-key") apiKey = val(a);
     else if (a === "--help" || a === "-h") {
-      console.log("Usage: minter --selectors <ca> --chain <key> [--rpc <url>] [--etherscan-key <key>]");
+      console.log(
+        "Usage: minter --selectors <ca> --chain <key> [--rpc <url>] [--etherscan-key <key>]\n" +
+        "       [--abi-file <path> | --abi-url <url>] [--abi-contract <name>]"
+      );
       return 0;
     } else if (!a.startsWith("-") && !address) address = a;
     else throw new Error(`Unknown --selectors option: ${a}`);
@@ -473,8 +507,15 @@ export async function runSelectorCli(args: string[]): Promise<number> {
   if (!chainKey) throw new Error("--selectors requires --chain <key>.");
   const chain = (await import("./chains")).resolveChain(chainKey);
   if (!chain) throw new Error(`Unknown chain "${chainKey}".`);
+  let supplied: { abi: any[]; label: string } | null = null;
+  if (abiFile || abiUrl) {
+    const { loadSuppliedAbi } = await import("./abi-source");
+    supplied = await loadSuppliedAbi({ file: abiFile, url: abiUrl, contract: abiContract });
+    console.log(chalk.gray(`  ABI: ${supplied.label} (${supplied.abi.length} fragments)`));
+  }
   const report = await inspectAllSelectors(address, chain, {
     rpc, apiKey: apiKey ?? process.env.ETHERSCAN_API_KEY,
+    abi: supplied?.abi, abiLabel: supplied?.label,
   });
   printSelectorReport(report, chain);
   return report.dispatchTableSize || report.publishedNotDispatched ? 0 : 1;

@@ -4,7 +4,8 @@
 import chalk from "chalk";
 import { Wallet } from "ethers";
 import { resolveChain } from "./chains";
-import { inspectAllSelectors, printSelectorReport } from "./selector-inspect";
+import { dispatchedSelectors, inspectAllSelectors, printSelectorReport } from "./selector-inspect";
+import { loadSuppliedAbi } from "./abi-source";
 import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { makeSiteProofRetry, type ProofRetry } from "./site-proof-retry";
@@ -164,6 +165,9 @@ interface MintsArgs {
   yes: boolean;
   siteAuth: boolean;
   siteBrowser: boolean;
+  abiFile: string | null;
+  abiUrl: string | null;
+  abiContract: string | null;
 }
 
 function parseMintsArgs(args: string[]): MintsArgs {
@@ -172,6 +176,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     proof: null, signature: null, site: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
     wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false, siteBrowser: false,
+    abiFile: null, abiUrl: null, abiContract: null,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -202,6 +207,9 @@ function parseMintsArgs(args: string[]): MintsArgs {
       out.watchTimeoutMs = ms;
     } else if (a === "--wallets" || a === "-w") out.wallets = value(a);
     else if (a === "--rbf") out.rbf = true;
+    else if (a === "--abi-file") out.abiFile = value(a);
+    else if (a === "--abi-url") out.abiUrl = value(a);
+    else if (a === "--abi-contract") out.abiContract = value(a);
     else if (a === "--site-auth") out.siteAuth = true;
     else if (a === "--site-browser") out.siteBrowser = true;
     else if (a === "--yes" || a === "-y") out.yes = true;
@@ -289,15 +297,36 @@ export async function runMintsCli(args: string[]): Promise<number> {
 
   console.log(chalk.gray(`\nInspecting ${contract} on ${chain.name} as ${from}…`));
 
+  // An unverified contract has no names and no derivable mint candidates, so the
+  // catalog can only guess. Accept the ABI the site publishes instead.
+  let supplied: Awaited<ReturnType<typeof loadSuppliedAbi>> | null = null;
+  if (opts.abiFile || opts.abiUrl) {
+    try {
+      supplied = await loadSuppliedAbi({
+        file: opts.abiFile ?? undefined,
+        url: opts.abiUrl ?? undefined,
+        contract: opts.abiContract ?? undefined,
+      });
+      console.log(chalk.gray(`  ABI: ${supplied.label} (${supplied.abi.length} fragments)`));
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`));
+      return 2;
+    }
+  }
+
   // Full function surface first. --mints used to print only the mint catalog,
   // which is a filter, not a report: a contract could expose 44 functions and
   // show 3. The dispatch table is reported in full and the catalog ranks below it.
+  let dispatched: Set<string> | undefined;
   try {
     const full = await inspectAllSelectors(contract, chain, {
       rpc: opts.rpc,
       apiKey: process.env.ETHERSCAN_API_KEY,
+      abi: supplied?.abi,
+      abiLabel: supplied?.label,
     });
     printSelectorReport(full, chain);
+    dispatched = dispatchedSelectors(full);
   } catch (e: any) {
     console.log(chalk.yellow(`\n  ⚠ Full selector report unavailable: ${e?.message ?? e}`));
     console.log(chalk.gray("    Continuing with the mint catalog only — the surface above is incomplete."));
@@ -310,6 +339,8 @@ export async function runMintsCli(args: string[]): Promise<number> {
     amount: numericQty,
     proof,
     signature,
+    suppliedAbi: supplied?.abi,
+    dispatched,
   });
   if (!reports.length) {
     console.log(chalk.yellow("\nNo mint-looking selectors found (no verified ABI and no known selector answered). Nothing was sent."));
