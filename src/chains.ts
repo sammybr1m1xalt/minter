@@ -24,6 +24,15 @@ export interface ChainProfile {
     alchemyHost?: string; // Alchemy host for this network (docs/reference)
     public: string[];     // public RPC + sequencer endpoints
   };
+  /**
+   * A read whose answer MUST have changed between two blocks, used by
+   * `minter doctor` to prove the RPC honours historical `eth_call`.
+   *
+   * The Ink endpoint accepts a block tag and answers from latest state, so a
+   * past-state read looks perfectly successful and is silently wrong. Probing
+   * with a monotonic counter is the only way to tell the two apart.
+   */
+  historyCanary?: { to: string; data: string; label: string };
 }
 
 export const CHAINS: ChainProfile[] = [
@@ -101,6 +110,12 @@ export const CHAINS: ChainProfile[] = [
     name: "Ink",
     explorer: "https://explorer.inkonchain.com",
     nativeSymbol: "ETH",
+    // totalSupply() on the PressINK drop: rose 0 → 10,000 during the mint.
+    historyCanary: {
+      to: "0x37c3F265AF800D9459D5659d8ff0d0c7C4784A53",
+      data: "0x18160ddd",
+      label: "PressINK totalSupply()",
+    },
     rpc: {
       public: [
         "https://rpc-gel.inkonchain.com",
@@ -125,6 +140,12 @@ export const CHAINS: ChainProfile[] = [
     name: "Ink Sepolia",
     explorer: "https://explorer-sepolia.inkonchain.com",
     nativeSymbol: "ETH",
+    // pullCount() on the ScrapCage packs proxy: 0 at deploy, 34,689 today.
+    historyCanary: {
+      to: "0x2291D812Ed5C2bc1120add9174d0BBE42Ae8E833",
+      data: "0x1b22883a",
+      label: "ScrapCage pullCount()",
+    },
     rpc: {
       public: [
         "https://rpc-gel-sepolia.inkonchain.com",

@@ -29,6 +29,8 @@ import { inspectStoredSessions } from "./opensea-session";
 import { sessionDir, siweSessionsFile, legacySessionFile } from "./session-store";
 import { loadEnvKeys } from "./wizard";
 import { walletFileState } from "./wallet-file";
+import { historyIsReliable } from "./historical";
+import { JsonRpcProvider } from "ethers";
 
 type Level = "ok" | "warn" | "fail" | "info";
 
@@ -457,7 +459,7 @@ async function rpcSections(): Promise<Section[]> {
     byChain.set(chain.key, list);
   }
 
-  return CHAINS.map((chain) => {
+  return Promise.all(CHAINS.map(async (chain) => {
     const checks: Check[] = [];
     const probes = byChain.get(chain.key) ?? [];
     let usable = 0;
@@ -495,8 +497,43 @@ async function rpcSections(): Promise<Section[]> {
         detail: `set RPC_URL_${chain.key.toUpperCase()} or fix the endpoints above`,
       });
     }
+    // Reading history is a separate capability from reading now, and a node can
+    // silently fake it: Ink accepted a block tag and answered from latest state,
+    // which made two past-state reads look successful and wrong at the same time.
+    if (chain.historyCanary && usable > 0) {
+      const url = probes.find((p) => classifyProbe(p, chain.chainId).usable)?.url;
+      if (url) {
+        const probeProvider = new JsonRpcProvider(url, chain.chainId, { staticNetwork: true });
+        try {
+          const latest = await probeProvider.getBlockNumber();
+          const early = Math.max(1, latest - 200_000);
+          const verdict = await historyIsReliable(probeProvider, chain.historyCanary, early, { latestBlock: latest });
+          checks.push({
+            level: verdict.reliable ? "ok" : "warn",
+            label: "history",
+            detail: verdict.reliable
+              ? `${chain.historyCanary.label}: block ${early} differs from latest — past-state reads are real`
+              : `${chain.historyCanary.label}: ${verdict.detail}`,
+          });
+        } catch (e: any) {
+          checks.push({
+            level: "info",
+            label: "history",
+            detail: `not probed: ${e?.shortMessage ?? e?.message ?? e}`,
+          });
+        } finally {
+          probeProvider.destroy();
+        }
+      }
+    } else if (usable > 0) {
+      checks.push({
+        level: "info",
+        label: "history",
+        detail: "not probed — no canary configured for this chain",
+      });
+    }
     return { title: `RPC — ${chain.key} (chainId ${chain.chainId})`, checks };
-  });
+  }));
 }
 
 // ── Report ──────────────────────────────────────────────────────────────────
