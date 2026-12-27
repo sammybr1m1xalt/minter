@@ -15,6 +15,7 @@
 //     again immediately before any send.
 //   - no TTY and no --target means refuse, never block on a picker.
 import chalk from "chalk";
+import { fetchExplorerLogs } from "./explorer-logs";
 import { JsonRpcProvider, Wallet, formatEther, id as keccakId, Interface } from "ethers";
 import { CHAINS, explorerTx, resolveChain, type ChainProfile } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
@@ -403,6 +404,8 @@ export interface ScanResult {
   candidates: HotCandidate[];
   detail: string;
   chunks: number;
+  /** True when part of the window could not be read (throttling, page cap). */
+  truncated?: boolean;
 }
 
 /** Scan one chain's RPCs. A scan that cannot reach logs is UNKNOWN, not empty. */
@@ -563,22 +566,33 @@ export async function scanEtherscan(chainId: number, windowSec: number): Promise
   const from = Number(fromStr);
   if (!Number.isFinite(to) || !Number.isFinite(from)) throw new Error("bad block range from Etherscan");
   const raw: RawMintLog[] = [];
-  let truncatedShape: string | null = null;
+  let pages = 0;
+  const truncations: string[] = [];
   for (const shape of LOG_SHAPES) {
     const indexedFrom = shape.label === "erc721" ? "topic1" : "topic2";
-    const got: any[] = await etherscan({
-      chainid: String(chainId),
-      module: "logs",
-      action: "getLogs",
-      fromBlock: String(from),
-      toBlock: String(to),
-      topic0: shape.sig,
-      [indexedFrom]: ZERO_TOPIC,
+    // Etherscan caps getLogs at 1000 rows per page. The old code asked once and
+    // treated a full page as "truncated" — a partial answer with no way to get
+    // the remainder, and a throttled minute read as an empty chain. Paging with
+    // backoff either completes or reports WHY it did not.
+    const page = await fetchExplorerLogs({
+      url: ETHERSCAN_BASE,
+      params: {
+        chainid: String(chainId),
+        module: "logs",
+        action: "getLogs",
+        fromBlock: String(from),
+        toBlock: String(to),
+        topic0: shape.sig,
+        [indexedFrom]: ZERO_TOPIC,
+        apikey: etherscanKey() ?? "",
+      },
+      pageSize: 1000,
+      maxPages: 10,
+      deadlineMs: 45_000,
     });
-    // Etherscan caps getLogs at 1000 results. A full page is a truncated
-    // answer, not a complete scan — say so instead of ranking a partial set.
-    if (got.length >= 1000) truncatedShape = shape.label;
-    for (const l of got) {
+    pages += page.pages;
+    if (page.truncated) truncations.push(`${shape.label}: ${page.reason}`);
+    for (const l of page.logs) {
       raw.push({
         address: l.address ?? "",
         topics: Array.isArray(l.topics) ? l.topics : [],
@@ -590,10 +604,11 @@ export async function scanEtherscan(chainId: number, windowSec: number): Promise
   return {
     ok: true,
     candidates: rankLogs(raw),
-    detail: truncatedShape
-      ? `Etherscan 1000-result cap reached on ${truncatedShape} — results truncated`
+    detail: truncations.length
+      ? `etherscan partial — ${truncations.join("; ")}`
       : "etherscan",
-    chunks: 1,
+    chunks: Math.max(pages, 1),
+    truncated: truncations.length > 0,
   };
 }
 

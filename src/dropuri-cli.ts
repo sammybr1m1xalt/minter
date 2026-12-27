@@ -8,6 +8,7 @@
 // An unanswered scan is UNKNOWN (exit 2), never "no such event".
 import chalk from "chalk";
 import { AbiCoder, getAddress, id as keccakId } from "ethers";
+import { fetchExplorerLogs } from "./explorer-logs";
 
 const ETHERSCAN_BASE = "https://api.etherscan.io/v2/api";
 
@@ -92,8 +93,10 @@ export function decodeDropUriLog(log: any): DropUriEvent | null {
 
 export interface DropUriPage {
   events: DropUriEvent[];
-  /** Etherscan caps getLogs at 1000 results — exactly 1000 means truncated. */
+  /** True when a page was refused or the page cap was reached — never a silent partial. */
   truncated: boolean;
+  /** Why the read is partial (throttling, page cap, deadline). */
+  truncatedReason?: string | null;
 }
 
 export async function readDropUriEvents(args: DropUriArgs): Promise<DropUriPage> {
@@ -106,16 +109,27 @@ export async function readDropUriEvents(args: DropUriArgs): Promise<DropUriPage>
   }));
   const from = args.fromBlock ?? Math.max(0, to - args.blocks);
   if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error("bad block range");
-  const logs: any[] = await etherscan({
-    chainid: "1",
-    module: "logs",
-    action: "getLogs",
-    fromBlock: String(from),
-    toBlock: String(to),
-    topic0: DROP_URI_TOPIC0,
+  // Etherscan caps getLogs at 1000 rows per page, and a 50k-block range can hold
+  // more than that. Paginate instead of reporting the first page as the whole
+  // history; a page that stays throttled comes back as truncated WITH a reason.
+  const key = process.env.ETHERSCAN_API_KEY?.trim();
+  if (!key) throw new Error("ETHERSCAN_API_KEY is not set");
+  const page = await fetchExplorerLogs({
+    url: ETHERSCAN_BASE,
+    params: {
+      chainid: "1",
+      module: "logs",
+      action: "getLogs",
+      fromBlock: String(from),
+      toBlock: String(to),
+      topic0: DROP_URI_TOPIC0,
+      apikey: key,
+    },
+    pageSize: 1000,
+    maxPages: 20,
   });
-  const events = logs.map(decodeDropUriLog).filter((e: DropUriEvent | null): e is DropUriEvent => e !== null);
-  return { events, truncated: logs.length >= 1000 };
+  const events = page.logs.map(decodeDropUriLog).filter((e: DropUriEvent | null): e is DropUriEvent => e !== null);
+  return { events, truncated: page.truncated, truncatedReason: page.reason || null };
 }
 
 export async function runDropUriCli(argv: string[]): Promise<number> {
@@ -134,7 +148,11 @@ export async function runDropUriCli(argv: string[]): Promise<number> {
       return 0;
     }
     if (page.truncated) {
-      console.log(chalk.yellow(`  ⚠ truncated at Etherscan's 1000-result cap — use a shorter --from-block/--to-block range.`));
+      console.log(
+        chalk.yellow(
+          `  ⚠ partial read — ${page.truncatedReason ?? "some pages were refused"}; use a shorter --from-block/--to-block range.`
+        )
+      );
     }
     console.log(chalk.bold.white(`\nDropURIUpdated — ${events.length} event(s) read`));
     console.log(chalk.gray("  contract                                    block      uri"));
