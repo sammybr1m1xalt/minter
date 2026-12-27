@@ -109,28 +109,17 @@ export const CHAINS: ChainProfile[] = [
     },
   },
   {
-    // Ink Sepolia testnet — chain id 763373 (0xba62d), verified live 2026-12-27
-    // via both public RPCs below and explorer-sepolia.inkonchain.com. Home of
-    // the ScrapCage game deployment (/api/protocol, testnet: true, version 4).
-    // LOCAL ONLY: do not commit/push unless explicitly requested.
-    key: "ink-sepolia",
-    chainId: 763373,
-    name: "Ink Sepolia",
-    explorer: "https://explorer-sepolia.inkonchain.com",
-    nativeSymbol: "ETH",
-    rpc: {
-      public: [
-        "https://rpc-gel-sepolia.inkonchain.com",
-        "https://rpc-qnd-sepolia.inkonchain.com",
-      ],
-    },
-  },
-  {
-    // Ink Sepolia — verified live 2026-12-27: eth_chainId 0xba4e5 = 763373 on
-    // both endpoints below, and eth_getCode/eth_getStorageAt answer (used to
-    // resolve UUPS implementations when reporting selectors). Testnet: the
-    // explorer has no Etherscan-compatible API, so verified-ABI lookups will
-    // usually come back empty and selector names fall back to the bytecode.
+    // Ink Sepolia testnet — chain id 763373 (0xba4e5), verified live 2026-12-27:
+    // eth_chainId on both public RPCs below, eth_getCode/eth_getStorageAt answer
+    // (used to resolve UUPS implementations when reporting selectors), and
+    // explorer-sepolia.inkonchain.com responds. Home of the ScrapCage game
+    // deployment (/api/protocol, testnet: true, version 4). The explorer has no
+    // Etherscan-compatible API, so verified-ABI lookups usually come back empty
+    // and selector names fall back to the bytecode.
+    //
+    // ONE entry only: this chain was listed twice (identical key, id, name and
+    // endpoints), which put "Ink Sepolia" on the chain menu twice and made the
+    // numbering depend on which copy a lookup happened to hit.
     key: "ink-sepolia",
     chainId: 763373,
     name: "Ink Sepolia",
