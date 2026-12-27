@@ -8,7 +8,7 @@ import { CHAINS, explorerTx, formatNative, resolveChain, type ChainProfile } fro
 import { resolveRpcsForChain } from "./rpc-resolver";
 import {
   fetchAbi, deriveMintCandidates, classifyParam, synthFromAbi, probeAbiCandidate,
-  readPriceFromAbi, type AbiMintCandidate,
+  readPriceFromAbi, readPaymentFromRevert, type AbiMintCandidate,
 } from "./abi-mint";
 import {
   MINT_SIGNATURES, buildGenericMintTx, buildSeaDropGenericTx, detectPrice,
@@ -43,6 +43,13 @@ export interface SelectorReport {
   detail: string;
   price: string;
   priceWei: bigint;
+  /**
+   * Where this row's price came from. A contract-wide getter answers for one
+   * function at a time and is only an estimate for the rest; "revert" is the
+   * contract stating the required payment for this selector's own calldata;
+   * "none" means nothing answered and the cell reads ? rather than 0.0.
+   */
+  priceSource?: string;
   limits: string;
   limitExceeded: boolean;
   walletLimit: number | null;
@@ -401,6 +408,30 @@ export async function inspectMintSelectors(
       const synth = synthFromAbi(candidate, {
         to: from, amount, tokenId: 0n, proof: opts.proof, signature: opts.signature,
       });
+
+      // Price is a property of the selector, not of the contract. The table
+      // used to read one getter once (readPriceFromAbi) and stamp that number
+      // on every row — 0.0 on all of them when no known getter answered, even
+      // with payable functions in the list. Ask the contract about this
+      // calldata first; fall back to the shared getter as a labelled estimate.
+      let rowPrice = price;
+      let priceSource = priceInfo ? `getter:${(priceInfo as any).getter ?? (priceInfo as any).reader ?? "price"}` : "none";
+      if (candidate.payable && synth.ok) {
+        try {
+          const payIface = new Interface([`function ${candidate.signature} payable`]);
+          const paid = await readPaymentFromRevert(
+            address, provider,
+            payIface.encodeFunctionData(candidate.name, synth.args ?? []),
+            from, { abi }
+          );
+          if (paid) {
+            rowPrice = paid.price;
+            priceSource = paid.error ? `revert:${paid.error}` : "revert";
+          }
+        } catch {
+          // Keep the contract-level estimate; it is labelled as such.
+        }
+      }
       if (!synth.ok) {
         // The ABI says the function exists; we cannot supply its real proof.
         // A READ-ONLY probe with a dummy proof tells us whether the stage is
@@ -424,7 +455,7 @@ export async function inspectMintSelectors(
           ]);
           const callData = iface.encodeFunctionData(candidate.signature, dummy.args ?? []);
           try {
-            await provider.call({ to: address, from, data: callData, value: price });
+            await provider.call({ to: address, from, data: callData, value: rowPrice });
             stage = "LIVE (dummy proof passed — verify)";
           } catch (e: any) {
             const raw = e?.data ?? e?.info?.error?.data ?? e?.error?.data;
@@ -463,14 +494,15 @@ export async function inspectMintSelectors(
           walletLimit: limits.walletLimit, allowlistLimit: limits.allowlistLimit,
           mintedTotal: limits.mintedTotal, mintedAllowlist: limits.mintedAllowlist,
           detail: synth.reason ?? "cannot build calldata",
-          price: formatNative(price, chain.chainId), priceWei: price, exists: true, buildable: false,
+          price: priceSource === "none" ? "?" : formatNative(rowPrice, chain.chainId),
+          priceWei: rowPrice, priceSource, exists: true, buildable: false,
           fromAbi: source === "abi",
           inRuntime: source === "abi" || (dispatched ? dispatched.has(candidate.selector.toLowerCase()) : true),
           candidate, mintSelector: ms,
         });
         continue;
       }
-      const probe = await probeAbiCandidate(address, provider, candidate, synth.args ?? [], from, price);
+      const probe = await probeAbiCandidate(address, provider, candidate, synth.args ?? [], from, rowPrice);
       let status: string;
       let detail: string;
       if (probe.wouldSucceed) {
@@ -505,7 +537,9 @@ export async function inspectMintSelectors(
         limitExceeded: cls === "needs merkle proof" ? limits.allowlistExceeded : limits.publicExceeded,
         walletLimit: limits.walletLimit, allowlistLimit: limits.allowlistLimit,
         mintedTotal: limits.mintedTotal, mintedAllowlist: limits.mintedAllowlist,
-        detail, price: formatNative(price, chain.chainId), priceWei: price,
+        detail,
+        price: priceSource === "none" ? "?" : formatNative(rowPrice, chain.chainId),
+        priceWei: rowPrice, priceSource,
         exists: probe.exists || abi.length > 0,
         buildable: ms != null,
         fromAbi: source === "abi",
@@ -539,6 +573,16 @@ export function printSelectorTable(reports: SelectorReport[], chain: ChainProfil
         `${clip(r.cls, 22).padEnd(22)} | ${clip(r.status, 14).padEnd(14)} | ` +
         `${clip(r.stage, 32).padEnd(32)} | ${r.price} | ${clip(r.detail, 50)}`
     );
+  }
+  const sources = [...new Set(reports.map((r) => r.priceSource).filter(Boolean))] as string[];
+  if (sources.length) {
+    const describe = (src: string) =>
+      src === "revert" || src.startsWith("revert:")
+        ? `contract-reported required payment${src.includes(":") ? ` (${src.split(":")[1]})` : ""}`
+        : src === "none"
+          ? "unknown — no price getter answered and no payment error observed (? = not 0)"
+          : `shared getter ${src.split(":")[1]} (an estimate for other selectors)`;
+    console.log(chalk.gray(`  Price source: ${sources.map(describe).join(" · ")}`));
   }
   console.log(chalk.gray(`  Opens: ${reports[0]?.opens ?? "unknown"}`));
   console.log(chalk.gray(`  Limits: ${reports[0]?.limits ?? "unknown"}`));

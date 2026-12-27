@@ -8,7 +8,7 @@
 //     UNKNOWN regardless of whether the selector exists.
 import { describe, expect, it, vi } from "vitest";
 import { rankMintReports, decodeRevertWithAbi, type SelectorReport } from "../src/mint-inspect";
-import { probeAbiCandidate } from "../src/abi-mint";
+import { probeAbiCandidate, readPaymentFromRevert } from "../src/abi-mint";
 
 const report = (over: Partial<SelectorReport>): SelectorReport => ({
   rank: 0,
@@ -134,5 +134,48 @@ describe("decodeRevertWithAbi", () => {
     expect(decodeRevertWithAbi(ABI, undefined)).toBeNull();
     expect(decodeRevertWithAbi([], DATA)).toBeNull();
     expect(decodeRevertWithAbi(ABI, "0xdeadbeef")).toBeNull();
+  });
+});
+
+describe("readPaymentFromRevert", () => {
+  // A contract that states its price through a payment error. The probe must
+  // read it from the contract rather than trusting one shared getter.
+  const PAYMENT_ERROR = "0x0dd32d1c"; // WrongPayment(uint256,uint256)
+  const word = (v: bigint) => v.toString(16).padStart(64, "0");
+  const reverting = (expected: bigint) => ({
+    send: vi.fn(async (_m: string, params: any[]) => {
+      const sent = BigInt(params[0].value ?? "0x0");
+      throw { data: PAYMENT_ERROR + word(expected) + word(sent) };
+    }),
+    call: vi.fn(async () => "0x"),
+  });
+
+  it("extracts the required amount from the contract's own payment error", async () => {
+    const provider = reverting(630_000_000_000_000n);
+    const got = await readPaymentFromRevert(
+      "0x" + "22".repeat(20), provider as any, "0xa0712d68" + word(1n), "0x" + "cd".repeat(20)
+    );
+    expect(got?.price).toBe(630_000_000_000_000n);
+    expect(provider.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a two-word revert that is not about payment", async () => {
+    // AccessControlUnauthorizedAccount(address,bytes32): the second word is a
+    // role hash, so it does not track the value sent.
+    const roleError = "0xe2517d3f" + word(BigInt("0x1111111111111111111111111111111111111111")) +
+      "dfbefbf47cfe66b701d8cfdbce1de81c821590819cb07e71cb01b6602fb0ee27";
+    const provider = { send: vi.fn(async () => { throw { data: roleError }; }), call: vi.fn(async () => "0x") };
+    const got = await readPaymentFromRevert(
+      "0x" + "22".repeat(20), provider as any, "0x40c10f19" + word(1n), "0x" + "cd".repeat(20)
+    );
+    expect(got).toBeNull();
+  });
+
+  it("returns null when the call succeeds at 1 wei (a free mint)", async () => {
+    const provider = { send: vi.fn(async () => "0x"), call: vi.fn(async () => "0x") };
+    const got = await readPaymentFromRevert(
+      "0x" + "22".repeat(20), provider as any, "0xa0712d68" + word(1n), "0x" + "cd".repeat(20)
+    );
+    expect(got).toBeNull();
   });
 });

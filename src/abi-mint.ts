@@ -376,6 +376,80 @@ export interface ProbeResult {
  *   - exists: true, wouldSucceed: true  → the mint would go through
  */
 /**
+ * Ask the contract what it charges for THIS calldata.
+ *
+ * A contract-wide price getter (readPriceFromAbi) can only answer for the one
+ * function it was written for, and returns null for contracts that use another
+ * name — which is how every row of a report ended up showing 0.0. The contract
+ * will state the price itself if the call underpays: PressINK answers
+ * WrongPayment(630000000000000, 620000000000000).
+ *
+ * Error names are not portable, so the evidence used is the shape plus a
+ * consistency check: probe twice with different msg.value (0 and 1 wei). A
+ * payment error reports how much arrived, so the second word tracks the value
+ * sent while the first stays fixed. Anything else (a role check, an ERC-721
+ * error) fails that test and is rejected — no name list to maintain.
+ */
+export async function readPaymentFromRevert(
+  contract: string,
+  provider: JsonRpcProvider,
+  data: string,
+  from: string,
+  opts: { abi?: any[] } = {}
+): Promise<{ price: bigint; error: string | null } | null> {
+  const probe = async (value: bigint): Promise<string | null> => {
+    try {
+      await withRpcTimeout(
+        callWithBalanceOverride(provider, { to: contract, from, data, value }),
+        DEFAULT_READ_TIMEOUT_MS,
+        `readPaymentFromRevert(${value})`
+      );
+      return null;
+    } catch (e: any) {
+      if (isIndeterminateRpcError(e)) return null;
+      const raw = e?.data ?? e?.info?.error?.data ?? e?.error?.data;
+      return typeof raw === "string" && raw.length >= 2 + 8 + 128 ? raw : null;
+    }
+  };
+
+  const wordsOf = (raw: string): bigint[] | null => {
+    const hex = raw.slice(2 + 8);
+    if (hex.length < 128) return null;
+    const out: bigint[] = [];
+    for (let i = 0; i + 64 <= hex.length && out.length < 2; i += 64) {
+      try {
+        out.push(BigInt("0x" + hex.slice(i, i + 64)));
+      } catch {
+        return null;
+      }
+    }
+    return out.length === 2 ? out : null;
+  };
+
+  const zero = await probe(0n);
+  if (!zero) return null;
+  const one = await probe(1n);
+  if (!one) return null;
+  const a = wordsOf(zero);
+  const b = wordsOf(one);
+  if (!a || !b) return null;
+  // Expected amount identical in both runs, "amount received" tracking what we
+  // actually sent — that is a payment error and nothing else.
+  if (a[0] !== b[0] || a[0] === 0n) return null;
+  if (a[1] !== 0n || b[1] !== 1n) return null;
+
+  let error: string | null = null;
+  if (opts.abi?.length) {
+    try {
+      error = new Interface(opts.abi as any).parseError(zero)?.name ?? null;
+    } catch {
+      error = null;
+    }
+  }
+  return { price: a[0], error };
+}
+
+/**
  * eth_call with a temporary balance override.
  *
  * A payable probe from a wallet that holds nothing fails with OutOfFunds — which
