@@ -1555,7 +1555,7 @@ interface UniversalTxRequest {
   maxPriorityFeePerGas: bigint;
 }
 
-async function executeUniversalMint(
+export async function executeUniversalMint(
   plan: UniversalMintPlan,
   walletKeys: string[],
   rpcUrls: string[],

@@ -102,7 +102,27 @@ export const CHAINS: ChainProfile[] = [
     explorer: "https://explorer.inkonchain.com",
     nativeSymbol: "ETH",
     rpc: {
-      public: ["https://rpc-gel.inkonchain.com"],
+      public: [
+        "https://rpc-gel.inkonchain.com",
+        "https://ink.drpc.org",
+      ],
+    },
+  },
+  {
+    // Ink Sepolia testnet — chain id 763373 (0xba62d), verified live 2026-12-27
+    // via both public RPCs below and explorer-sepolia.inkonchain.com. Home of
+    // the ScrapCage game deployment (/api/protocol, testnet: true, version 4).
+    // LOCAL ONLY: do not commit/push unless explicitly requested.
+    key: "ink-sepolia",
+    chainId: 763373,
+    name: "Ink Sepolia",
+    explorer: "https://explorer-sepolia.inkonchain.com",
+    nativeSymbol: "ETH",
+    rpc: {
+      public: [
+        "https://rpc-gel-sepolia.inkonchain.com",
+        "https://rpc-qnd-sepolia.inkonchain.com",
+      ],
     },
   },
   {
@@ -197,6 +217,7 @@ const DEFAULT_EXPLORER = "https://basescan.org";
 // resolve to the same BNB Chain profile.
 const CHAIN_KEY_ALIASES: Record<string, string> = {
   bsc: "bnb",
+  "ink-testnet": "ink-sepolia",
 };
 
 // Resolve a chain by its numeric chainId (from the live network) or by its

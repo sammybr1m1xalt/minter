@@ -44,7 +44,8 @@ export type MintAdapter =
   | "seadrop-public"
   | "seadrop-allowlist"
   | "generic-registry"
-  | "abi-driven";
+  | "abi-driven"
+  | "site-plan";
 
 export interface UniversalMintPlan {
   adapter: MintAdapter;
@@ -76,6 +77,8 @@ export interface UniversalMintPlan {
   preSend?: (to: string, value: bigint) => Promise<string[]>;
   /** Invalidate a single-use credential after any send attempt (including RBF). */
   consumeCredential?: () => void;
+  /** Release providers/handles held by the plan after execution. */
+  cleanup?: () => void;
   /** Credential used by this plan, for provenance and wallet-binding checks. */
   gate?: GateSolution;
   /** When set, this plan's credential is bound to exactly this buyer address. */

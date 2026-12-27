@@ -130,7 +130,8 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
                       dry-run then buy (--window, --chain, --top, --max-price-impact,
                       --no-enrich, --no-buy, --target, --wallets, --rbf, --yes)
   --classify <ca> --chain <key>   read-only: ERC-20 / Base B20 / BEP-20 (BNB informal B20) vs ERC-721 /
-                       ERC-1155 / ERC-5679, EOA, proxy, callable scripts + routing\n  --selectors <ca> --chain <key>  read-only: report ALL function selectors on a contract\n                       (dispatch-table scan + ABI names; alias --all-selectors)\n  --abi-file <path> | --abi-url <url>  supply an ABI for an unverified contract\n  --abi-contract <name>  which contract to take from a multi-contract ABI payload\n\n  A target may also be given positionally (npm start -- <target>) when it is not\n  passed to --fcfs.\n\nExamples\n  npm start -- --fcfs de-bots\n  npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01\n  npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179\n  npm start -- --fcfs 0xabc… on base --quantity 3 --wallets all\n\nEverything not passed as a flag is asked interactively: keys, chain, quantity,\nNFT link, RPC, gas, timing and replace-by-fee. Optional defaults can be set in .env.\n`;
+<<<<<<< Updated upstream
+                       ERC-1155 / ERC-5679, EOA, proxy, callable scripts + routing\n  --selectors <ca> --chain <key>  read-only: report ALL function selectors on a contract\n                       (dispatch-table scan + ABI names; alias --all-selectors)\n  --abi-file <path> | --abi-url <url>  supply an ABI for an unverified contract\n  --abi-contract <name>  which contract to take from a multi-contract ABI payload\n\n  A target may also be given positionally (npm start -- <target>) when it is not\n  passed to --fcfs.\n\nExamples\n  npm start -- --fcfs de-bots\n  npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01\n  npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179\n  npm start -- --fcfs 0xabc… on base --quantity 3 --wallets all\n\nEverything not passed as a flag is asked interactively: keys, chain, quantity,\nNFT link, RPC, gas, timing and replace-by-fee. Optional defaults can be set in .env.\n`
 
 interface CliFlags {
   fcfs: string | null;
@@ -159,6 +160,8 @@ interface CliFlags {
   mode: "nft" | "token" | null;
   /** Report all function selectors on a contract (read-only). */
   selectors: boolean;
+  /** Path to a local site-plan descriptor JSON. */
+  sitePlan: string | null;
   rpc: string[];
   rest: string[];
 }
@@ -180,7 +183,7 @@ function parseFlags(argv: string[]): CliFlags {
     site: null,
     siteBrowser: false,
     proof: null, signature: null, watchPhase: null, atGraceMs: 120_000,
-    mode: null, selectors: false, rpc: [],
+    mode: null, selectors: false, sitePlan: null, rpc: [],
     rest: [],
   };
 
@@ -211,6 +214,7 @@ function parseFlags(argv: string[]): CliFlags {
       out.mode = m;
     }
     else if (a === "--selectors" || a === "--all-selectors") out.selectors = true;
+    else if (a === "--site-plan") out.sitePlan = value(a, argv[++i]);
     else if (a === "--rpc") out.rpc.push(value(a, argv[++i]));
     else if (a === "--rbf") out.rbf = true;
     else if (a === "--site-auth") out.siteAuth = true;
@@ -376,6 +380,20 @@ async function main(): Promise<void> {
       process.exit(code);
     } catch (e: any) {
       console.error(chalk.red(`\n❌ selectors failed: ${e?.message ?? e}\n`));
+      closePrompts();
+      process.exit(1);
+    }
+  }
+
+  // Descriptor-driven site mint plan runs alone (dry-run first unless --yes).
+  if (args.includes("--site-plan")) {
+    try {
+      const { runSitePlanCli } = await import("./site-plan");
+      const code = await runSitePlanCli(args.filter((a) => a !== "--site-plan"));
+      closePrompts();
+      process.exit(code);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ site-plan failed: ${e?.message ?? e}\n`));
       closePrompts();
       process.exit(1);
     }
