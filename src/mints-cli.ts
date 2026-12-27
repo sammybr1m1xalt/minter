@@ -1,6 +1,7 @@
 // `--mints <contract|target>` — report every mint-looking selector on a
 // contract, classify what each needs and whether it is open now, then target
 // several of them serially.
+import { existsSync, readFileSync } from "node:fs";
 import chalk from "chalk";
 import { Wallet } from "ethers";
 import { resolveChain } from "./chains";
@@ -169,6 +170,7 @@ interface MintsArgs {
   abiUrl: string | null;
   abiContract: string | null;
   abiFromSite: string | null;
+  explicitArgs: Record<string, string> | null;
 }
 
 function parseMintsArgs(args: string[]): MintsArgs {
@@ -177,7 +179,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     proof: null, signature: null, site: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
     wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false, siteBrowser: false,
-    abiFile: null, abiUrl: null, abiContract: null, abiFromSite: null,
+    abiFile: null, abiUrl: null, abiContract: null, abiFromSite: null, explicitArgs: null,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -212,6 +214,23 @@ function parseMintsArgs(args: string[]): MintsArgs {
     else if (a === "--abi-url") out.abiUrl = value(a);
     else if (a === "--abi-contract") out.abiContract = value(a);
     else if (a === "--abi-from-site") out.abiFromSite = value(a);
+    else if (a === "--args-json") {
+      // Values this tool cannot derive — a permit id and its signature, a terms
+      // id, an expiry — supplied by the operator, keyed by ABI parameter name.
+      const raw = value(a);
+      let text = raw;
+      if (raw.startsWith("@") || existsSync(raw)) text = readFileSync(raw.startsWith("@") ? raw.slice(1) : raw, "utf8");
+      try {
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected a JSON object");
+        const out2: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed)) out2[k] = String(v);
+        out.explicitArgs = out2;
+      } catch (e: any) {
+        console.error(chalk.red(`\n❌ --args-json: ${e?.message ?? e}\n`));
+        process.exit(2);
+      }
+    }
     else if (a === "--site-auth") out.siteAuth = true;
     else if (a === "--site-browser") out.siteBrowser = true;
     else if (a === "--yes" || a === "-y") out.yes = true;
@@ -355,6 +374,7 @@ export async function runMintsCli(args: string[]): Promise<number> {
     amount: numericQty,
     proof,
     signature,
+    explicitArgs: opts.explicitArgs ?? undefined,
     suppliedAbi: supplied?.abi,
     dispatched,
   });

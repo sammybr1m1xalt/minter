@@ -8,7 +8,7 @@
 //     UNKNOWN regardless of whether the selector exists.
 import { describe, expect, it, vi } from "vitest";
 import { rankMintReports, decodeRevertWithAbi, type SelectorReport } from "../src/mint-inspect";
-import { probeAbiCandidate, readPaymentFromRevert } from "../src/abi-mint";
+import { probeAbiCandidate, readPaymentFromRevert, synthFromAbi } from "../src/abi-mint";
 
 const report = (over: Partial<SelectorReport>): SelectorReport => ({
   rank: 0,
@@ -177,5 +177,50 @@ describe("readPaymentFromRevert", () => {
       "0x" + "22".repeat(20), provider as any, "0xa0712d68" + word(1n), "0x" + "cd".repeat(20)
     );
     expect(got).toBeNull();
+  });
+});
+
+describe("synthFromAbi with operator-supplied arguments", () => {
+  // buy(uint64 termsId, uint8 count, uint256 maxTotal, uint32 oddsVersion,
+  //     uint64 permit, uint40 expiry, bytes signature)
+  // termsId/permit/expiry carry values that exist only off-chain. Without a way
+  // to supply them the call was permanently "unclassifiable parameter", so the
+  // tool could describe it but never build or simulate it.
+  const BUY = {
+    name: "buy", signature: "buy(uint64,uint8,uint256,uint32,uint64,uint40,bytes)",
+    selector: "0x49c26d34", stateMutability: "payable", payable: true,
+    inputs: [
+      { name: "termsId", type: "uint64" }, { name: "count", type: "uint8" },
+      { name: "maxTotal", type: "uint256" }, { name: "oddsVersion", type: "uint32" },
+      { name: "permit", type: "uint64" }, { name: "expiry", type: "uint40" },
+      { name: "signature", type: "bytes" },
+    ],
+  };
+  const SIG = "0x" + "ab".repeat(65);
+
+  it("refuses when the off-chain values are missing", () => {
+    const got = synthFromAbi(BUY, { to: "0x" + "cd".repeat(20), amount: 1n, tokenId: 0n });
+    expect(got.ok).toBe(false);
+    // It refuses at the first thing it cannot supply — here the signature, and
+    // the permit/terms id are equally underivable.
+    expect(got.reason).toMatch(/needs a signature|unclassifiable parameter/);
+  });
+
+  it("builds the exact call once they are supplied", () => {
+    const got = synthFromAbi(BUY, {
+      to: "0x" + "cd".repeat(20), amount: 1n, tokenId: 0n, signature: SIG,
+      explicitArgs: { termsId: "1", maxTotal: "10000000000000000", oddsVersion: "3", permit: "42", expiry: "1798403956" },
+    });
+    expect(got.ok).toBe(true);
+    expect(got.args).toEqual([1n, 1n, 10_000_000_000_000_000n, 3n, 42n, 1_798_403_956n, SIG]);
+  });
+
+  it("refuses a value that does not fit the parameter type", () => {
+    const got = synthFromAbi(BUY, {
+      to: "0x" + "cd".repeat(20), amount: 1n, tokenId: 0n, signature: SIG,
+      explicitArgs: { termsId: "not-a-number", maxTotal: "1", oddsVersion: "3", permit: "1", expiry: "1" },
+    });
+    expect(got.ok).toBe(false);
+    expect(got.reason).toMatch(/not a uint64/);
   });
 });

@@ -184,6 +184,45 @@ export function deriveMintCandidates(abi: any[]): AbiMintCandidate[] {
 
 // ── Argument synthesis from ABI ─────────────────────────────────────────────
 
+/** Coerce an operator-supplied string to the ABI type, or refuse it. */
+function coerceExplicit(value: string, type: string): any | undefined {
+  const v = value.trim();
+  if (/^u?int\d*$/.test(type)) {
+    try {
+      const n = BigInt(v);
+      if (n < 0n && type.startsWith("uint")) return undefined;
+      return n;
+    } catch {
+      return undefined;
+    }
+  }
+  if (type === "address") return /^0x[0-9a-fA-F]{40}$/.test(v) ? v : undefined;
+  if (type === "bool") return v === "true" ? true : v === "false" ? false : undefined;
+  if (/^bytes\d*$/.test(type)) {
+    if (!/^0x([0-9a-fA-F]{2})*$/.test(v)) return undefined;
+    if (/^bytes\d+$/.test(type)) {
+      const want = 2 * Number(type.slice(5));
+      if (v.length - 2 !== want) return undefined;
+    }
+    return v;
+  }
+  if (type === "string") return value;
+  if (/\[\]$/.test(type)) {
+    // Comma-separated list of the element type.
+    const elem = type.replace(/\[\]$/, "");
+    const parts = v.split(",").map((x) => x.trim()).filter((x) => x.length > 0);
+    if (!parts.length) return undefined;
+    const out: any[] = [];
+    for (const part of parts) {
+      const c = coerceExplicit(part, elem);
+      if (c === undefined) return undefined;
+      out.push(c);
+    }
+    return out;
+  }
+  return undefined;
+}
+
 export interface SynthContext {
   to: string;
   amount: bigint;
@@ -192,6 +231,19 @@ export interface SynthContext {
   signature?: string;
   /** Token id, when the contract exposes one. */
   tokenId?: bigint;
+  /**
+   * Values the operator supplied for parameters this tool cannot derive —
+   * keyed by parameter name, exactly as the ABI spells it.
+   *
+   * Some mints take arguments that exist only off-chain: ScrapCage's
+   * buy(termsId, count, maxTotal, oddsVersion, permit, expiry, signature) needs
+   * a server-issued permit id and its signature. Without a way to hand those
+   * over, such a call was always "unclassifiable parameter" — the tool could
+   * describe it but never simulate it, so it could never fire it either.
+   * Nothing here is invented: a value present in this map is used verbatim,
+   * a value absent from it still refuses.
+   */
+  explicitArgs?: Record<string, string>;
 }
 
 export interface SynthResult {
@@ -286,7 +338,26 @@ export function synthFromAbi(
 ): SynthResult {
   const args: any[] = [];
 
+  const explicit = ctx.explicitArgs ?? {};
+  const explicitFor = (name: string): string | undefined => {
+    if (Object.prototype.hasOwnProperty.call(explicit, name)) return explicit[name];
+    const key = Object.keys(explicit).find((k) => k.toLowerCase() === name.toLowerCase());
+    return key ? explicit[key] : undefined;
+  };
+
   for (const input of candidate.inputs) {
+    // An operator-supplied value always wins: it is the only source for
+    // permit-style arguments, and it lets a derived argument be overridden when
+    // the operator knows better (a specific token id, a different recipient).
+    const given = explicitFor(input.name);
+    if (given !== undefined) {
+      const coerced = coerceExplicit(given, input.type);
+      if (coerced === undefined) {
+        return { ok: false, reason: `supplied value for ${input.name} is not a ${input.type}: ${given}` };
+      }
+      args.push(coerced);
+      continue;
+    }
     const role = classifyParam(input.name, input.type);
 
     switch (role) {

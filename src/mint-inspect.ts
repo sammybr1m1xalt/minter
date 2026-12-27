@@ -343,6 +343,9 @@ export async function inspectMintSelectors(
   opts: {
     apiKey?: string; rpc?: string[]; amount?: bigint; timeoutMs?: number;
     proof?: string[]; signature?: string;
+    /** Operator-supplied argument values for parameters this tool cannot derive
+     *  (permit ids, expiries, terms ids) — keyed by ABI parameter name. */
+    explicitArgs?: Record<string, string>;
     /** ABI supplied by the caller (--abi-file / --abi-url); wins over explorer lookups. */
     suppliedAbi?: any[];
     /** Selectors the contract really dispatches, when known. Catalog entries outside
@@ -407,6 +410,7 @@ export async function inspectMintSelectors(
       const cls = classifyCandidate(candidate);
       const synth = synthFromAbi(candidate, {
         to: from, amount, tokenId: 0n, proof: opts.proof, signature: opts.signature,
+        explicitArgs: opts.explicitArgs,
       });
 
       // Price is a property of the selector, not of the contract. The table
@@ -444,6 +448,7 @@ export async function inspectMintSelectors(
           tokenId: 0n,
           proof: opts.proof ?? ["0x" + "00".repeat(32)],
           signature: opts.signature ?? "0x" + "00".repeat(65),
+          explicitArgs: opts.explicitArgs,
         });
         if (dummy.ok) {
           // Decode the custom error from the ABI, not just ethers' generic
