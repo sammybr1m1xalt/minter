@@ -352,6 +352,23 @@ async function main(): Promise<void> {
   // so every CLI path below is untouched.
   const wantsMenu = args.includes("--menu");
   if (args.includes("--gui") && !wantsMenu) {
+    // Provision before anything else: dependencies, then a compiled CLI, then a
+    // compiled window — whatever is missing or stale, once, out loud. Telling the
+    // operator to go and run `npm install` and `npm run build:app` is a poor answer
+    // to `--gui`, and on a fresh or stale checkout it is the only thing standing
+    // between them and a window. MINTER_GUI_NO_PROVISION=1 leaves it all to whoever
+    // manages the machine. This runs before the launch import on purpose: on a
+    // partial build that import is exactly what would fail.
+    try {
+      const { ensureWindow } = await import("./gui/ensure");
+      ensureWindow({
+        log: (line) => console.log(chalk.gray(line)),
+        warn: (line) => console.error(chalk.yellow(line)),
+      });
+    } catch (e: any) {
+      console.error(chalk.gray(`  could not check the build: ${e?.message ?? e}`));
+    }
+
     // dist/ can be partial (an interrupted build, a `build:app` without `build`).
     // Saying so beats a MODULE_NOT_FOUND stack from inside a lazy import.
     let launchModule: typeof import("./gui/launch");

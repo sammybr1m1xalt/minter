@@ -72,6 +72,13 @@ prints one line saying so, takes about fifteen seconds the first time, and does
 nothing at all afterwards. Nothing is asked interactively, and a plain CLI run
 never touches the window's dependencies.
 
+`minter --gui` does the same for itself, whatever way it was started — the
+installed binary, `node dist/index.js`, a checkout someone pulled a week ago. If
+the dependencies are missing it installs them, and if `dist/` is missing or older
+than `src/` it compiles it again before the window opens; on a read-only copy it
+installs Electron machine-wide instead of failing, and `MINTER_GUI_NO_PROVISION=1`
+turns the whole thing off. See [one command, first time](docs/gui.md#one-command-first-time).
+
 Want the window as one self-contained executable instead of `npm` + Electron?
 `npm run package:linux` (or `package:mac` / `package:win`) writes
 `release/minter-<platform>-<arch>/minter` — node, Chromium and the CLI included, no

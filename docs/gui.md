@@ -12,11 +12,39 @@ npm start -- --gui       # open the window (same thing as `npm run app`)
 
 ## One command, first time
 
-`npm start -- --gui` (and `npm run app`, which is the same thing without the flag)
-builds whatever is missing before it runs: `dist/`, the window's compile, Electron
-itself. That is `scripts/start.cjs` — the single entry for both the CLI and the
-window, so the two cannot drift apart. Set `MINTER_SKIP_AUTOBUILD=1` to run the
-CLI exactly as it is on disk.
+`minter --gui` provisions itself. If the window cannot open because something is
+missing or stale on this machine, it installs it and compiles it — once, in the
+open, before it plans the launch:
+
+| what it finds | what it does |
+|---|---|
+| `node_modules` missing, or Electron not installed | `npm install --include=dev` |
+| `dist/index.js` missing, or older than `src/` | `npm run build` |
+| `dist/gui/app/main.js` missing, or older than `src/` | `npm run build:app` |
+
+then it opens the window. What you see on a first run is one line of why, npm's own
+output, and `window ready`. A rebuild is never attempted on a timestamp it cannot
+trust: sources must be more than two seconds newer than the build, so a build that
+just finished is not rebuilt on the next launch.
+
+Two cases it handles differently, both on purpose:
+
+- **A read-only copy** (a system-wide `npm i -g minter`, a root-owned checkout, a
+  Nix store) cannot be compiled into. If it only lacks the engine, Electron is
+  installed **machine-wide** (`npm install -g electron@<the range package.json
+  asks for>`); if its build is stale, it says so with the exact command instead of
+  failing halfway through a compile it was never going to be allowed to finish.
+- **A packaged build** ships its own `dist/` and no `src/`. It has nothing to
+  install and nothing to compile, so it does nothing — or, if its compiled window
+  is missing entirely, it says the package is incomplete rather than trying to
+  build one.
+
+`MINTER_GUI_NO_PROVISION=1` switches the whole thing off, for a machine where
+somebody else manages the build (a package manager, a CI image, a read-only mount).
+`npm start -- --gui` keeps its own `scripts/start.cjs` preflight — install what is
+missing, compile what is missing — and the two agree: by the time the CLI runs,
+there is usually nothing left for it to do. `MINTER_SKIP_AUTOBUILD=1` turns off
+that older shim as before.
 
 ## If the window does not appear
 
