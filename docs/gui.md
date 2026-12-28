@@ -1,105 +1,105 @@
-# GUI (`--gui`)
+# The window (`npm run app`)
 
-`--gui` opens an action menu in your terminal that drives this CLI. It is **optional**:
-without the flag nothing changes, and every existing command, flag and default behaves
-exactly as before.
+`npm run app` opens **minter** as a desktop application: its own window, action list
+on the left, the form in the middle, a live console on the right.
+
+![The minter window](img/gui-window.png)
+
+```bash
+npm install          # one extra devDependency: electron
+npm run app
+```
+
+It is a **driver over the CLI**, not a second implementation. Pressing *Run* builds
+argv with the same `buildArgv` the tests already pin and spawns the same
+`dist/index.js` a terminal would. So every refusal the CLI makes is still made here:
+
+- `--max-price` is still the ceiling, and a missing ceiling still refuses.
+- The contract screen still runs before anything is signed.
+- `unknown ≠ zero`: an unreadable price, balance or gas estimate is still a refusal.
+- The third-party auth-gate scan still runs first on `--mints`.
+- A blank required field is refused before a child process exists.
+
+## What is on screen
+
+| Region | What it does |
+|---|---|
+| **Left** | Every action, grouped. `⌘K` / `Ctrl K` searches it. A ⚡ marks the actions that can send. |
+| **Middle** | The form for the selected action — labels, help text, required markers, conditional fields, select options and validation, all generated from the action registry. Under it: the exact command line, and **Run**. Nothing runs on its own. |
+| **Right** | The run, live: the child's real output with its colours, a `filter` box, `follow`, `copy`, and a **Table** view that turns `--selectors` / `--lp-inspect` output into columns (and widens itself to make room). **Runs** lists past jobs; click one to replay it. |
+
+Keyboard: `⌘K` search, `⌘↵` run, `Esc` closes the wallet popover.
+
+## The wallet passphrase
+
+Click the wallet chip. The passphrase is **checked against the wallet file before it
+is kept** — the file the CLI would actually read (`WALLETS_FILE` or `wallets.json`):
+
+| What is on disk | What the chip says |
+|---|---|
+| encrypted, and the passphrase opens it | `wallet: unlocked · 2` |
+| encrypted, wrong passphrase | refused, with the reason — nothing is stored |
+| no wallet file | says so: keys would have to come from the environment |
+| unencrypted | says no passphrase is needed |
+| unreadable / unsupported version | says why |
+
+A held passphrase lives **in the main process's memory** and is handed to the child as
+`WALLETS_PASSPHRASE` for the length of a run — never argv (which `ps` shows), never a
+log line, never a response. `Forget` drops it, and so does quitting.
+
+## Why the window is shaped this way
+
+- **No HTTP server, no port, no token.** The renderer is local files; the only way it
+  can reach the CLI is the preload bridge (`src/gui/app/preload.js`), which exposes a
+  handful of named calls and nothing else. There is no URL to leak and no origin check
+  to get wrong.
+- **contextIsolation on, nodeIntegration off, sandbox on**, window-open denied and
+  navigation blocked. A strict CSP forbids inline script, so a string that reaches the
+  page cannot become code.
+- **The window cannot invent a flag.** It sends an action id and field values; the main
+  process builds argv from the registry.
+- **Colour works because it is asked for.** chalk turns colour off when stdout is a
+  pipe, so children get `FORCE_COLOR=1` and the console pane parses ANSI onto classes.
+
+## Looking at it without running it
+
+```bash
+npm run gui:preview     # writes gui-preview.html
+```
+
+That file inlines the same CSS and JS the window loads and stubs the bridge with fake
+output, so the interface can be opened in any browser (or sent to someone) without
+Electron. Only the bridge is fake; the layout is the real one.
+
+`npm run gui:shot` captures the window to `shot.png` — useful on a headless box
+(`xvfb-run -a npm run gui:shot`) where "it compiles" is not the same as "it renders".
+
+## When there is no window: `--gui`
+
+Over SSH, in a container, or on a machine without a display, the same registry drives a
+shell menu:
 
 ```bash
 npm start -- --gui
 ```
 
 ```
-  minter gui — every action below is the CLI you already have
   Mint
     1) Mints — inspect selectors, then fire ⚡
-    …
-  Health
-    6) Doctor — keys, wallets, RPC and history health
-    7) Auth gate scan — can a headless run even finish?
-
+  …
   › pick a number, type to filter, or q to quit: auth
 ```
 
-It is a terminal UI on purpose: numbered menus, one question per field, no raw-mode
-key handling — the same voice as the wizard, and it works identically over SSH and in
-any shell. **Nothing listens on a port and nothing is served over the network**, so
-there is no token to leak, no origin check to get wrong, and no cross-site request
-surface to defend.
-
-## The wallet passphrase
-
-You type it **into the run itself**. Because the child process is spawned with the
-terminal attached, the CLI's own masked prompt (`getpass`) handles it — the passphrase
-never passes through the menu, is never held by it, and cannot be forgotten or
-half-stored. If you would rather not be prompted, export `WALLETS_PASSPHRASE`
-(`promptWalletPassphrase` now stays silent when that variable is set) or use a
-`wallets.json` that is not encrypted.
-
-If the passphrase is wrong, the run says so and exits; if the wallet file is missing,
-the run says that too. Either way the message comes from the code that actually reads
-the file, not from a badge in a menu.
-
-## It is a driver, not a second implementation
-
-The GUI contains **no mint logic**. Each screen is a form; pressing *Run* builds argv
-and spawns the same entrypoint a terminal would:
-
-```
-form { actionId: "mints", values: { target, chain, maxPrice, yes } }
-  → argv  --mints 0xabc… --chain base --max-price 0.01 --yes
-  → child `node dist/index.js --mints …`
-```
-
-Because of that, every safety property of the CLI applies unchanged:
-
-- `--max-price` is still the ceiling, and a missing ceiling still refuses.
-- The contract screen still runs before anything is signed.
-- `unknown ≠ zero`: an unreadable gas estimate, balance or price is still a refusal
-  and never a silent 0.
-- The third-party auth-gate scan still runs first on `--mints`, so a site that
-  requires an X account is still refused (and now also available on its own as
-  `--auth-scan <url>`).
-- A blank *required* field throws before anything spawns; empty optional fields are
-  omitted entirely, so the CLI sees the invocation a human would have typed.
-
-`src/gui/actions.ts` is data plus one argv builder (`buildArgv`);
-`src/gui/tui.ts` is menus and prompts. Both are covered by tests that assert the
-refusals rather than the happy path — including a scripted walk through the whole
-menu with the I/O injected, so no terminal is needed.
-
-## Output
-
-The run itself writes to your terminal: colours, progress lines, prompts, tables —
-all of it, unmodified, because it is the real process on the real stdout. Scrollback,
-search and copy are your terminal's. When it exits, the menu tells you the exit code
-and how to get back:
-
-```
-  command
-    minter --mints 0xabc… --chain base --max-price 0.01
-
-  run it? (y/N): y
-  …
-
-  ✓ finished cleanly (exit 0).
-
-  press enter to return to the menu
-```
-
-Anything that was refused was refused by the CLI, with the CLI's own wording — the
-menu only ever passes argv through.
-
-## Limits worth knowing
-
-- **It needs a real terminal.** With a piped stdin `--gui` refuses to start rather
-  than asking questions nobody can answer; scripting should use the flags directly.
-- **No mouse, no live two-pane view.** Long tables scroll in your terminal instead.
-- **It does not decide anything for you**: no default `--yes`, no auto-selected rows,
-  no guessed price. Every confirmation defaults to *no*.
+One question per field, the exact argv printed, then the child spawned with the
+terminal attached — so its prompts (including the wallet passphrase) work natively.
+It opens no port either. See the menu's own notes in the section above; the rules are
+identical because both faces read `src/gui/actions.ts`.
 
 ## What it does not do
 
+- It does not decide anything for you: no default `--yes`, no auto-selected rows, no
+  guessed price. Every run is confirmed by a button you pressed.
 - It does not store history, sessions or passphrases across restarts.
 - It does not handle third-party sign-in. If a site gates its mint behind X (Twitter)
-  or a CAPTCHA, the auth-gate scan still refuses, and completing that gate stays a
-  manual browser step — the same rule the CLI follows.
+  or a CAPTCHA, the auth-gate scan still refuses; completing that gate stays a manual
+  browser step, exactly as with the CLI.

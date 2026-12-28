@@ -49,7 +49,13 @@ const chain = (required = true): ActionField => ({
   flag: "--chain",
   type: "select",
   required,
-  options: [{ value: "", label: "default" }, ...CHAIN_OPTIONS],
+  options: [
+    // The CLI has a chain default of its own; this entry is "not chosen yet", and
+    // the form refuses until a chain is picked. A mint on the wrong chain is the
+    // expensive kind of mistake.
+    { value: "", label: "choose a chain…" },
+    ...CHAIN_OPTIONS,
+  ],
 });
 
 const f = {

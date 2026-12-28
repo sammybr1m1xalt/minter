@@ -1,0 +1,283 @@
+// ── The desktop app's driver ─────────────────────────────────────────────────
+//
+// Everything the window can do lives here, with no Electron import in sight, so
+// the whole thing is testable without a display: the window is a view over this
+// class and nothing else.
+//
+// Same rule as the shell menu: it drives the CLI. `buildArgv` turns a form into a
+// command line, the child is the real `dist/index.js`, and the app inherits every
+// refusal the CLI already makes (--max-price, the contract screen, unknown ≠ zero,
+// the auth-gate scan). No mint logic is re-implemented behind the buttons.
+
+import { spawn as nodeSpawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { ACTIONS, actionById, buildArgv, type GuiAction } from "../actions";
+import { checkWalletPassphrase, type WalletPassCheck } from "../wallet-check";
+
+export interface JobLine {
+  stream: "out" | "err";
+  line: string;
+}
+
+export interface Job {
+  id: string;
+  actionId: string;
+  label: string;
+  argv: string[];
+  startedAt: number;
+  endedAt: number | null;
+  exitCode: number | null;
+  lines: JobLine[];
+  /** Lines dropped from the front of the buffer, counted out loud, never silently. */
+  dropped: number;
+  /** True when the child was handed WALLETS_PASSPHRASE (the value is never exposed). */
+  walletUnlocked: boolean;
+  warnings: string[];
+}
+
+export interface ChildHandle {
+  stop: () => void;
+}
+
+export type SpawnFn = (
+  argv: string[],
+  env: Record<string, string | undefined>,
+  onLine: (stream: "out" | "err", line: string) => void,
+  onExit: (code: number | null) => void
+) => ChildHandle;
+
+export interface DriverOptions {
+  execPath?: string;
+  scriptPath?: string;
+  spawnImpl?: SpawnFn;
+  maxLines?: number;
+  maxJobs?: number;
+  verifyPassphrase?: (pass: string) => WalletPassCheck;
+}
+
+export interface UnlockResult {
+  held: boolean;
+  note: string;
+  wallet: WalletPassCheck | null;
+}
+
+type Listener = (event: "line", job: Job, line: JobLine) => void;
+type EndListener = (event: "end", job: Job) => void;
+
+const defaultSpawn: SpawnFn = (argv, env, onLine, onExit) => {
+  const child = nodeSpawn(argv[0], argv.slice(1), {
+    env: env as NodeJS.ProcessEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const pump = (stream: "out" | "err") => (buf: Buffer) => {
+    for (const line of buf.toString("utf8").split(/\r?\n/)) {
+      if (line.trim() !== "") onLine(stream, line);
+    }
+  };
+  child.stdout?.on("data", pump("out"));
+  child.stderr?.on("data", pump("err"));
+  child.on("error", (e) => {
+    onLine("err", `could not start the CLI: ${e.message}`);
+    onExit(null);
+  });
+  child.on("exit", (code) => onExit(code));
+  return {
+    stop: () => {
+      try {
+        child.kill("SIGTERM");
+        const t = setTimeout(() => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            /* already gone */
+          }
+        }, 3000);
+        if (typeof t.unref === "function") t.unref();
+      } catch {
+        /* already gone */
+      }
+    },
+  };
+};
+
+/** Quote a token for display, so the preview can be pasted into a shell. */
+export function shellQuote(token: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(token) ? token : `'${token.replace(/'/g, `'\\''`)}'`;
+}
+
+export class GuiDriver {
+  private readonly execPath: string;
+  private readonly scriptPath: string;
+  private readonly spawnImpl: SpawnFn;
+  private readonly maxLines: number;
+  private readonly maxJobs: number;
+  private readonly verifyPassphrase: (pass: string) => WalletPassCheck;
+
+  private jobs: Job[] = [];
+  private children = new Map<string, ChildHandle>();
+  private lineListeners: Listener[] = [];
+  private endListeners: EndListener[] = [];
+
+  /** Held in this process's memory only — never argv, never disk, never a log. */
+  private walletPassphrase: string | null = null;
+  private walletReport: WalletPassCheck | null = null;
+
+  constructor(opts: DriverOptions = {}) {
+    this.execPath = opts.execPath ?? process.execPath;
+    this.scriptPath = opts.scriptPath ?? process.argv[1] ?? "";
+    this.spawnImpl = opts.spawnImpl ?? defaultSpawn;
+    this.maxLines = opts.maxLines ?? 6000;
+    this.maxJobs = opts.maxJobs ?? 50;
+    this.verifyPassphrase = opts.verifyPassphrase ?? ((pass: string) => checkWalletPassphrase(pass));
+  }
+
+  // ── registry ───────────────────────────────────────────────────────────────
+
+  listActions(): GuiAction[] {
+    return ACTIONS;
+  }
+
+  action(id: string): GuiAction | undefined {
+    return actionById(id);
+  }
+
+  /** The command a set of form values would run, without running it. */
+  preview(actionId: string, values: Record<string, unknown>): { argv: string[]; warnings: string[] } {
+    const action = actionById(actionId);
+    if (!action) throw new Error(`unknown action: ${actionId}`);
+    return buildArgv(action, values);
+  }
+
+  // ── wallet ─────────────────────────────────────────────────────────────────
+
+  /**
+   * Verify the passphrase against the wallet file before holding it.
+   *
+   * "Held" is not "works": a typo, or an unlock on a machine with no wallet file,
+   * must say so here rather than fail inside a child later.
+   */
+  unlock(passphrase: string): UnlockResult {
+    if (typeof passphrase !== "string" || !passphrase) {
+      return { held: false, note: "the passphrase was empty", wallet: null };
+    }
+    let check: WalletPassCheck;
+    try {
+      check = this.verifyPassphrase(passphrase);
+    } catch (e: any) {
+      this.walletReport = null;
+      return { held: false, note: e?.message ?? "could not read the wallet file", wallet: null };
+    }
+    this.walletReport = check;
+    if (!check.usable) {
+      this.walletPassphrase = null;
+      return { held: false, note: check.note, wallet: check };
+    }
+    this.walletPassphrase = passphrase;
+    return { held: true, note: check.note, wallet: check };
+  }
+
+  forget(): void {
+    this.walletPassphrase = null;
+    this.walletReport = null;
+  }
+
+  hasWalletPassphrase(): boolean {
+    return !!this.walletPassphrase;
+  }
+
+  walletState(): { held: boolean; wallet: WalletPassCheck | null } {
+    return { held: !!this.walletPassphrase, wallet: this.walletReport };
+  }
+
+  /** Tests only: skip the file check and hold a passphrase directly. */
+  _holdPassphraseForTest(pass: string | null): void {
+    this.walletPassphrase = pass;
+  }
+
+  // ── jobs ───────────────────────────────────────────────────────────────────
+
+  onLine(fn: Listener): void {
+    this.lineListeners.push(fn);
+  }
+
+  onEnd(fn: EndListener): void {
+    this.endListeners.push(fn);
+  }
+
+  start(actionId: string, values: Record<string, unknown>): { job: Job; warnings: string[] } {
+    const action = actionById(actionId);
+    if (!action) throw new Error(`unknown action: ${actionId}`);
+
+    const { argv, warnings } = buildArgv(action, values);
+    const id = randomBytes(6).toString("hex");
+    const job: Job = {
+      id,
+      actionId: action.id,
+      label: action.label,
+      argv,
+      startedAt: Date.now(),
+      endedAt: null,
+      exitCode: null,
+      lines: [],
+      dropped: 0,
+      walletUnlocked: !!(action.needsWalletPass && this.walletPassphrase),
+      warnings,
+    };
+    this.jobs.unshift(job);
+    if (this.jobs.length > this.maxJobs) this.jobs.pop();
+
+    const env: Record<string, string | undefined> = { ...process.env };
+    if (action.needsWalletPass && this.walletPassphrase) env.WALLETS_PASSPHRASE = this.walletPassphrase;
+    else delete env.WALLETS_PASSPHRASE;
+    // The app's console parses ANSI, but chalk turns colour off when stdout is a
+    // pipe. Ask for it explicitly so the log looks like the terminal's.
+    env.FORCE_COLOR = "1";
+
+    const handle = this.spawnImpl(
+      [this.execPath, this.scriptPath, ...argv],
+      env,
+      (stream, line) => {
+        const entry: JobLine = { stream, line };
+        job.lines.push(entry);
+        if (job.lines.length > this.maxLines) {
+          job.lines.shift();
+          job.dropped++;
+        }
+        for (const fn of this.lineListeners) fn("line", job, entry);
+      },
+      (code) => {
+        job.exitCode = code;
+        job.endedAt = Date.now();
+        this.children.delete(id);
+        for (const fn of this.endListeners) fn("end", job);
+      }
+    );
+    this.children.set(id, handle);
+    return { job, warnings };
+  }
+
+  stop(jobId: string): boolean {
+    const handle = this.children.get(jobId);
+    if (!handle) return false;
+    handle.stop();
+    return true;
+  }
+
+  /** Jobs without their line buffers, for the history list. */
+  listJobs(): Omit<Job, "lines">[] {
+    return this.jobs.map(({ lines, ...rest }) => ({ ...rest, lineCount: lines.length }) as any);
+  }
+
+  job(id: string): Job | undefined {
+    return this.jobs.find((j) => j.id === id);
+  }
+
+  running(): number {
+    return this.children.size;
+  }
+}
+
+/** The argv a human would type, for the preview line. */
+export function displayCommand(argv: string[]): string {
+  return ["minter", ...argv.map(shellQuote)].join(" ");
+}

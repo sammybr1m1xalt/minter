@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; base-uri 'none'">
+<title>minter</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z" fill="currentColor"/></svg>
+    </span>
+    <span class="brand-name">minter</span>
+    <span class="brand-ver">v1.0</span>
+  </div>
+
+  <div class="search">
+    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <input id="search" type="text" placeholder="Search actions" autocomplete="off" spellcheck="false">
+    <kbd id="search-kbd">⌘K</kbd>
+  </div>
+
+  <div class="topbar-right">
+    <button id="wallet-chip" class="wallet-chip" aria-haspopup="dialog">
+      <span class="dot" id="wallet-dot"></span>
+      <span id="wallet-text">wallet: locked</span>
+    </button>
+    <div class="run-chip" id="run-chip" hidden>
+      <span class="spin" aria-hidden="true"></span>
+      <span id="run-chip-text">running</span>
+      <button id="stop" class="btn tiny danger">stop</button>
+    </div>
+  </div>
+</header>
+
+<div class="wallet-pop" id="wallet-pop" role="dialog" aria-label="Wallet passphrase" hidden>
+  <h3>Wallet passphrase</h3>
+  <p class="pop-note" id="wallet-note">Checked against the wallet file before it is kept. Held in memory only.</p>
+  <input id="pass" type="password" placeholder="passphrase" autocomplete="off" spellcheck="false">
+  <div class="pop-actions">
+    <button id="unlock" class="btn primary">Unlock</button>
+    <button id="forget" class="btn">Forget</button>
+  </div>
+  <p class="pop-path" id="wallet-path"></p>
+</div>
+
+<main>
+  <aside class="sidebar">
+    <div class="side-scroll" id="action-list"></div>
+    <div class="side-foot">
+      <span id="action-count">—</span>
+      <span class="legend"><b>⚡</b> can send</span>
+    </div>
+  </aside>
+
+  <section class="center">
+    <div class="empty" id="empty">
+      <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
+        <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#5cc8ff" stop-opacity=".9"/><stop offset="1" stop-color="#4ade80" stop-opacity=".55"/>
+        </linearGradient></defs>
+        <circle cx="32" cy="32" r="26" fill="none" stroke="url(#g)" stroke-width="1.5" stroke-dasharray="3 4"/>
+        <path d="M35 14 22 35h9l-2 15 13-21h-9z" fill="url(#g)"/>
+      </svg>
+      <h2>Pick an action</h2>
+      <p>Every action here is a command you could type. The form builds it, you see it, then it runs.</p>
+      <p class="empty-hint">Press <kbd>⌘K</kbd> to search, <kbd>⌘↵</kbd> to run.</p>
+    </div>
+
+    <div class="action" id="action" hidden>
+      <div class="action-head">
+        <div>
+          <div class="crumbs"><span id="a-group">—</span><span class="sep">/</span><span id="a-id">—</span></div>
+          <h1 id="a-label">—</h1>
+          <p id="a-summary">—</p>
+        </div>
+        <span class="badge-send" id="a-send" hidden>can send</span>
+      </div>
+
+      <form id="form" class="fields" autocomplete="off"></form>
+
+      <div class="action-bar">
+        <div class="preview">
+          <span class="prompt">$</span>
+          <code id="argv-preview">—</code>
+        </div>
+        <button id="run" class="btn primary run" type="button">Run <kbd>⌘↵</kbd></button>
+      </div>
+      <div class="warnings" id="warnings"></div>
+    </div>
+  </section>
+
+  <section class="console">
+    <div class="console-head">
+      <div class="tabs">
+        <button class="tab on" data-view="console">Console</button>
+        <button class="tab" data-view="table">Table</button>
+        <button class="tab" data-view="runs">Runs</button>
+      </div>
+      <div class="console-tools">
+        <input id="filter" type="text" placeholder="filter output" autocomplete="off" spellcheck="false">
+        <button id="follow" class="btn tiny on" title="Scroll to the newest line">follow</button>
+        <button id="copy" class="btn tiny" title="Copy the visible output">copy</button>
+        <button id="clear" class="btn tiny">clear</button>
+      </div>
+    </div>
+    <div class="console-body">
+      <div id="out" class="out"></div>
+      <div id="tablev" class="tablev" hidden></div>
+      <div id="runs" class="runs" hidden></div>
+      <div id="out-empty" class="out-empty">
+        <p>No output yet.</p>
+        <p class="dim">Pick an action, fill it in, press Run. Nothing is sent until you do.</p>
+      </div>
+    </div>
+    <div class="console-foot">
+      <span id="stat-state">idle</span>
+      <span id="stat-lines">0 lines</span>
+      <span id="stat-exit"></span>
+    </div>
+  </section>
+</main>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="view-model.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

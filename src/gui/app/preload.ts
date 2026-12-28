@@ -1,0 +1,58 @@
+// The entire surface the window has. Everything below is a thin, shape-checked
+// call into the main process; there is no Node, no fs, no child_process and no
+// network in the renderer's world.
+//
+// Note what is NOT here: no way to read the wallet passphrase back, no way to run
+// an arbitrary command line, and no way to reach argv other than through the
+// action registry — the window cannot invent a flag the CLI does not have.
+//
+// This file is TypeScript rather than plain JavaScript on purpose: tsc only emits
+// what it compiles, so a hand-written preload.js would be missing from dist/ and
+// the window would start with no bridge at all.
+
+import { contextBridge, ipcRenderer } from "electron";
+
+type Line = { stream: "out" | "err"; line: string };
+type Unsubscribe = () => void;
+
+export interface MinterBridge {
+  listActions: () => Promise<unknown[]>;
+  preview: (actionId: string, values: Record<string, unknown>) => Promise<unknown>;
+  unlock: (passphrase: string) => Promise<unknown>;
+  forget: () => Promise<unknown>;
+  walletState: () => Promise<unknown>;
+  run: (actionId: string, values: Record<string, unknown>) => Promise<unknown>;
+  stop: (jobId: string) => Promise<boolean>;
+  listJobs: () => Promise<unknown[]>;
+  replay: (jobId: string) => Promise<unknown>;
+  onLine: (cb: (payload: { jobId: string } & Line) => void) => Unsubscribe;
+  onEnd: (cb: (payload: { jobId: string; exitCode: number | null; endedAt: number }) => void) => Unsubscribe;
+}
+
+const bridge: MinterBridge = {
+  listActions: () => ipcRenderer.invoke("actions:list"),
+  preview: (actionId, values) => ipcRenderer.invoke("actions:preview", actionId, values),
+
+  unlock: (passphrase) => ipcRenderer.invoke("wallet:unlock", passphrase),
+  forget: () => ipcRenderer.invoke("wallet:forget"),
+  walletState: () => ipcRenderer.invoke("wallet:state"),
+
+  run: (actionId, values) => ipcRenderer.invoke("run:start", actionId, values),
+  stop: (jobId) => ipcRenderer.invoke("run:stop", jobId),
+  listJobs: () => ipcRenderer.invoke("jobs:list"),
+  replay: (jobId) => ipcRenderer.invoke("jobs:replay", jobId),
+
+  onLine: (cb) => {
+    const handler = (_e: unknown, payload: unknown) => cb(payload as { jobId: string } & Line);
+    ipcRenderer.on("job:line", handler);
+    return () => ipcRenderer.removeListener("job:line", handler);
+  },
+  onEnd: (cb) => {
+    const handler = (_e: unknown, payload: unknown) =>
+      cb(payload as { jobId: string; exitCode: number | null; endedAt: number });
+    ipcRenderer.on("job:end", handler);
+    return () => ipcRenderer.removeListener("job:end", handler);
+  },
+};
+
+contextBridge.exposeInMainWorld("minter", bridge);

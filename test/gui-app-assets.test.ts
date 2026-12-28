@@ -1,0 +1,77 @@
+// The window's files have to be somewhere the compiled app can find them.
+//
+// This is not a style test: a preload script written as plain .js is silently
+// left out of dist/ by tsc, and the app then starts with no bridge at all — every
+// button dead, no error in the build. The paths below are the ones main.ts uses.
+
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { describe, expect, it } from "vitest";
+import { PRELOAD_PATH, RENDERER_DIR, createWindow } from "../src/gui/app/main";
+
+const repo = path.join(__dirname, "..");
+
+describe("app assets", () => {
+  it("points the window at the renderer sources", () => {
+    // main.ts lives in dist/gui/app at runtime; from src/ the same relative walk
+    // lands on the repo root.
+    expect(path.resolve(RENDERER_DIR)).toBe(path.join(repo, "src", "gui", "app", "renderer"));
+    for (const file of ["index.html", "app.css", "app.js", "view-model.js"]) {
+      expect(fs.existsSync(path.join(RENDERER_DIR, file)), `${file} is missing`).toBe(true);
+    }
+  });
+
+  it("compiles the preload script instead of shipping a stray .js", () => {
+    // tsc emits what it compiles: a .js preload would never reach dist/.
+    const source = path.join(repo, "src", "gui", "app", "preload.ts");
+    expect(fs.existsSync(source), "preload must be TypeScript so tsc emits it").toBe(true);
+    expect(fs.existsSync(path.join(repo, "src", "gui", "app", "preload.js"))).toBe(false);
+    expect(path.basename(PRELOAD_PATH)).toBe("preload.js");
+  });
+
+  it("loads the renderer without booting Electron in this process", () => {
+    // Importing main.ts must not start an app: it only boots when it is the entry.
+    expect(typeof createWindow).toBe("function");
+  });
+
+  it("keeps inline script forbidden in the window", () => {
+    const html = fs.readFileSync(path.join(RENDERER_DIR, "index.html"), "utf8");
+    const csp = /content="([^"]*)"/.exec(html.replace(/\s+/g, " "))?.[1] ?? "";
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).not.toContain("unsafe-inline");
+    expect(csp).toContain("default-src 'none'");
+  });
+});
+
+describe("ipc contract", () => {
+  const read = (rel: string) => fs.readFileSync(path.join(repo, rel), "utf8");
+
+  it("registers exactly the channels the preload script calls", () => {
+    const preload = read("src/gui/app/preload.ts");
+    const main = read("src/gui/app/main.ts");
+    const invoked = new Set([...preload.matchAll(/ipcRenderer\.invoke\("([^"]+)"/g)].map((m) => m[1]));
+    const handled = new Set([...main.matchAll(/ipcMain\.handle\("([^"]+)"/g)].map((m) => m[1]));
+    // A typo on either side is a dead button with no build error, which is the
+    // worst kind of bug in a UI whose whole job is to run commands.
+    expect([...invoked].sort()).toEqual([...handled].sort());
+  });
+
+  it("sends the two event channels main emits", () => {
+    const preload = read("src/gui/app/preload.ts");
+    const main = read("src/gui/app/main.ts");
+    const listened = new Set([...preload.matchAll(/ipcRenderer\.on\("([^"]+)"/g)].map((m) => m[1]));
+    const sent = new Set([...main.matchAll(/webContents\.send\("([^"]+)"/g)].map((m) => m[1]));
+    expect([...listened].sort()).toEqual([...sent].sort());
+  });
+
+  it("only calls bridge methods the preload actually exposes", () => {
+    const preload = read("src/gui/app/preload.ts");
+    const renderer = read("src/gui/app/renderer/app.js");
+    // The bridge object literal is the source of truth for what exists.
+    const body = preload.slice(preload.indexOf("const bridge"), preload.indexOf("contextBridge.exposeInMainWorld"));
+    const exposed = new Set([...body.matchAll(/^\s{2}(\w+):/gm)].map((m) => m[1]));
+    const used = new Set([...renderer.matchAll(/\bapi\.(\w+)\(/g)].map((m) => m[1]));
+    expect(used.size).toBeGreaterThan(5);
+    for (const method of used) expect(exposed.has(method), `renderer calls api.${method}`).toBe(true);
+  });
+});
