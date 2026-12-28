@@ -13,6 +13,7 @@ import * as path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   canPull,
+  resolveRoot,
   changedAreas,
   planUpdateSteps,
   readRepoSnapshot,
@@ -35,6 +36,11 @@ function fakeGit(table: Record<string, { status?: number; stdout?: string }>): E
     return { status: hit.status ?? 0, stdout: hit.stdout ?? "" };
   };
 }
+
+/** No command may be started by a test unless the test says so, and says which. */
+const neverRuns = (command: string[]): { status: number | null } => {
+  throw new Error(`a test tried to run: ${command.join(" ")}`);
+};
 
 /** The real checkout root, so "v1.7.5" in a report is a real version and not a stub. */
 const ROOT = path.join(__dirname, "..");
@@ -259,8 +265,12 @@ async function run(
       writable: () => true,
       exec,
       ensure: over.ensure,
-      run: over.run,
-      // A unit test must never move a checkout: the pull is always a stand-in here.
+      // A unit test must never move a checkout or start a build. Both the pull and
+      // the steps are stand-ins by default, and the default *throws* rather than
+      // quietly succeeding: this file once let a real `npm run build:app` escape
+      // into CI (where it found no npm at the injected path) and turned the run
+      // red. A test that expects a command has to say which one.
+      run: over.run ?? neverRuns,
       pull: over.pull ?? (() => ({ status: 0 })),
     });
   } finally {
@@ -272,7 +282,11 @@ async function run(
 
 describe("runUpdateCli", () => {
   it("says already up to date — with the version and the commit it means", async () => {
-    const { code, out } = await run([], pullable({ "rev-list --left-right --count HEAD...@{u}": { stdout: "0\t0\n" } }));
+    // `ensure: () => []` keeps this about the git verdict: whether this disk
+    // happens to have a compiled window is another test's question.
+    const { code, out } = await run([], pullable({ "rev-list --left-right --count HEAD...@{u}": { stdout: "0\t0\n" } }), {
+      ensure: () => [],
+    });
     expect(code).toBe(0);
     expect(out).toMatch(/already up to date/);
     expect(out).toContain("main@7ba4fa5");
@@ -439,5 +453,101 @@ describe("runUpdateCli", () => {
     const { code } = await run([], pullable({ "rev-list --left-right --count HEAD...@{u}": { stdout: "1\t1\n" } }), { ensure: plan });
     expect(code).toBe(2);
     expect(plan).not.toHaveBeenCalled();
+  });
+});
+
+describe("nothing in this file can touch the machine it runs on", () => {
+  // The bug this pins: the first version of these tests injected git but not the
+  // build runner, so a test that reached the staleness planner started a real
+  // `npm run build:app`. It passed here and failed in CI, where the injected npm
+  // path does not exist. A unit test must not shell out at all.
+  it("has no default that spawns: every path here is a stand-in", async () => {
+    const { code } = await run([], pullable({ "rev-list --left-right --count HEAD...@{u}": { stdout: "0\t0\n" } }), {
+      ensure: () => [{ id: "build:app", why: "the window was never compiled", command: ["npm", "run", "build:app"], label: "compiling the window" }],
+    }).catch((e) => ({ code: -1, out: String(e) }));
+    // The default runner throws, so the entry point fails loudly instead of
+    // running a build — which is exactly what a test wants to know.
+    expect(code).toBe(-1);
+  });
+});
+
+describe("a rebuild that cannot run says which program is missing", () => {
+  it("names the binary instead of reporting an exit code of null", async () => {
+    const { code, out } = await run([], pullable({ "rev-list --left-right --count HEAD...@{u}": { stdout: "0\t0\n" } }), {
+      ensure: () => [{ id: "build", why: "the CLI is stale", command: ["/nowhere/npm", "run", "build"], label: "compiling the CLI" }],
+    });
+    expect(code).toBe(1);
+    expect(out).toMatch(/cannot rebuild: \/nowhere\/npm is not there/);
+    expect(out).toMatch(/the pull is done and the code is current; the build is not/);
+  });
+});
+
+describe("which checkout gets updated", () => {
+  it("uses the build's own directory when that is a checkout", () => {
+    const exec = fakeGit({ "rev-parse --is-inside-work-tree": { stdout: "true\n" } });
+    expect(resolveRoot({ cwd: "/somewhere", exec })).toBe(ROOT);
+  });
+
+  it("falls back to the checkout you are standing in when the binary lives elsewhere", () => {
+    // A machine-wide install of a non-checkout, run from inside a clone: the clone
+    // is what the operator means by "update this".
+    const exec: Exec = (command) => {
+      const key = command.slice(1).join(" ");
+      if (key === "rev-parse --is-inside-work-tree") return { status: 0, stdout: "false\n" };
+      if (key === "-C /work/minter rev-parse --show-toplevel") return { status: 0, stdout: "/work/minter\n" };
+      return { status: 128, stdout: "fatal: nope\n" };
+    };
+    expect(resolveRoot({ cwd: "/work/minter", exec })).toBe("/work/minter");
+  });
+
+  it("stays put and lets the refusal explain when neither is a checkout", () => {
+    const exec: Exec = () => ({ status: 128, stdout: "fatal: not a git repository\n" });
+    // The build's own directory — so the refusal names the copy it could not update.
+    expect(resolveRoot({ cwd: "/nowhere", exec })).toBe(ROOT);
+  });
+});
+
+describe("the rebuild follows the pull, not the whole tree", () => {
+  const exists = (paths: string[]) => (p: string) => paths.includes(p);
+
+  it("recompiles only the CLI when only CLI files changed — dist already has a window", () => {
+    const plan = planUpdateSteps({
+      root: "/r",
+      changed: ["src/mints-cli.ts"],
+      npm: "/usr/bin/npm",
+      exists: exists(["/r/dist/index.js", "/r/dist/gui/app/main.js"]),
+    });
+    expect(plan.steps.map((s) => s.id)).toEqual(["build"]);
+  });
+
+  it("recompiles only the window when only window files changed", () => {
+    const plan = planUpdateSteps({
+      root: "/r",
+      changed: ["src/gui/app/renderer/app.js"],
+      npm: "/usr/bin/npm",
+      exists: exists(["/r/dist/index.js", "/r/dist/gui/app/main.js"]),
+    });
+    expect(plan.steps.map((s) => s.id)).toEqual(["build:app"]);
+  });
+
+  it("still compiles a half that is simply not there — dist/ is gitignored", () => {
+    const plan = planUpdateSteps({
+      root: "/r",
+      changed: ["src/mints-cli.ts"],
+      npm: "/usr/bin/npm",
+      exists: exists(["/r/dist/index.js"]),
+    });
+    expect(plan.steps.map((s) => s.id)).toEqual(["build", "build:app"]);
+    expect(plan.steps[1].why).toMatch(/has not been compiled/);
+  });
+
+  it("installs first when the manifest moved too", () => {
+    const plan = planUpdateSteps({
+      root: "/r",
+      changed: ["package-lock.json", "src/a.ts"],
+      npm: "/usr/bin/npm",
+      exists: exists(["/r/dist/index.js", "/r/dist/gui/app/main.js"]),
+    });
+    expect(plan.steps.map((s) => s.id)).toEqual(["install", "build"]);
   });
 });

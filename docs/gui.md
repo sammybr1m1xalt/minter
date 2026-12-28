@@ -49,8 +49,14 @@ that older shim as before.
 ### Keeping it current: `--update`
 
 The provisioning above fixes a *broken* build. `--update` fixes an *old* one: it
-fast-forwards the checkout to the branch it tracks, then reuses exactly the same
-staleness plan, so the rebuild after a pull is the same decision `--gui` makes.
+fast-forwards the checkout to the branch it tracks, then rebuilds. After a pull it
+knows exactly which files moved, so it recompiles only the half they belong to — a
+one-line CLI fix does not recompile the window. When there is nothing to pull it
+falls back to the same staleness plan `--gui` provisions with.
+
+It updates the checkout the binary belongs to, or — when the binary lives elsewhere
+(a machine-wide install, `npm link`) — the checkout you are standing in. The first
+line of its output prints which directory it is acting on.
 
 ```bash
 npm start -- --update          # pull, then rebuild what changed

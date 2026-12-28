@@ -145,6 +145,32 @@ export function defaultRoot(): string {
   return path.dirname(__dirname);
 }
 
+/**
+ * Which checkout to update.
+ *
+ * Normally the one this build belongs to. But `minter` is often installed
+ * elsewhere (a machine-wide `npm i -g`, `npm link`, a second checkout) while the
+ * operator stands in the checkout they mean — so if the build's own directory is
+ * not a git work tree and the working directory is, the working directory wins.
+ * The report prints the root it acted on, so there is no doubt about which copy
+ * moved.
+ */
+export function resolveRoot(opts: { root?: string; cwd?: string; exec?: Exec } = {}): string {
+  if (opts.root) return opts.root;
+  const exec = opts.exec ?? defaultExec;
+  const buildRoot = defaultRoot();
+  const isRepo = (dir: string) =>
+    exec(["git", "-C", dir, "rev-parse", "--is-inside-work-tree"], dir).stdout.trim() === "true";
+  if (isRepo(buildRoot)) return buildRoot;
+  const cwd = opts.cwd ?? process.cwd();
+  if (cwd !== buildRoot) {
+    // --show-toplevel is the checkout root, whatever subdirectory you are in.
+    const top = exec(["git", "-C", cwd, "rev-parse", "--show-toplevel"], cwd);
+    if (top.status === 0 && top.stdout.trim()) return top.stdout.trim();
+  }
+  return buildRoot;
+}
+
 /** Read everything the decision needs, in one pass. */
 export function readRepoSnapshot(opts: {
   root?: string;
@@ -292,8 +318,13 @@ export function planUpdateSteps(opts: {
   npm: string | null;
   /** Read the disk for the staleness half; injectable for tests. */
   ensure?: () => EnsureStep[];
+  /** Does this file exist? Injectable for tests. */
+  exists?: (p: string) => boolean;
 }): { steps: EnsureStep[]; skipped: string | null } {
   const areas = changedAreas(opts.changed);
+  const exists = opts.exists ?? fs.existsSync;
+  const cliPath = path.join(opts.root, "dist", "index.js");
+  const appPath = path.join(opts.root, "dist", "gui", "app", "main.js");
   const steps: EnsureStep[] = [];
   if (areas.deps && opts.npm) {
     steps.push({
@@ -302,6 +333,31 @@ export function planUpdateSteps(opts: {
       command: [opts.npm, "install", "--include=dev", "--no-audit", "--no-fund"],
       label: "installing dependencies",
     });
+  }
+  // A pull tells us exactly what changed, so only the half that changed is
+  // rebuilt — a one-line CLI fix should not recompile the window. A half that was
+  // never built (dist/ is gitignored, so a fresh clone has neither) is still
+  // built, because "not stale" is not the same as "there".
+  if (opts.changed.length > 0 && !opts.ensure) {
+    const compileCli = areas.cli || !exists(cliPath);
+    const compileApp = areas.app || !exists(appPath);
+    if (compileCli && opts.npm) {
+      steps.push({
+        id: "build",
+        why: areas.cli ? "the pull changed CLI sources" : "the CLI has not been compiled",
+        command: [opts.npm, "run", "build"],
+        label: "compiling the CLI",
+      });
+    }
+    if (compileApp && opts.npm) {
+      steps.push({
+        id: "build:app",
+        why: areas.app ? "the pull changed window sources" : "the window has not been compiled",
+        command: [opts.npm, "run", "build:app"],
+        label: "compiling the window",
+      });
+    }
+    return { steps, skipped: null };
   }
   if (opts.ensure) {
     for (const step of opts.ensure()) {
@@ -357,6 +413,7 @@ export async function runUpdateCli(
   args: string[],
   deps: {
     root?: string;
+    cwd?: string;
     exec?: Exec;
     /** Overrides for tests: which git and npm to use, and whether the root writes. */
     git?: string | null;
@@ -380,7 +437,7 @@ export async function runUpdateCli(
     return 2;
   }
 
-  const root = deps.root ?? defaultRoot();
+  const root = deps.root ?? resolveRoot({ exec: deps.exec, cwd: deps.cwd });
   const exec = deps.exec ?? defaultExec;
   const read = () =>
     readRepoSnapshot({ root, exec, git: deps.git, npm: deps.npm, writable: deps.writable });
@@ -508,6 +565,17 @@ function finishUpdate(o: {
       chalk.gray(o.changed.length === 0 ? "  nothing to rebuild — the build is current\n" : "  nothing to rebuild — the code did not change\n")
     );
     return 0;
+  }
+  // A step whose binary is not there cannot run, and "exited null" is not an
+  // answer: name the program and where it was looked for.
+  for (const step of plan.steps) {
+    const bin = step.command[0];
+    if (path.isAbsolute(bin) && !fs.existsSync(bin)) {
+      console.error(chalk.red(`\n❌ cannot rebuild: ${bin} is not there (needed for: ${step.label}).`));
+      console.error(chalk.gray(`   → ${step.command.join(" ")}`));
+      console.error(chalk.gray(`   the pull is done and the code is current; the build is not.\n`));
+      return 1;
+    }
   }
   console.log(chalk.gray(`  rebuilding: ${plan.steps.map((s) => s.why).join("; ")}`));
   const result = runEnsure({ steps: plan.steps, blocked: null, skipped: null }, {
