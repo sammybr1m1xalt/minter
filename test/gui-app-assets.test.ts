@@ -82,6 +82,23 @@ describe("app assets", () => {
     expect(code).toContain('process.env.MINTER_GUI_NO_BOOT !== "1"');
   });
 
+  it("ships the typefaces it sets type in", () => {
+    // No network in the window, so a font that is referenced but not shipped is a
+    // silent fall back to the system stack — the design disappears, nothing errors.
+    const css = fs.readFileSync(path.join(RENDERER_DIR, "app.css"), "utf8");
+    const referenced = [...css.matchAll(/url\("([^"]+\.woff2)"\)/g)].map((m) => m[1]);
+    expect(referenced.length).toBeGreaterThanOrEqual(4);
+    for (const rel of referenced) {
+      expect(fs.existsSync(path.join(RENDERER_DIR, rel)), `${rel} is referenced but not shipped`).toBe(true);
+    }
+    // The licences travel with them.
+    const licences = fs.readdirSync(path.join(RENDERER_DIR, "fonts")).filter((f) => /^OFL/.test(f));
+    expect(licences.length).toBeGreaterThanOrEqual(2);
+    // And a packaged copy has them too, since dist/ has no src/ to fall back to.
+    const copy = fs.readFileSync(path.join(repo, "scripts", "copy-renderer.cjs"), "utf8");
+    expect(copy).toContain("fonts");
+  });
+
   it("keeps inline script forbidden in the window", () => {
     const html = fs.readFileSync(path.join(RENDERER_DIR, "index.html"), "utf8");
     const csp = /content="([^"]*)"/.exec(html.replace(/\s+/g, " "))?.[1] ?? "";

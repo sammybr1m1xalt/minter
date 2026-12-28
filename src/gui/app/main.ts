@@ -64,7 +64,8 @@ export function createWindow(opts: { show?: boolean } = {}): BrowserWindow {
     minWidth: 1040,
     minHeight: 640,
     show: opts.show ?? true,
-    backgroundColor: "#0b0f14",
+    // The sheet, so the first frame is paper rather than a black flash.
+    backgroundColor: "#e8e9e2",
     title: "minter",
     autoHideMenuBar: true,
     webPreferences: {

@@ -69,7 +69,7 @@
       <span><kbd>up</kbd><kbd>down</kbd> move</span>
       <span><kbd>enter</kbd> open</span>
       <span><kbd>esc</kbd> close</span>
-      <span class="pal-legend">⚡ can send</span>
+      <span class="pal-legend">square = can send</span>
     </div>
   </div>
 </div>
@@ -82,15 +82,9 @@
 
   <section class="center">
     <div class="empty" id="empty">
-      <svg viewBox="0 0 72 72" width="72" height="72" aria-hidden="true">
-        <defs>
-          <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#6ee7ff"/><stop offset="1" stop-color="#5eead4"/>
-          </linearGradient>
-        </defs>
-        <circle cx="36" cy="36" r="29" fill="none" stroke="url(#g1)" stroke-width="1.2" stroke-dasharray="2 6" opacity=".7"/>
-        <circle cx="36" cy="36" r="19" fill="url(#g1)" opacity=".08"/>
-        <path d="M39 16 25 38h10l-2 16 14-23h-10z" fill="url(#g1)"/>
+      <svg viewBox="0 0 72 72" width="72" height="72" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1">
+        <circle cx="36" cy="36" r="28" stroke-dasharray="1 5"/>
+        <path d="M47 22 29 44h9l-2 12 18-23H44l3-11z" stroke-linejoin="round"/>
       </svg>
       <h2>Choose an action</h2>
       <p>Every screen here is a command you could type. Fill it in, see the exact command line, then run it.</p>
@@ -157,14 +151,13 @@
       <div id="tablev" class="tablev" hidden></div>
       <div id="runs" class="runs" hidden></div>
       <div id="out-empty" class="out-empty">
-        <svg class="out-empty-mark" width="52" height="52" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-          <circle cx="24" cy="24" r="22.2" stroke="#1d2836" stroke-width="1" stroke-dasharray="3 5"/>
-          <rect x="13" y="16.5" width="22" height="15" rx="3.5" stroke="#2c3c4d" stroke-width="1.4"/>
-          <path d="M18.5 22.4 21.5 24.5 18.5 26.6" stroke="#4a6076" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M24.5 27h6" stroke="#4a6076" stroke-width="1.4" stroke-linecap="round"/>
+        <svg class="out-empty-mark" width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="1.2">
+          <path d="M8 11h32M8 37h32" stroke-dasharray="1 4"/>
+          <path d="M14 18.5 18 22.5 14 26.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M22 27h12" stroke-linecap="round"/>
         </svg>
         <p>Nothing has run yet</p>
-        <p class="dim">The command's real output appears here, colours and all.</p>
+        <p class="dim">The command's own output is printed here, colours and all.</p>
         <p class="dim">Nothing leaves this window until you press Run.</p>
         <div class="empty-keys">
           <span><kbd id="o-k">⌘K</kbd> search</span>
@@ -189,7 +182,7 @@
   <span class="sb-sep"></span>
   <span class="sb-item"><kbd id="sb-kbd">⌘K</kbd></span>
   <!-- keep in step with package.json; there is no bridge call for the version -->
-  <span class="sb-item ver">v1.2.1</span>
+  <span class="sb-item ver">v1.3.1</span>
 </footer>
 
 <div class="toasts" id="toasts"></div>

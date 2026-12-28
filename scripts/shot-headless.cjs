@@ -42,7 +42,9 @@ const LINES = [
     args: [...sparticuz.args, "--font-render-hinting=none"],
     headless: true,
   });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: Number(process.env.SHOT_DSF || 2) });
+  const width = Number(process.env.SHOT_WIDTH || 1440);
+  const height = Number(process.env.SHOT_HEIGHT || 900);
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: Number(process.env.SHOT_DSF || 2) });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });

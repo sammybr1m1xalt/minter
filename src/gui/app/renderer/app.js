@@ -53,7 +53,7 @@
     ok: { icon: "✓", title: "done" },
     warn: { icon: "!", title: "careful" },
     bad: { icon: "✕", title: "refused" },
-    "": { icon: "·", title: "note" },
+    "": { icon: "i", title: "note" },
   };
 
   function toast(message, kind = "", title) {
@@ -116,7 +116,7 @@
         g.appendChild(icon(GLYPHS[group] || GLYPHS.Inspect, 13));
         b.appendChild(g);
         b.appendChild(el("span", "label", action.label.replace(/ — .*$/, "")));
-        if (action.canSend) b.appendChild(el("span", "bolt", "⚡"));
+        if (action.canSend) b.appendChild(el("span", "bolt"));
         b.title = `${action.label}\n\n${action.summary}`;
         b.addEventListener("click", () => selectAction(action));
         host.appendChild(b);
@@ -147,7 +147,7 @@
       row.appendChild(el("span", "pal-group", action.group));
       row.appendChild(el("span", "pal-label", action.label.replace(/ — .*$/, "")));
       row.appendChild(el("span", "pal-desc", action.summary));
-      if (action.canSend) row.appendChild(el("span", "bolt", "⚡"));
+      if (action.canSend) row.appendChild(el("span", "bolt"));
       row.addEventListener("mouseenter", () => {
         state.palette.index = i;
         renderPaletteHighlight();
@@ -273,7 +273,9 @@
 
     $("a-group").textContent = action.group;
     $("a-id").textContent = action.id;
-    $("a-label").textContent = action.label;
+    // The registry names actions "Mints — inspect selectors, then fire". The window
+    // shows the name; the sentence after the dash is the summary's job.
+    $("a-label").textContent = action.label.replace(/ — .*$/, "");
     $("a-summary").textContent = action.summary;
     $("a-send").hidden = !action.canSend;
     const tile = $("a-icon");
@@ -456,7 +458,11 @@
       return;
     }
     host.appendChild(
-      el("div", "table-meta", `${table.rows.length} row${table.rows.length === 1 ? "" : "s"} · ${table.header.length} columns · parsed from the raw output`)
+      el(
+        "div",
+        "table-meta",
+        `${table.rows.length} row${table.rows.length === 1 ? "" : "s"}, ${table.header.length} columns. Parsed from the raw output.`
+      )
     );
     const t = el("table");
     const thead = el("thead");
@@ -544,7 +550,7 @@
   function paintWallet() {
     const held = state.wallet.held;
     const count = state.wallet.wallet && state.wallet.wallet.walletCount;
-    const label = held ? `unlocked${count == null ? "" : ` · ${count}`}` : "locked";
+    const label = held ? (count == null ? "unlocked" : `unlocked, ${count}`) : "locked";
     $("wallet-dot").classList.toggle("on", held);
     $("sb-dot").classList.toggle("on", held);
     $("wallet-text").textContent = label;
@@ -573,8 +579,8 @@
     renderForm();
     refresh();
     $("sb-hint").textContent = action.canSend
-      ? "this action can send transactions — one run at a time, and you press it"
-      : "read-only: nothing is signed by this action";
+      ? "this run can send a transaction"
+      : "read-only, nothing is signed";
     const first = $("form").querySelector("input:not([type=checkbox]), select, textarea");
     if (first && first.focus) first.focus();
   }

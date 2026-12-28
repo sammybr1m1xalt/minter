@@ -308,42 +308,45 @@ identical because both faces read `src/gui/actions.ts`.
 
 ## Design notes
 
-The window is a dense tool, so the look has one job: make the state of a run
-legible at a glance without adding anything you have to read. The rules it is
-built on:
+The direction is **an assay office**: the window is a printed docket about metal,
+not a dashboard. Paper, hairlines, one ink, one stamp, and the machine's own output
+printed on the same sheet. The full reasoning, tokens and rejected directions are
+in [the design note](design.md); the rules it is built on:
 
-- **Three surfaces on a canvas.** Sidebar, form and console are cards on a darker
-  background, each with a 1px top highlight and a shadow. The eye gets "this is a
-  container" from the material, not from a border colour.
-- **One light source**, high and slightly left, in the body's background gradients.
-  Nothing else in the window glows except the primary button and the active row.
-- **Colour means state, never decoration.** Cyan = you can act here. Amber = this
-  can send. Green/red = it finished or refused. Everything structural is neutral
-  grey-blue, which is why a red field or an amber warning is impossible to miss.
-- **Type carries the hierarchy.** System sans for prose, system mono for anything
-  that is an identifier, a flag, a duration or a count; numerals are tabular so a
-  streaming duration does not jitter. Micro-labels are 9.5px with wide tracking.
-- **Each field says which flag it becomes.** The `--max-price` chip next to a label
-  appears when you point at the field. The window is a driver over the CLI, so the
-  flag is the honest name for the input — and it teaches the command line as you go.
-- **The command is the centrepiece.** `$ minter …` is tokenised: binary, flags,
-  values, addresses and numbers each get a colour, so the line is scannable before
-  you press Run.
-- **Quiet by default, loud on demand.** Row icons sit at half opacity and light up
-  on hover; the selected row gets the only filled tile in the sidebar. Fields,
-  warnings and refusals are the things allowed to shout.
-- **Motion is short and physical.** 120–260 ms, `cubic-bezier` with a little
-  overshoot on things that appear (palette, popover, toasts), a sweep along the top
-  of the console while a child is running, and a depleting bar on each toast that
-  matches its own timeout. Everything is disabled under
-  `prefers-reduced-motion: reduce`.
+- **One black object.** The Run bar is the only solid ink in the window — the press
+  handle. Everything else is paper, ink and a 1px rule. Buttons are hairline boxes;
+  nothing has a shadow, a gradient or a glow.
+- **Rules are structure.** A line on the page is a real boundary (masthead, section,
+  the gutter between docket and transcript) or it is not drawn. No cards, no
+  rounded corners on surfaces, no fills standing in for hierarchy.
+- **Colour means state, never decoration.** Stamp red = this spends / refused /
+  stopped. Seal green = finished cleanly. Everything else is ink on paper, which is
+  why a red line in the transcript is impossible to miss.
+- **The transcript is paper, re-inked.** The CLI's ANSI colours are mapped to inks
+  that work on a light sheet (red→stamp, green→seal, yellow→ochre, blue→indigo,
+  magenta→plum, cyan→teal), and lines are kept whole — the output's own columns are
+  never wrapped, so the tape scrolls sideways like a terminal rather than reflowing
+  a table into porridge.
+- **Two typefaces, both shipped.** Archivo (400/500/600) for the document, IBM Plex
+  Mono (400/500/600) for anything a machine said or you could type. Vendored as
+  woff2 in the renderer, ~90 KB with their OFL licences.
+- **Each field says which flag it becomes.** `--max-price` sits beside the label in
+  mono. The window is a driver over the CLI, so the flag is the honest name for the
+  input, and it teaches the command line as you go.
+- **Sentence case, no eyebrows.** Section heads are words, not tracked-out capitals;
+  no `mint / mints` crumb, no `·`-joined meta strings. An action's title is its name
+  and the sentence after the dash is the summary's job.
+- **Motion answers an action.** A spinning mark and a sweep while a child runs, a
+  140 ms toast entrance, a 110 ms button transition. Nothing animates on load. All
+  of it is off under `prefers-reduced-motion: reduce`.
 
-## Typography and colour without a network
+## Type and colour without a network
 
-The window loads **no fonts, no images, no CDN**: the in-window look is a system font
-stack, inline SVG for every icon and gradient, and CSS classes for ANSI colour, so the
-same bytes work offline and under the strict CSP. Cyan is "you can act here", amber is
-reserved for "this can send", green/red only ever mean finished/refused.
+The window loads **no remote fonts, no images, no CDN**: `default-src 'none'` with
+`font-src 'self'`, so the typefaces are shipped as woff2 inside the renderer and
+`build:app` copies them along with the markup (`scripts/copy-renderer.cjs`). Icons
+are inline SVG in `currentColor`; ANSI colours are CSS classes. Offline and packaged,
+the bytes are the same.
 
 ## What it does not do
 

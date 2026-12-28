@@ -64,6 +64,8 @@ npm start -- --help     # the CLI
 npm start -- --gui      # the window
 ```
 
+![The minter window](docs/img/gui-window.png)
+
 `npm start` builds what is missing before it runs anything: `dist/` on a fresh
 clone, the window's own compile for `--gui`, Electron if the window needs it. It
 prints one line saying so, takes about fifteen seconds the first time, and does
