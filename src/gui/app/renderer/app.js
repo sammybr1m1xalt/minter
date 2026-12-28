@@ -1341,6 +1341,10 @@
       $("wallet-note").textContent = res.note;
       $("wallet-note").className = `pop-note ${res.held ? "ok" : "bad"}`;
       await refreshWallet();
+      // The note under the press names the wallet's state ("…wallet locked…"), so it
+      // has to be repainted the moment that state changes — otherwise an unlocked
+      // window still claims to be locked, which is the one thing it must not do.
+      paintRunNote();
       // A refusal is already written in the popover a few pixels away; repeating it
       // in a toast is just noise. A success closes the popover, so it needs one.
       if (res.held) {
@@ -1364,6 +1368,7 @@
     $("forget").addEventListener("click", async () => {
       await api.forget();
       await refreshWallet();
+      paintRunNote();
       $("wallet-note").textContent = "Passphrase dropped.";
       toast("Dropped from memory. A running child keeps its copy until it exits.", "ok");
     });

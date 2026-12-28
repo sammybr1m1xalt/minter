@@ -204,6 +204,45 @@ Electron in the loop at all, `google-chrome --app=file://…/src/gui/app/rendere
 draws the same HTML — but that path has no `minter` bridge behind it, so it is a
 preview of the UI, not the product.
 
+## The window icon
+
+<img src="../assets/minter-icon.png" alt="The minter app icon" width="96" align="right">
+
+A window icon is not a decoration: the taskbar entry, the alt-tab list, the dock
+and a packaged binary's file icon all come from it, and when it is missing Electron
+quietly substitutes Chromium's — the app then looks like a browser wearing someone
+else's logo.
+
+The brand is drawn as `assets/minter-icon.svg` (the same cube-and-M as
+`assets/minter-mark.svg`, redrawn without the glow and hairline detail, because a
+16 px icon keeps two shapes and one letter and nothing else). That SVG is the
+source; the three files a desktop actually reads are committed next to it:
+
+| file | what reads it | sizes inside |
+|---|---|---|
+| `assets/minter-icon.png` | Linux, and any fallback | 512 px |
+| `assets/minter-icon.ico` | Windows — the exe and the taskbar | 16, 24, 32, 48, 64, 128, 256 |
+| `assets/minter-icon.icns` | macOS — the bundle and the dock | 16 → 1024, including the @2x entries |
+
+Regenerate all three after changing the SVG:
+
+```bash
+npm run icons
+```
+
+That renders each size through the same headless Chromium the screenshots use and
+packs the two containers by hand (an `.ico` is a directory of PNGs, an `.icns` is
+four-character tags around them) — so no image dependency, no network, and no
+platform-specific tooling is needed to change the icon.
+
+Where it is applied: `BrowserWindow({ icon })` for the window on every platform,
+`app.dock.setIcon` for the unpackaged macOS case, `app.setName("minter")` so the
+desktop and the config directory agree on who this is, `app.setAppUserModelId` so
+Windows groups the window with the app instead of beside it, and the packager's
+`icon` option so a packaged `./minter` carries the icon on disk as well as in the
+window. `npm run window:doctor` prints the three files and their sizes, so a stale
+checkout says `ico MISSING — run: npm run icons` instead of showing nothing.
+
 ## What is on screen
 
 | Region | What it does |

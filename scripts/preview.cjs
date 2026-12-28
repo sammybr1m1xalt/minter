@@ -71,7 +71,7 @@ window.minter = (() => {
       const argv = sampleArgv(id, values);
       setTimeout(() => LINES.forEach(([s, l], i) => setTimeout(() => lineSubs.forEach((f) => f({ stream: s, line: l })), i * 80)), 150);
       setTimeout(() => endSubs.forEach((f) => f({ exitCode: 0 })), LINES.length * 80 + 400);
-      return { ok: true, jobId: "preview", argv, warnings: ["This run can send transactions. Without --yes the CLI will ask on stdin."] };
+      return { ok: true, jobId: "preview", argv, warnings: ["This run can send transactions, and a confirmation is asked on a terminal. With \u201cskip the confirmation prompt\u201d unticked the CLI stops before sending rather than guess."] };
     },
     stop: async () => true,
     listJobs: async () => JOBS,

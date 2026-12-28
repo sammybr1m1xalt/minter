@@ -36,11 +36,23 @@ function main() {
 
   console.log(`  packaging minter ${pkg.version} for ${platform}-${arch}…`);
 
+  // The icon the packaged binary carries. Packager wants the container each
+  // desktop knows: .ico for the Windows exe and taskbar, .icns for the macOS
+  // bundle and dock, PNG for Linux. All three come from `npm run icons`.
+  const iconBase = path.join(root, "assets", "minter-icon");
+  const icon =
+    platform === "win32" ? `${iconBase}.ico` : platform === "darwin" ? `${iconBase}.icns` : `${iconBase}.png`;
+  if (!fs.existsSync(icon)) {
+    console.error(`  missing ${path.relative(root, icon)} — run: npm run icons`);
+    process.exit(1);
+  }
+
   return packager({
     dir: root,
     name: "minter",
     platform,
     arch,
+    icon,
     out: path.join(root, "release"),
     overwrite: true,
     prune: true, // drop electron, typescript, vitest — devDependencies stay out

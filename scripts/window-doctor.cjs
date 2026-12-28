@@ -8,6 +8,8 @@
 // the problem is in our boot path and the app's own error output will say what.
 
 const { app, BrowserWindow, screen } = require("electron");
+const fs = require("node:fs");
+const path = require("node:path");
 
 const lines = [];
 const say = (s) => {
@@ -29,6 +31,20 @@ app.whenReady().then(async () => {
   say(`platform   ${process.platform} ${process.arch}`);
   say(`session    ${process.env.XDG_SESSION_TYPE || "(unset)"}`);
   say(`display    ${process.env.DISPLAY || "(unset)"}   wayland ${process.env.WAYLAND_DISPLAY || "(unset)"}`);
+
+  // A window icon is invisible in a screenshot and silent when it is missing — the
+  // app just wears Electron's. Say which files exist, so a stale checkout or a
+  // failed `npm run icons` is one line rather than a mystery.
+  const iconDir = path.join(__dirname, "..", "assets");
+  const icons = [".png", ".ico", ".icns"].map((ext) => {
+    const file = path.join(iconDir, `minter-icon${ext}`);
+    try {
+      return `${ext.slice(1)} ${Math.round(fs.statSync(file).size / 1024)} KB`;
+    } catch {
+      return `${ext.slice(1)} MISSING`;
+    }
+  });
+  say(`icon       ${icons.join(" · ")}${icons.some((i) => i.includes("MISSING")) ? "   ← run: npm run icons" : ""}`);
 
   try {
     const d = screen.getPrimaryDisplay();

@@ -1,6 +1,6 @@
 {
   "name": "minter",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "CLI sniper for public SeaDrop NFT mints AND FCFS/allowlist stages \u2014 builds calldata on-chain, no OpenSea token required for public path",
   "main": "dist/gui/app/main.js",
   "bin": {
@@ -22,6 +22,7 @@
     "window:doctor": "electron scripts/window-doctor.cjs",
     "gui:shot": "npm run build:app && electron scripts/screenshot.cjs",
     "build:app": "node scripts/preflight-electron.cjs && tsc -p tsconfig.gui.json && node scripts/copy-renderer.cjs",
+    "icons": "node scripts/make-icons.cjs",
     "typecheck:app": "node scripts/preflight-electron.cjs --soft && tsc -p tsconfig.gui.json --noEmit",
     "package:linux": "MINTER_PACKAGE_PLATFORM=linux npm run package:current",
     "window:selftest": "npm run build:app && node scripts/window-selftest.cjs",

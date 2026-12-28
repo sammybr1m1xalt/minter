@@ -72,7 +72,7 @@ const LINES = [
       },
       run: async (id) => {
         setTimeout(() => lines.forEach(([stream, line], i) => setTimeout(() => lineSubs.forEach((fn) => fn({ stream, line })), i * 70)), 120);
-        return { ok: true, jobId: "abc123", argv: ["--mints", "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D", "--chain", "ink-sepolia", "--max-price", "0.001"], warnings: ["This run can send transactions. Without --yes the CLI will ask on stdin."] };
+        return { ok: true, jobId: "abc123", argv: ["--mints", "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D", "--chain", "ink-sepolia", "--max-price", "0.001"], warnings: ["This run can send transactions, and a confirmation is asked on a terminal. With \u201cskip the confirmation prompt\u201d unticked the CLI stops before sending rather than guess."] };
       },
       stop: async () => true,
       listJobs: async () => [

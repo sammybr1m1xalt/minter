@@ -19,10 +19,10 @@
 import { app, BrowserWindow, ipcMain, session, shell } from "electron";
 import * as path from "node:path";
 import { GuiDriver } from "./driver";
-import { CLI_ENTRY, PRELOAD_PATH, RENDERER_DIR } from "./paths";
+import { CLI_ENTRY, ICON_PATH, PRELOAD_PATH, RENDERER_DIR } from "./paths";
 
 // Re-exported so the packaged app and its tests share one definition.
-export { RENDERER_DIR, PRELOAD_PATH };
+export { ICON_PATH, RENDERER_DIR, PRELOAD_PATH };
 
 let driver: GuiDriver | null = null;
 let mainWindow: BrowserWindow | null = null;
@@ -67,6 +67,11 @@ export function createWindow(opts: { show?: boolean } = {}): BrowserWindow {
     // The sheet, so the first frame is paper rather than a black flash.
     backgroundColor: "#e8e9e2",
     title: "minter",
+    // The window icon. Without it the window wears Chromium's own — the app showed
+    // Electron's logo in every taskbar, dock and window list, because the brand is
+    // drawn as an SVG and a window icon has to be a raster image. `npm run icons`
+    // renders the PNG/ICO/ICNS from assets/minter-icon.svg; see paths.ts.
+    icon: ICON_PATH,
     autoHideMenuBar: true,
     webPreferences: {
       preload: PRELOAD_PATH,
@@ -285,6 +290,17 @@ if (isEntryPoint) {
         mainWindow.focus();
       }
     });
+    // Identity before anything is on screen: the desktop's name for this app is
+    // what a window list, a dock and a taskbar group by. `setName` also settles
+    // the config directory Electron derives from it.
+    app.setName("minter");
+    // Windows decides a window's grouping and its notification identity from this
+    // id; without it the taskbar shows a second, ungrouped entry.
+    if (process.platform === "win32") app.setAppUserModelId("com.minter.app");
+    // macOS takes the dock icon from the bundle when packaged and from the running
+    // process when not — `npm run app` is the unpackaged case.
+    if (process.platform === "darwin") app.dock?.setIcon(ICON_PATH);
+
     app
       .whenReady()
       .then(() => {

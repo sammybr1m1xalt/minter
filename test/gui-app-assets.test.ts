@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { PRELOAD_PATH, RENDERER_DIR } from "../src/gui/app/paths";
+import { ASSETS_DIR, ICON_PATH, PRELOAD_PATH, RENDERER_DIR } from "../src/gui/app/paths";
 
 // The window is optional: this suite must pass on a checkout that never installed
 // Electron, which is why the Electron-dependent check below is guarded.
@@ -351,5 +351,61 @@ describe("the wallet gate in the window", () => {
     for (const id of ["hot", "mints", "fcfs", "scatter", "token-buy", "tokens-hot", "site-plan"]) {
       expect(block(id), `${id} declares needsWalletPass`).toMatch(/needsWalletPass: true/);
     }
+  });
+});
+
+describe("the window icon", () => {
+  const repo_ = path.join(__dirname, "..");
+  const assets = path.join(repo_, "assets");
+
+  // A missing icon does not fail a build and does not throw at runtime: the window
+  // simply wears Chromium's logo, which is what shipped for four versions because
+  // the brand was only ever drawn as an SVG and a window icon must be a raster.
+  it("ships the three containers the desktops ask for", () => {
+    const png = fs.readFileSync(path.join(assets, "minter-icon.png"));
+    expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    // PNG IHDR: width and height big-endian at bytes 16..24.
+    expect(png.readUInt32BE(16)).toBe(512);
+    expect(png.readUInt32BE(20)).toBe(512);
+
+    const ico = fs.readFileSync(path.join(assets, "minter-icon.ico"));
+    expect(ico.readUInt16LE(0)).toBe(0); // reserved
+    expect(ico.readUInt16LE(2)).toBe(1); // 1 = icon
+    const count = ico.readUInt16LE(4);
+    expect(count).toBeGreaterThanOrEqual(4);
+    // Every entry must point at a PNG payload that fits in the file, or Windows
+    // shows a blank square with no error anywhere.
+    for (let i = 0; i < count; i++) {
+      const base = 6 + 16 * i;
+      const size = ico.readUInt32LE(base + 8);
+      const offset = ico.readUInt32LE(base + 12);
+      expect(offset + size).toBeLessThanOrEqual(ico.length);
+      expect(ico.readUInt32BE(offset)).toBe(0x89504e47); // \x89PNG
+    }
+
+    const icns = fs.readFileSync(path.join(assets, "minter-icon.icns"));
+    expect(icns.toString("ascii", 0, 4)).toBe("icns");
+    expect(icns.readUInt32BE(4)).toBe(icns.length);
+  });
+
+  it("resolves a path that exists, for the platform it is on", () => {
+    expect(fs.existsSync(ICON_PATH)).toBe(true);
+    expect(path.dirname(ICON_PATH)).toBe(ASSETS_DIR);
+    const expected = process.platform === "win32" ? ".ico" : process.platform === "darwin" ? ".icns" : ".png";
+    expect(ICON_PATH.endsWith(expected)).toBe(true);
+  });
+
+  it("hands the icon to the window, the app identity and the packager", () => {
+    const main = fs.readFileSync(path.join(repo_, "src/gui/app/main.ts"), "utf8");
+    const packager = fs.readFileSync(path.join(repo_, "scripts/package-app.cjs"), "utf8");
+    // Without `icon:` in the BrowserWindow options Electron uses its own.
+    expect(main).toMatch(/new BrowserWindow\(\{[\s\S]*?icon: ICON_PATH/);
+    expect(main).toMatch(/app\.setName\("minter"\)/);
+    expect(main).toMatch(/app\.dock\?\.setIcon\(ICON_PATH\)/);
+    expect(packager).toMatch(/^ {4}icon,$/m);
+    // And the icon can be rebuilt from the SVG it is drawn in.
+    const pkg = JSON.parse(fs.readFileSync(path.join(repo_, "package.json"), "utf8"));
+    expect(pkg.scripts.icons).toContain("make-icons");
+    expect(fs.existsSync(path.join(repo_, "scripts/make-icons.cjs"))).toBe(true);
   });
 });
