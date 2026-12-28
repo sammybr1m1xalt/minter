@@ -197,6 +197,74 @@ describe("app assets", () => {
     }
   });
 
+  it("reads legibly: every ink clears 4.5:1 on every paper", () => {
+    // The audit found `--ink-3` at 2.66:1 — a third of the window's small type (the
+    // flags, the readout keys, the help text) was set in it. Ratios are computed
+    // here rather than trusted, because a token is one hex edit away from failing.
+    const css = fs.readFileSync(path.join(RENDERER_DIR, "app.css"), "utf8");
+    const root = /:root\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    const token = (name: string) => {
+      const value = new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`).exec(root)?.[1];
+      if (!value) throw new Error(`no --${name} token`);
+      return value;
+    };
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+      const f = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const ratio = (a: string, b: string) => {
+      const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    };
+    for (const ink of ["ink", "ink-2", "ink-3", "stamp", "seal"]) {
+      for (const paper of ["paper", "paper-2"]) {
+        const r = ratio(token(ink), token(paper));
+        expect(r, `--${ink} on --${paper} is ${r.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("gives every pane a splitter that says what it is", () => {
+    // Resizing is a control, so it is in the tab order, it announces itself as a
+    // separator, and it reports the width it is holding.
+    const html = fs.readFileSync(path.join(RENDERER_DIR, "index.html"), "utf8");
+    for (const [id, label] of [
+      ["split-rail", "Resize the action list"],
+      ["split-console", "Resize the console"],
+    ]) {
+      const tag = new RegExp(`<div[^>]*id="${id}"[^>]*>`).exec(html)?.[0] ?? "";
+      expect(tag, `${id} is missing`).not.toBe("");
+      expect(tag).toContain('role="separator"');
+      expect(tag).toContain('aria-orientation="vertical"');
+      expect(tag).toContain("tabindex=\"0\"");
+      expect(tag).toContain(label);
+    }
+    const js = fs.readFileSync(path.join(RENDERER_DIR, "app.js"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    // The frame's widths come from one clamp, and the clamp has floors: no drag may
+    // leave a pane at zero, and the sheet between them may not be crushed.
+    expect(js).toMatch(/function applyLayout\(/);
+    expect(js).toMatch(/RAIL_MIN = 168/);
+    expect(js).toMatch(/CONSOLE_MIN = 300/);
+    expect(js).toMatch(/CENTER_MIN = 320/);
+    expect(js).toMatch(/aria-valuenow/);
+    // Remembered, and clamped again on the way in.
+    expect(js).toMatch(/localStorage\.setItem\(\s*LAYOUT_KEY/);
+    expect(js).toMatch(/localStorage\.getItem\(LAYOUT_KEY/);
+  });
+
+  it("lets the sheet adapt to its pane instead of to the window", () => {
+    // Dragging the console wide is a window-independent change, so the form has to
+    // respond to the space it is actually in: a media query would miss it entirely.
+    const css = fs.readFileSync(path.join(RENDERER_DIR, "app.css"), "utf8");
+    expect(css).toMatch(/\.center \{[^}]*container-type: inline-size/);
+    expect(css).toMatch(/@container sheet \(max-width: \d+px\)/);
+    // A table with six columns must scroll, not squeeze: no clipped column headers.
+    expect(css).toMatch(/\.tablev table \{[^}]*min-width: max-content/);
+  });
+
   it("keeps inline script forbidden in the window", () => {
     const html = fs.readFileSync(path.join(RENDERER_DIR, "index.html"), "utf8");
     const csp = /content="([^"]*)"/.exec(html.replace(/\s+/g, " "))?.[1] ?? "";

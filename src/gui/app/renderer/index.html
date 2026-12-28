@@ -57,7 +57,7 @@
   </div>
   <div class="readout end">
     <span class="k">build</span>
-    <span class="v" id="st-version">v1.6.0</span>
+    <span class="v" id="st-version">v1.7.0</span>
   </div>
 </div>
 
@@ -75,7 +75,7 @@
   <p class="pop-path" id="wallet-path"></p>
 </div>
 
-<div class="palette" id="palette" hidden role="dialog" aria-label="Search actions">
+<div class="palette" id="palette" hidden role="dialog" aria-modal="true" aria-label="Search actions">
   <div class="palette-box">
     <div class="palette-input">
       <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -97,6 +97,12 @@
     <div class="side-head">actions<span class="count" id="side-count">—</span></div>
     <div class="side-scroll" id="action-list"></div>
   </aside>
+
+  <!-- Every pane is resizable: a 7px grab strip, a 1px rule, arrow keys and a
+       double-click back to the default. Widths are remembered per operator. -->
+  <div class="splitter" id="split-rail" role="separator" tabindex="0"
+       aria-orientation="vertical" aria-label="Resize the action list"
+       title="Drag to resize · double-click to reset"></div>
 
   <section class="center">
     <div class="empty" id="empty">
@@ -167,12 +173,16 @@
     </div>
   </section>
 
+  <div class="splitter" id="split-console" role="separator" tabindex="0"
+       aria-orientation="vertical" aria-label="Resize the console"
+       title="Drag to resize · double-click to reset"></div>
+
   <section class="console">
     <div class="console-head">
-      <div class="tabs">
-        <button class="tab on" data-view="console">Output</button>
-        <button class="tab" data-view="table">Table</button>
-        <button class="tab" data-view="runs">Runs</button>
+      <div class="tabs" role="tablist" aria-label="What the console shows">
+        <button class="tab on" role="tab" aria-selected="true" data-view="console">Output</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="table">Table</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="runs">Runs</button>
       </div>
       <div class="console-tools">
         <label class="filter-wrap" title="Filter the output">
@@ -218,7 +228,7 @@
 
 
 
-<div class="toasts" id="toasts"></div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
 <script src="view-model.js"></script>
 <script src="app.js"></script>

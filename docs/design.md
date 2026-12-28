@@ -251,3 +251,52 @@ on the panel.
   background and carries no text, so the guard now exempts exactly one rule — by
   selector and by the markup it paints — instead of being loosened; and the two
   hover states that repaint the bar had to state their colour like every other.
+
+## Fourth pass: the frame you can move
+
+The window is a workspace now, not a fixed picture of one. Every vertical segment can
+be resized, and everything that depends on a width had to learn to live in a pane
+rather than a window.
+
+- **Two grab strips, 7 px wide around a hairline.** Drag to resize, or focus one and
+  use `←`/`→` (`Shift` for a long step, `Home`/`End` for the extremes); double-click
+  or `Enter` puts both panes back. Each is a real `separator` in the tab order with
+  `aria-valuenow`, because a control you cannot reach by keyboard is not a control.
+- **The rail remembers pixels; the console remembers its share.** A list is a fixed
+  thing, so its width is pixels. The transcript is a proportion of the frame, so
+  narrowing the window narrows it with the window instead of eating the sheet. A
+  saved width is clamped on the way in — a layout chosen on a 4K screen must not make
+  a 900 px window unusable — and the intent is stored separately from what the clamp
+  allowed, so shrinking the window never quietly rewrites what you chose.
+- **The sheet adapts to its pane, not to the window.** Dragging the console wide is a
+  change no media query can see, so the form is a container query: under 500 px of
+  sheet the spec rows stack (term above value), help and error text go full width
+  instead of sitting in a 200 px column, and the `can send` mark drops under the
+  summary.
+- **The press panel is part of the frame.** The terms scroll in their own box that
+  ends at the panel's rule, on a surface of their own (`paper-2`), so the one control
+  that spends money is always in the same place and never floats over a half-hidden
+  row.
+
+### What the audit found
+
+- **The window's own small type failed contrast.** `--ink-3` measured **2.66:1** on
+  the paper, and it carried the flags, the readout keys, the help text and the
+  console's line count. It is now `#616958` at **4.68:1**, `--paper-2` was lifted so
+  the same ink clears 4.5:1 on the strip, and a test computes the ratios from the
+  tokens so this cannot drift back.
+- **A media query silently disabled both splitters.** The `max-width: 1280px` block
+  restated `grid-template-columns`, which outranks the custom properties the
+  splitters write: dragging did nothing below 1280 px. It now sets the defaults only.
+- **The console's tabs were three buttons that looked like tabs.** They are a
+  `tablist` with `aria-selected`, the rail's current action says `aria-current`, and
+  the toast stack is a polite live region — a refusal is now spoken, not just
+  printed.
+- **The palette leaked Tab.** It is modal, so Tab now cycles inside it and focus
+  returns to whatever opened it. The wallet popover closes when you click away and
+  hands focus back to its readout.
+- **Click-to-copy tokens at the right edge were cut in half** by the transcript's
+  scroll edge — the token you most want to click. The transcript has padding now.
+- **A six-column table squeezed into a narrow console** produced clipped headers
+  (`buck`, `seac`). Tables keep their columns (`min-width: max-content`), scroll
+  sideways, and pin the first column so a row's identity never scrolls away.

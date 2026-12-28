@@ -64,13 +64,13 @@
 :root {
   /* the sheet */
   --paper: #e8e9e2;
-  --paper-2: #dedfd5;
+  --paper-2: #e4e5dc;
   --paper-3: #d1d3c6;
 
   /* ink */
   --ink: #1b211a;
   --ink-2: #59614f;
-  --ink-3: #8a9184;
+  --ink-3: #616958;
 
   /* rules */
   --rule: #c2c4b6;
@@ -223,14 +223,15 @@ button {
   padding: 0 14px;
   border-bottom: 1px solid var(--rule-2);
   background: var(--paper-2);
-  overflow-x: auto;
+  overflow: hidden;
 }
 .readout {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   justify-content: center;
   gap: 3px;
-  min-width: 108px;
+  min-width: 0;
   padding: 0 16px 0 0;
   margin-right: 16px;
   border-right: 1px solid var(--rule);
@@ -256,7 +257,6 @@ button {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 190px;
 }
 .readout .v.ok {
   color: var(--seal);
@@ -541,10 +541,55 @@ button {
 /* ── frame ────────────────────────────────────────────────────────────────── */
 
 main {
+  /* Three panes, two grab strips. The widths are pixels, set by the splitters and
+     remembered; these values are only what the window looks like before a person
+     has said otherwise. */
+  --rail-w: 218px;
+  --console-w: 40%;
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: 218px minmax(0, 1fr) minmax(380px, 40%);
+  grid-template-columns: var(--rail-w) 7px minmax(0, 1fr) 7px var(--console-w);
   min-height: 0;
+}
+
+/* The grab strip is wider than the rule it draws: 7px of target around a hairline. */
+.splitter {
+  position: relative;
+  cursor: col-resize;
+  background: none;
+  border: 0;
+  padding: 0;
+  touch-action: none;
+}
+.splitter::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 3px;
+  width: 1px;
+  background: var(--rule);
+  transition: background 110ms var(--ease), width 110ms var(--ease), left 110ms var(--ease);
+}
+.splitter:hover::before {
+  left: 2px;
+  width: 3px;
+  background: var(--ink-3);
+}
+.splitter:focus-visible {
+  outline: none;
+}
+.splitter:focus-visible::before {
+  left: 2px;
+  width: 3px;
+  background: var(--ink);
+}
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+body.resizing .splitter::before {
+  left: 2px;
+  width: 3px;
+  background: var(--stamp);
 }
 
 /* ── the index ────────────────────────────────────────────────────────────── */
@@ -553,7 +598,7 @@ main {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--rule);
+  overflow: hidden;
 }
 
 .side-head {
@@ -643,14 +688,35 @@ main {
 /* ── the docket ───────────────────────────────────────────────────────────── */
 
 .center {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
-  overflow: auto;
-  padding: 20px 24px 18px;
+  overflow: hidden;
+  padding: 20px 24px 14px;
+  /* The sheet is its own container: the form adapts to the pane it is in, not to
+     the window, because the pane can be dragged narrow while the window stays wide. */
+  container-type: inline-size;
+  container-name: sheet;
 }
 /* A docket, not a wall: the terms are read as a column. */
 .center > .action,
 .center > .empty {
   max-width: 880px;
+}
+
+/* The press panel is part of the sheet's frame, not a thing floating over it: the
+   terms scroll in their own box and end at the panel's rule, so no row is ever
+   half-hidden under the one control that spends money. */
+.center > .action {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.center > .empty {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
 }
 
 .empty {
@@ -769,7 +835,13 @@ main {
 /* ── the spec sheet ───────────────────────────────────────────────────────── */
 
 .fields {
-  padding-top: 2px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* The gutter is always reserved, so the thin scrollbar is always visible: it is
+     the affordance that says the terms continue under the panel. */
+  scrollbar-gutter: stable;
+  padding: 2px 6px 6px 0;
 }
 
 .sec {
@@ -1001,23 +1073,15 @@ main {
 /* ── the press ────────────────────────────────────────────────────────────── */
 
 .action-bar {
-  position: sticky;
-  bottom: -18px;
-  margin-top: 14px;
-  padding: 0 0 16px;
+  /* No gap above the rule: the terms end where the panel begins, so a partially
+     scrolled row reads as cut by the panel rather than floating above it. */
+  flex: 0 0 auto;
+  margin-top: 0;
+  padding: 0 0 2px;
   border-top: 2px solid var(--ink);
-  background: var(--paper);
-}
-/* The press panel is fixed to the bottom of the sheet while the terms scroll under
-   it. This apron is the sheet-edge cover, so no half-cut row shows above the rule. */
-.action-bar::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -23px;
-  height: 22px;
-  background: var(--paper);
+  /* A different surface from the sheet, like the readout strip: the terms scroll
+     here, and the panel is where they stop. */
+  background: var(--paper-2);
 }
 
 /* Hazard marking, only where the machine can spend money. Striped, not tinted:
@@ -1171,12 +1235,12 @@ main {
 .btn.run:disabled {
   background: var(--paper-3);
   border-color: var(--rule-2);
-  color: var(--ink-3);
+  color: var(--ink-2);
   cursor: not-allowed;
 }
 .btn.run:disabled kbd {
-  border-color: var(--rule);
-  color: var(--ink-3);
+  border-color: var(--rule-2);
+  color: var(--ink-2);
 }
 
 .run-note {
@@ -1207,7 +1271,7 @@ main {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-left: 1px solid var(--rule);
+  overflow: hidden;
   background: var(--paper);
 }
 
@@ -1344,6 +1408,9 @@ main {
 
 .out {
   font: 400 11.5px/1.65 var(--mono);
+  /* room at both ends: a click-to-copy address at the right edge was being cut in
+     half by the scroll edge, which is exactly the token you want to click */
+  padding: 0 10px;
   scrollbar-gutter: stable;
   color: var(--ink);
   /* The CLI prints tables and aligned columns. Wrapping them destroys the
@@ -1479,13 +1546,17 @@ main {
   margin-bottom: 8px;
 }
 .tablev table {
+  /* Wide data does not get squeezed into a narrow console: the table keeps its
+     columns and the view scrolls, the way the transcript does. */
   width: 100%;
+  min-width: max-content;
   border-collapse: collapse;
   font: 400 12px/1.5 var(--mono);
 }
 .tablev th {
   position: sticky;
   top: 0;
+  z-index: 1;
   text-align: left;
   padding: 5px 8px;
   background: var(--paper-2);
@@ -1498,6 +1569,18 @@ main {
   padding: 4px 8px;
   border-bottom: 1px solid var(--rule);
   white-space: nowrap;
+}
+/* The first column is the address; scrolling right must not lose which row is which. */
+.tablev th:first-child,
+.tablev td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--paper);
+}
+.tablev th:first-child {
+  z-index: 2;
+  background: var(--paper-2);
 }
 .tablev tr:hover td {
   background: var(--paper-2);
@@ -1650,8 +1733,11 @@ main {
 /* ── narrow windows ───────────────────────────────────────────────────────── */
 
 @media (max-width: 1280px) {
+  /* Narrower window, narrower defaults — but still defaults: the splitters own the
+     widths, so this must not restate grid-template-columns and cut them out. */
   main {
-    grid-template-columns: 192px minmax(0, 1fr) minmax(330px, 36%);
+    --rail-w: 192px;
+    --console-w: 36%;
   }
   .center {
     padding: 18px 18px 16px;
@@ -1661,9 +1747,46 @@ main {
   }
 }
 
-@media (max-width: 1080px) {
-  .sec-grid {
+/* A narrow sheet stacks: the term above its value, help and errors under it, all
+   the full width of the pane. Same information, no squeezed inputs. */
+@container sheet (max-width: 500px) {
+  .field {
     grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .field > label {
+    padding-top: 0;
+  }
+  /* One column means one column: the controls still name column 2 in their base
+     rule, and a stray `grid-column: 2` silently creates a second one. */
+  .field input[type="text"],
+  .field input[type="number"],
+  .field input[type="password"],
+  .field select,
+  .field .help,
+  .field .err {
+    grid-column: 1;
+    max-width: none;
+  }
+  .field input[type="text"],
+  .field input[type="number"],
+  .field input[type="password"],
+  .field select {
+    max-width: 460px;
+  }
+  .action-head {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .badge-send {
+    grid-column: 2;
+    justify-self: start;
+    margin-top: 2px;
+  }
+  .total {
+    gap: 6px 18px;
+  }
+  .preview code {
+    font-size: 10.5px;
   }
 }
 

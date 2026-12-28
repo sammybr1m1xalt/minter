@@ -215,8 +215,18 @@ preview of the UI, not the product.
 
 ![A run in progress](img/gui-run.png)
 
-Keyboard: `⌘K` search, `⌘↵` hold-to-run, `↑↓↵` inside the palette, `Esc` closes the
-palette and the wallet popover.
+**Every pane resizes.** Drag the hairline strip between the action list and the sheet,
+or between the sheet and the console — or focus it with `Tab` and use `←`/`→`
+(`Shift` for a long step, `Home`/`End` for the extremes). Double-click a strip (or
+press `Enter` on it) to put both panes back. The action list remembers its width in
+pixels, the console remembers its share of the window, and both are clamped so no
+drag can crush the sheet to nothing; the widths are remembered between launches.
+
+The sheet adapts to whatever width it has: drag the console wide and the form stacks
+its terms above their values rather than squeezing inputs into a column.
+
+Keyboard: `⌘K` search, `⌘↵` hold-to-run, `↑↓↵` inside the palette, `←→` on a pane
+divider to resize, `Esc` closes the palette and the wallet popover.
 
 **The press is held, not clicked.** An action that can send a transaction is
 actuated by holding the bar for 400 ms — it fills from the left, the label changes
@@ -344,6 +354,11 @@ in [the design note](design.md); the rules it is built on:
 - **Hazard tape only where money can move.** A 45° stamp stripe marks the top of the
   commit panel only for actions that can send, and `mode` says `▲ can spend` in the
   strip. Colour never travels alone: there is always a glyph or a word with it.
+- **The frame is yours.** Every vertical segment is resizable, by mouse or by
+  keyboard, and remembered. The sheet reacts to the pane it is in rather than to the
+  window, so a narrow console never squeezes the form into unreadable columns.
+- **The press panel is part of the frame.** The terms scroll in their own box that
+  ends at the panel's rule — the actuator is always in the same place.
 - **One black object.** The press is the only solid ink in the window — the actuating
   handle. Everything else is paper, ink and a 1px rule. Buttons are hairline boxes;
   nothing has a shadow, a gradient or a glow.

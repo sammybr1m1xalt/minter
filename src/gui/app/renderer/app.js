@@ -124,6 +124,7 @@
         b.appendChild(el("span", "label", action.label.replace(/ — .*$/, "")));
         if (action.canSend) b.appendChild(el("span", "bolt"));
         b.title = `${action.label}\n\n${action.summary}`;
+        if (state.selected && state.selected.id === action.id) b.setAttribute("aria-current", "true");
         b.addEventListener("click", () => selectAction(action));
         host.appendChild(b);
       }
@@ -172,7 +173,30 @@
     if (active && active.scrollIntoView) active.scrollIntoView({ block: "nearest" });
   }
 
+  /** Keeps Tab inside the palette while it is open: a modal that leaks is a trap. */
+  function trapTab(event, host, fields) {
+    if (event.key !== "Tab") return false;
+    const items = [...host.querySelectorAll("button, input, [tabindex]:not([tabindex='-1'])")].filter(
+      (el) => !el.disabled && el.offsetParent !== null
+    );
+    if (!items.length) return false;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (!event.shiftKey && event.target === last) {
+      event.preventDefault();
+      first.focus();
+      return true;
+    }
+    if (event.shiftKey && event.target === first) {
+      event.preventDefault();
+      last.focus();
+      return true;
+    }
+    return false;
+  }
+
   function openPalette() {
+    state.palette.returnFocus = document.activeElement;
     state.palette.open = true;
     state.palette.query = "";
     state.palette.index = 0;
@@ -185,6 +209,9 @@
   function closePalette() {
     state.palette.open = false;
     $("palette").hidden = true;
+    const back = state.palette.returnFocus;
+    state.palette.returnFocus = null;
+    if (back && back.focus && document.contains(back)) back.focus();
   }
 
   function paletteChoose() {
@@ -761,12 +788,23 @@
     $("tablev").hidden = view !== "table";
     $("runs").hidden = view !== "runs";
     $("out-empty").hidden = view !== "console" || state.lines.length > 0;
-    for (const tab of document.querySelectorAll(".tab")) tab.classList.toggle("on", tab.dataset.view === view);
+    for (const tab of document.querySelectorAll(".tab")) {
+      const on = tab.dataset.view === view;
+      tab.classList.toggle("on", on);
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+    }
     if (view === "table") renderTable();
     if (view === "runs") void renderRuns();
   }
 
   // ── wallet ─────────────────────────────────────────────────────────────────
+
+  function closeWalletPop() {
+    const pop = $("wallet-pop");
+    if (pop.hidden) return;
+    pop.hidden = true;
+    $("wallet-chip").focus();
+  }
 
   function paintWallet() {
     // The strip cell is the readout and the handle at once, so there is no second
@@ -779,6 +817,212 @@
   async function refreshWallet() {
     state.wallet = await api.walletState();
     paintWallet();
+  }
+
+  // ── layout ─────────────────────────────────────────────────────────────────
+  //
+  // Every vertical segment of the window is resizable: drag the grab strip between
+  // two panes, or focus it and use the arrow keys. Widths are remembered across
+  // launches, and a double-click puts them back the way they were.
+  //
+  // The numbers live in pixels, not percentages, because the operator's intent is
+  // "this list is this wide" — but nothing is allowed to crush the sheet between
+  // the panes, so every change goes through one clamp.
+
+  const LAYOUT_KEY = "minter.layout.v1";
+  const RAIL_MIN = 168;
+  const RAIL_MAX = 380;
+  const CONSOLE_MIN = 300;
+  const CENTER_MIN = 320;
+  const RAIL_DEFAULT = 218;
+  const CONSOLE_DEFAULT = 0.4;
+  const CONSOLE_MIN_FRAC = 0.18;
+  const CONSOLE_MAX_FRAC = 0.62;
+  const SPLIT_STEP = 8;
+  const SPLIT_BIG = 40;
+  const GRAB_STRIPS = 14; // the two 7px splitters, which are always present
+
+  // `intent` is what the operator asked for; `applied` is what the clamp allowed.
+  // They are kept apart on purpose: shrinking the window must not quietly overwrite
+  // the widths someone chose on a bigger screen.
+  // `rail` is pixels because a list is a fixed thing; `consoleFrac` is a fraction of
+  // the frame because the transcript should keep its share when the window changes
+  // size instead of eating the sheet. `applied*` is what the clamp allowed — kept
+  // apart from intent so a narrow window cannot rewrite what someone chose wide.
+  const layout = { rail: null, consoleFrac: null, appliedRail: null, appliedConsole: null };
+
+  const clampNum = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+  function mainBox() {
+    return document.querySelector("main");
+  }
+
+  function paneWidth(selector) {
+    const el = document.querySelector(selector);
+    return el ? Math.round(el.getBoundingClientRect().width) : null;
+  }
+
+  /** Clamp to what the window can hold and write the two track sizes. Never mutates intent. */
+  function applyLayout(rail, consoleFrac) {
+    const main = mainBox();
+    if (!main) return;
+    const total = main.clientWidth || 1;
+    const railRoom = total - CONSOLE_MIN - CENTER_MIN - GRAB_STRIPS;
+    const railW = clampNum(Math.round(rail), RAIL_MIN, Math.max(RAIL_MIN, Math.min(RAIL_MAX, railRoom)));
+    const wanted = Math.round(total * clampNum(consoleFrac, CONSOLE_MIN_FRAC, CONSOLE_MAX_FRAC));
+    const consoleRoom = total - railW - CENTER_MIN - GRAB_STRIPS;
+    const consoleW = clampNum(
+      wanted,
+      Math.min(CONSOLE_MIN, Math.max(140, consoleRoom)),
+      Math.max(CONSOLE_MIN, consoleRoom)
+    );
+    layout.appliedRail = railW;
+    layout.appliedConsole = consoleW;
+    main.style.setProperty("--rail-w", `${railW}px`);
+    main.style.setProperty("--console-w", `${consoleW}px`);
+    paintSplitterAria();
+  }
+
+  /** Set what the operator wants (console given in pixels), then show what fits. */
+  function setLayout(rail, consolePx) {
+    const total = mainBox() ? mainBox().clientWidth || 1 : 1;
+    layout.rail = Math.round(rail);
+    layout.consoleFrac = clampNum(consolePx / total, CONSOLE_MIN_FRAC, CONSOLE_MAX_FRAC);
+    applyLayout(layout.rail, layout.consoleFrac);
+  }
+
+  function defaultLayout() {
+    setLayout(RAIL_DEFAULT, Math.round((mainBox() ? mainBox().clientWidth : 1440) * CONSOLE_DEFAULT));
+  }
+
+  function saveLayout() {
+    try {
+      localStorage.setItem(
+        LAYOUT_KEY,
+        JSON.stringify({ rail: layout.rail, consoleFrac: Number(layout.consoleFrac.toFixed(4)) })
+      );
+    } catch {
+      // A window that cannot remember its widths is still a working window.
+    }
+  }
+
+  function loadLayout() {
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null");
+    } catch {
+      saved = null;
+    }
+    const total = mainBox() ? mainBox().clientWidth || 1440 : 1440;
+    const rail = saved && Number.isFinite(saved.rail) ? saved.rail : (paneWidth(".sidebar") ?? RAIL_DEFAULT);
+    // `console` in pixels is the old shape of this record; accept it and convert.
+    const frac =
+      saved && Number.isFinite(saved.consoleFrac)
+        ? saved.consoleFrac
+        : saved && Number.isFinite(saved.console)
+          ? saved.console / total
+          : CONSOLE_DEFAULT;
+    layout.rail = Math.round(rail);
+    layout.consoleFrac = clampNum(frac, CONSOLE_MIN_FRAC, CONSOLE_MAX_FRAC);
+    applyLayout(layout.rail, layout.consoleFrac);
+  }
+
+  function paintSplitterAria() {
+    const rail = $("split-rail");
+    const cons = $("split-console");
+    if (rail && layout.appliedRail != null) {
+      rail.setAttribute("aria-valuenow", String(layout.appliedRail));
+      rail.setAttribute("aria-valuemin", String(RAIL_MIN));
+      rail.setAttribute("aria-valuemax", String(RAIL_MAX));
+    }
+    if (cons && layout.appliedConsole != null) {
+      cons.setAttribute("aria-valuenow", String(layout.appliedConsole));
+      cons.setAttribute("aria-valuemin", String(CONSOLE_MIN));
+      cons.setAttribute(
+        "aria-valuemax",
+        String(Math.max(CONSOLE_MIN, (mainBox()?.clientWidth ?? 1440) - RAIL_MIN - CENTER_MIN - GRAB_STRIPS))
+      );
+    }
+  }
+
+  /** One splitter: drag, keyboard, double-click. `which` names the pane it sizes. */
+  function wireSplitter(id, which) {
+    const strip = $(id);
+    const main = mainBox();
+    if (!strip || !main) return;
+
+    const setFrom = (px) => {
+      if (which === "rail") setLayout(px, layout.appliedConsole);
+      else setLayout(layout.appliedRail, px);
+    };
+
+    strip.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      // The frame is measured once per drag: its width cannot change mid-drag, and a
+      // fixed origin means the handle tracks the pointer even when the clamp bites.
+      const rect = main.getBoundingClientRect();
+      strip.setPointerCapture(e.pointerId);
+      document.body.classList.add("resizing");
+      const move = (ev) => {
+        setFrom(which === "rail" ? ev.clientX - rect.left : rect.right - ev.clientX);
+      };
+      const end = () => {
+        strip.removeEventListener("pointermove", move);
+        strip.removeEventListener("pointerup", end);
+        strip.removeEventListener("pointercancel", end);
+        strip.removeEventListener("lostpointercapture", end);
+        document.body.classList.remove("resizing");
+        saveLayout();
+      };
+      strip.addEventListener("pointermove", move);
+      strip.addEventListener("pointerup", end);
+      strip.addEventListener("pointercancel", end);
+      strip.addEventListener("lostpointercapture", end);
+    });
+
+    strip.addEventListener("dblclick", () => {
+      defaultLayout();
+      saveLayout();
+      toast("Panes back to their default widths.", "ok");
+    });
+
+    strip.addEventListener("keydown", (e) => {
+      const step = e.shiftKey ? SPLIT_BIG : SPLIT_STEP;
+      const current = which === "rail" ? layout.appliedRail : layout.appliedConsole;
+      let next = null;
+      if (e.key === "ArrowLeft") next = which === "rail" ? current - step : current + step;
+      else if (e.key === "ArrowRight") next = which === "rail" ? current + step : current - step;
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = 100000;
+      else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        defaultLayout();
+        saveLayout();
+        return;
+      }
+      if (next == null) return;
+      e.preventDefault();
+      setFrom(next);
+      saveLayout();
+    });
+  }
+
+  function initLayout() {
+    loadLayout();
+    wireSplitter("split-rail", "rail");
+    wireSplitter("split-console", "console");
+    // Keep the panes legal when the window itself changes size. The operator's
+    // widths stay put; only the clamp moves.
+    let raf = 0;
+    window.addEventListener("resize", () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (layout.rail == null) return;
+        applyLayout(layout.rail, layout.consoleFrac);
+      });
+    });
   }
 
   // ── actions ────────────────────────────────────────────────────────────────
@@ -1001,6 +1245,8 @@
       } else if (e.key === "Escape") {
         e.preventDefault();
         closePalette();
+      } else {
+        trapTab(e, $("palette"), true);
       }
     });
 
@@ -1050,7 +1296,15 @@
       pop.style.top = `${Math.round(cell.bottom + 6)}px`;
       $("pass").focus();
     });
-    $("pop-close").addEventListener("click", () => ($("wallet-pop").hidden = true));
+    $("pop-close").addEventListener("click", () => closeWalletPop());
+    // Clicking anywhere else closes it, the way every panel in every window does —
+    // and focus goes back to the readout that opened it, so Tab carries on from there.
+    document.addEventListener("pointerdown", (e) => {
+      const pop = $("wallet-pop");
+      if (pop.hidden) return;
+      if (pop.contains(e.target) || $("wallet-chip").contains(e.target)) return;
+      closeWalletPop();
+    });
     $("unlock").addEventListener("click", async () => {
       const pass = $("pass").value;
       if (!pass) return toast("Type the passphrase first.", "warn");
@@ -1062,7 +1316,7 @@
       // A refusal is already written in the popover a few pixels away; repeating it
       // in a toast is just noise. A success closes the popover, so it needs one.
       if (res.held) {
-        $("wallet-pop").hidden = true;
+        closeWalletPop();
         toast(res.note, "ok", "unlocked");
       } else {
         $("wallet-note").classList.add("bad");
@@ -1122,7 +1376,7 @@
       }
       if (e.key === "Escape") {
         if (state.palette.open) closePalette();
-        $("wallet-pop").hidden = true;
+        closeWalletPop();
       }
     });
 
@@ -1193,6 +1447,7 @@
     // Only the keycap is rewritten here: the press keeps its own label span,
     // because the label is state ("hold to run") and this is a hint.
     $("run").querySelector("kbd").textContent = `${mod}enter`;
+    initLayout();
     state.actions = await api.listActions();
     renderSidebar();
     renderExamples();
