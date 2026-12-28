@@ -6,9 +6,51 @@ on the left, the form in the middle, a live console on the right.
 ![The minter window](img/gui-window.png)
 
 ```bash
-npm install          # one extra devDependency: electron
+npm run setup:window     # dependencies, Electron, and what the window still needs
 npm run app
 ```
+
+## What you need installed
+
+| What | Who needs it | How |
+|---|---|---|
+| **Node 18+** | everyone | [nodejs.org](https://nodejs.org), or `nvm install 20` |
+| npm packages | everyone | `npm run setup` (or `npm install`) |
+| a built `dist/` | everyone | `npm run setup` (or `npm run build`) |
+| **Electron** — ~100 MB, a devDependency | the window | `npm run setup:window` |
+| GTK / NSS / GBM libraries (Linux) | the window | the command `npm run setup:window` prints |
+| a display (`DISPLAY`, Wayland, or Xvfb) | the window | `ssh -X`, or `xvfb-run -a npm run app` |
+| Chrome/Chromium, via `CHROME_PATH` | `--site-plan --browser` only | install Chrome, or `npx playwright install chromium` |
+
+`npm run setup` covers the first three, and `--window` adds the rest:
+
+```bash
+npm run setup                        # CLI only: deps + dist/
+npm run setup:window                 # …plus Electron and the system libraries
+npm run setup:window -- --system     # …and let it prompt for sudo to get them
+```
+
+(`npm run setup -- --window` is the same thing; the bare `--` is what stops npm from
+eating the flag as a config setting.)
+
+What it does on its own, and what it will not:
+
+- It **installs npm packages itself** — only the ones that are missing — and builds
+  `dist/`. Safe to re-run; on a ready machine it is a ~12 ms no-op that prints a summary.
+- It installs **OS packages by itself only when it already has the right to**: running
+  as root, or with passwordless `sudo`. Otherwise it prints the exact command for your
+  distro (`sudo apt-get install -y libgtk-3-0`, `sudo dnf install -y gtk3`,
+  `sudo pacman -S gtk3`) and exits non-zero, so a wrapper script stops instead of
+  launching into a missing library.
+- It **never waits on a password prompt** unless you asked for one with `--system`, and
+  it is **not** wired into `npm install` — installing OS packages should never be a
+  side effect of installing npm ones.
+- `npm run app` runs it first (`--window --auto`), so a first-time runner can go
+  straight to `npm run app` and be told what is missing instead of meeting
+  `libgtk-3.so.0: cannot open shared object file`.
+
+On macOS and Windows there are no system libraries to chase; the table's Linux rows
+simply do not apply.
 
 It is a **driver over the CLI**, not a second implementation. Pressing *Run* builds
 argv with the same `buildArgv` the tests already pin and spawns the same

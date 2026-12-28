@@ -22,8 +22,8 @@ if (!installed) {
   console.log("");
   console.log("  The window needs Electron, which is a devDependency:");
   console.log("");
-  console.log("      npm install            # installs devDependencies too");
-  console.log("      npm install electron -D # …or just this one");
+  console.log("      npm run setup:window    # installs what the window needs (recommended)");
+  console.log("      npm install             # …or install devDependencies yourself");
   console.log("");
   console.log("  The CLI does not need it — `npm run build` and `npm start` work as they are.");
   console.log("  Over SSH or without a display, `npm start -- --gui` gives the same actions as a menu.");

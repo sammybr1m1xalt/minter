@@ -48,9 +48,14 @@ the marketplace tools — lives in [`docs/`](docs/).
 ```bash
 git clone https://github.com/sammybr1m1xalt/minter.git
 cd minter
-npm install
-npm run build
+npm run setup          # installs dependencies + builds; safe to re-run
 ```
+
+`npm run setup` is the first-run command: it checks Node, installs the npm
+packages it is missing, builds `dist/`, and tells you about anything it cannot
+install itself. `npm install && npm run build` does the same thing by hand.
+For the desktop window, `npm run setup:window` also installs Electron and reports the
+GTK libraries it needs — see [what to install](docs/gui.md#what-you-need-installed).
 
 Then confirm the build worked:
 
@@ -67,6 +72,11 @@ You're in the wrong folder. Run `cd minter` first.
 **`npm` or `git` is not recognised**
 Install [Node.js 18+](https://nodejs.org) and [Git](https://git-scm.com/downloads),
 then reopen your terminal.
+
+**The window will not open** (`libgtk-3.so.0: cannot open shared object file`)
+Electron needs GTK/NSS libraries that a bare Linux desktop image often lacks.
+`npm run setup:window` prints the exact install command for your distro (and runs it
+when you already have root or passwordless sudo). The CLI never needs them.
 
 </details>
 
