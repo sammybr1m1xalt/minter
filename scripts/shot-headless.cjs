@@ -73,6 +73,9 @@ const LINES = [
       replay: async () => ({ lines: lines.map(([stream, line]) => ({ stream, line })), exitCode: 0 }),
       onLine: (cb) => { lineSubs.push(cb); return () => {}; },
       onEnd: (cb) => { endSubs.push(cb); return () => {}; },
+      // Test hooks, not part of the real bridge: let a screenshot end the run.
+      _emit: (stream, line) => lineSubs.forEach((fn) => fn({ stream, line })),
+      _end: (exitCode) => endSubs.forEach((fn) => fn({ exitCode, endedAt: Date.now() })),
     };
   }, { actions: ACTIONS, lines: LINES, scenario });
 
@@ -96,6 +99,10 @@ const LINES = [
     await page.waitForTimeout(200);
     await fillMints();
   }
+  if (process.env.SHOT_AT) {
+    await page.fill("#f-at", process.env.SHOT_AT);
+    await page.waitForTimeout(120);
+  }
   if (scenario === "invalid") {
     await page.fill("#f-target", "");
     await page.selectOption("#f-chain", "ink-sepolia");
@@ -109,6 +116,14 @@ const LINES = [
   if (scenario === "run" || scenario === "table") {
     await page.click("#run");
     await page.waitForTimeout(2400); // let the stubbed stream finish
+  }
+  if (process.env.SHOT_END) {
+    await page.evaluate((code) => window.minter._end(Number(code)), process.env.SHOT_END);
+    await page.waitForTimeout(250);
+  }
+  if (process.env.SHOT_EVAL) {
+    await page.evaluate(process.env.SHOT_EVAL);
+    await page.waitForTimeout(250);
   }
   if (scenario === "table") {
     await page.click('.tab[data-view="table"]');

@@ -890,9 +890,53 @@ main {
   position: sticky;
   bottom: -18px;
   margin-top: 16px;
-  padding: 12px 0 18px;
+  padding: 0 0 18px;
   border-top: 2px solid var(--ink);
   background: var(--paper);
+}
+
+/* The docket's bottom line: what this run commits to, before you press anything.
+   Numbers are the largest type in the form because they are the thing being
+   decided; the labels are quiet because they never change. */
+.total {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  padding: 10px 0 11px;
+  border-bottom: 1px solid var(--rule);
+}
+.cell {
+  display: grid;
+  gap: 2px;
+  min-width: 64px;
+}
+.cell .k {
+  font: 400 10.5px/1.3 var(--mono);
+  color: var(--ink-3);
+}
+.cell .v {
+  font: 500 15px/1.25 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.cell .sub {
+  font: 400 10px/1.3 var(--mono);
+  color: var(--ink-3);
+}
+.cell .v.due {
+  color: var(--stamp);
+}
+.cell .bar {
+  display: block;
+  width: 96px;
+  height: 2px;
+  margin-top: 3px;
+  background: var(--rule);
+}
+.cell .bar i {
+  display: block;
+  height: 100%;
+  background: var(--ink);
 }
 
 .preview {
@@ -936,7 +980,7 @@ main {
   font-weight: 600;
 }
 
-.run {
+.btn.run {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -953,26 +997,23 @@ main {
   cursor: pointer;
   transition: background 110ms var(--ease);
 }
-.run kbd {
+.btn.run kbd {
   border-color: rgba(232, 233, 226, 0.35);
   color: rgba(232, 233, 226, 0.75);
   font-size: 10px;
 }
-.run:hover {
+.btn.run:hover {
   background: #000;
+  border-color: #000;
 }
-.run:active {
+.btn.run:active {
   transform: translateY(1px);
 }
-.run:disabled {
+.btn.run:disabled {
   background: var(--paper-3);
   border-color: var(--rule-2);
   color: var(--ink-3);
   cursor: not-allowed;
-}
-.run.needs:not(:disabled) {
-  /* Ready or not, pressing it explains what is missing — so it stays solid. */
-  background: var(--ink);
 }
 
 .warnings {
@@ -1093,6 +1134,7 @@ main {
 .job-state {
   color: var(--ink-2);
   font-weight: 500;
+  white-space: nowrap;
 }
 .job-state.ok {
   color: var(--seal);
@@ -1146,6 +1188,66 @@ main {
   border-left-color: var(--stamp);
   background: var(--stamp-soft);
   padding-left: 8px;
+}
+
+/* every finished run is stamped where it ended */
+.stamp {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 9px 0 3px;
+}
+.stamp-rule {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--rule-2);
+  opacity: 0.6;
+}
+.stamp-text {
+  font: 500 10.5px/1 var(--mono);
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.stamp.ok .stamp-text {
+  color: var(--seal);
+}
+.stamp.bad .stamp-text {
+  color: var(--stamp);
+}
+
+/* an address or a hash: the content of a mint log, and worth a click */
+.tok {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-bottom: 1px solid transparent;
+}
+.tok:hover {
+  border-bottom-color: currentColor;
+  background: var(--paper-2);
+}
+
+.jump {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  z-index: 2;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--rule-2);
+  border-radius: 2px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font: 400 10.5px/1 var(--mono);
+  cursor: pointer;
+}
+.jump:hover {
+  background: var(--paper-2);
+  color: var(--ink);
 }
 
 .out-empty {

@@ -31,9 +31,13 @@
     isMac: navigator.platform.toUpperCase().includes("MAC"),
     advancedOpen: false,
     palette: { open: false, query: "", index: 0, results: [] },
+    /** When the fire time was last set — the clock measures from here. */
+    armedAt: 0,
+    plan: null,
   };
 
   let timer = null;
+  let clockTimer = null;
 
   // A long mint can print tens of thousands of lines. The main process already
   // keeps a bounded buffer; the window must too, or the DOM (one element per
@@ -254,6 +258,12 @@
     const onInput = () => {
       state.values[field.key] = input.type === "checkbox" ? input.checked : input.value;
       state.touched.add(field.key);
+      // The clock measures from the moment a fire time was set, so the hairline
+      // under the countdown means something.
+      if (field.key === "at") {
+        state.armedAt = String(input.value).trim() ? Date.now() : 0;
+        state.fired = false;
+      }
       refresh({ keepFocus: field.key });
     };
     input.addEventListener("input", onInput);
@@ -372,6 +382,7 @@
     // Run stays clickable even when the form is incomplete: a dead button with no
     // explanation is the worst possible refusal. Clicking it marks the fields that
     // are wrong and says why.
+    paintPlan();
     $("run").disabled = state.running;
     $("run").classList.toggle("needs", !VM.isReady(action, state.values));
     paintArgv(previewArgv(action));
@@ -425,16 +436,138 @@
     confirm: "--confirm", logger: "--logger",
   };
 
+  // ── the docket's total ─────────────────────────────────────────────────────
+  //
+  // The numbers a run commits to, above the command line and the press. Derived
+  // in the view model (and tested against the CLI's own price parser), shown only
+  // where they are knowable: an unparseable spec leaves the cell blank rather than
+  // printing a number nobody can stand behind.
+
+  function paintPlan() {
+    const action = state.selected;
+    const host = $("plan");
+    if (!action) {
+      host.hidden = true;
+      return;
+    }
+    const walletCount = state.wallet && state.wallet.wallet ? state.wallet.wallet.walletCount : null;
+    const plan = VM.planTotals(state.values, walletCount);
+    state.plan = plan;
+
+    const show = plan.tokens != null || plan.capText != null || plan.firesText != null;
+    host.hidden = !show;
+    if (!show) return;
+
+    // A cell with nothing to say is not drawn with a dash in it: the total line
+    // shows what is known, and silence is the honest way to show the rest.
+    $("cell-tokens").hidden = plan.tokens == null;
+    $("plan-tokens").textContent = plan.tokens == null ? "" : String(plan.tokens);
+
+    const walletText = plan.wallets == null ? (plan.walletLabel || "") : String(plan.wallets);
+    $("cell-wallets").hidden = !walletText;
+    $("plan-wallets").textContent = walletText;
+
+    $("cell-cap").hidden = !plan.capText;
+    $("plan-cap").textContent = plan.capText || "";
+    $("plan-cap-unit").textContent = plan.capUnitText || "";
+    $("cell-fires").hidden = !plan.firesText;
+    paintClock();
+  }
+
+  /** The countdown, and the hairline that shows how much of the wait is spent. */
+  function paintClock() {
+    const plan = state.plan;
+    if (!plan) return;
+    const cell = $("plan-fires");
+    const bar = $("plan-bar");
+    if (!plan.firesText) {
+      cell.textContent = "—";
+      bar.hidden = true;
+      return;
+    }
+    // Recomputed here, not read from the last paint: this is the one number in the
+    // window that has to stay true second by second.
+    const span = plan.fireAt ? plan.fireAt.getTime() - Date.now() : null;
+    if (state.fired && plan.fireAt) {
+      // The run this clock described is over: say so instead of ticking on.
+      cell.textContent = "fired";
+      cell.classList.remove("due");
+      bar.hidden = true;
+      return;
+    }
+    cell.textContent = plan.whenOpen ? "when it opens" : span == null ? "—" : VM.fmtCountdown(span);
+    cell.classList.toggle("due", span != null && span <= 0);
+
+    const armed = state.armedAt;
+    if (plan.fireAt && Number.isFinite(span) && armed && plan.fireAt.getTime() > armed) {
+      const fraction = Math.min(1, Math.max(0, (Date.now() - armed) / (plan.fireAt.getTime() - armed)));
+      bar.hidden = false;
+      bar.firstElementChild.style.width = `${Math.round(fraction * 100)}%`;
+    } else {
+      bar.hidden = true;
+    }
+  }
+
   // ── console ────────────────────────────────────────────────────────────────
+
+  /** Hashes and addresses are the real content of a mint log: make them copyable. */
+  const COPYABLE_RE = /(0x[0-9a-fA-F]{40,64})/;
+
+  function appendCopyWithTokens(node, text, cls) {
+    const parts = String(text).split(COPYABLE_RE);
+    for (const part of parts) {
+      if (!part) continue;
+      if (COPYABLE_RE.test(part) && part.length >= 42) {
+        const b = el("button", "tok", part);
+        b.type = "button";
+        b.title = "click to copy";
+        b.addEventListener("click", () => copyText(part));
+        if (cls) b.className = `tok ${cls}`;
+        node.appendChild(b);
+      } else {
+        const s = document.createElement("span");
+        if (cls) s.className = cls;
+        s.textContent = part;
+        node.appendChild(s);
+      }
+    }
+  }
+
+  function copyText(text) {
+    // Say what was copied: "Copied." alone makes you check the clipboard.
+    const short = text.length > 14 ? `${text.slice(0, 8)}…${text.slice(-4)}` : text;
+    const done = () => toast(`${short} is on the clipboard.`, "done", "copied");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+      return;
+    }
+    fallbackCopy(text, done);
+  }
+
+  function fallbackCopy(text, done) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (e) {
+      ok = false;
+    }
+    area.remove();
+    if (ok) done();
+    else toast("The clipboard refused that.", "warn");
+  }
 
   function appendLine(stream, line) {
     if (state.filter && !VM.stripAnsi(line).toLowerCase().includes(state.filter.toLowerCase())) return;
     const node = el("span", "ln");
     for (const seg of VM.ansiSegments(line)) {
-      const s = document.createElement("span");
-      if (seg.cls) s.className = seg.cls;
-      s.textContent = seg.text;
-      node.appendChild(s);
+      appendCopyWithTokens(node, seg.text, seg.cls);
     }
     if (stream === "err" && !node.querySelector("[class*='fg-']")) node.className = "ln err";
     $("out").appendChild(node);
@@ -442,11 +575,36 @@
     if (state.follow) $("out").scrollTop = $("out").scrollHeight;
   }
 
+  /** The record gets stamped: what the run came to, in the row where it ended. */
+  function appendStamp(text, ms, ok) {
+    const row = el("div", "stamp" + (ok ? " ok" : " bad"));
+    const left = el("span", "stamp-rule");
+    const label = el("span", "stamp-text", ms == null ? text : `${text}, ${VM.fmtDuration(ms)}`);
+    row.appendChild(left);
+    row.appendChild(label);
+    row.appendChild(el("span", "stamp-rule"));
+    $("out").appendChild(row);
+    $("out-empty").hidden = true;
+  }
+
+  function matchingLines() {
+    if (!state.filter) return null;
+    const needle = state.filter.toLowerCase();
+    return state.lines.filter((l) => VM.stripAnsi(l.line).toLowerCase().includes(needle)).length;
+  }
+
+  function paintLineCount() {
+    const total = state.lines.length;
+    const shown = matchingLines();
+    $("stat-lines").textContent =
+      shown == null ? `${total} line${total === 1 ? "" : "s"}` : `${shown} of ${total} lines`;
+  }
+
   function rerenderConsole() {
     $("out").textContent = "";
     for (const entry of state.lines) appendLine(entry.stream, entry.line);
     $("out-empty").hidden = state.lines.length > 0;
-    $("stat-lines").textContent = `${state.lines.length} lines`;
+    paintLineCount();
   }
 
   function renderTable() {
@@ -550,7 +708,7 @@
   function paintWallet() {
     const held = state.wallet.held;
     const count = state.wallet.wallet && state.wallet.wallet.walletCount;
-    const label = held ? (count == null ? "unlocked" : `unlocked, ${count}`) : "locked";
+    const label = held ? (count == null ? "unlocked" : `unlocked (${count})`) : "locked";
     $("wallet-dot").classList.toggle("on", held);
     $("sb-dot").classList.toggle("on", held);
     $("wallet-text").textContent = label;
@@ -663,6 +821,11 @@
     $("stat-exit").textContent = exitCode === null ? "stopped" : `exit ${exitCode}`;
     $("stat-exit").className = exitCode === 0 ? "state-ok" : "state-bad";
     setJobState(exitCode);
+    if (state.plan && state.plan.fireAt) state.fired = true;
+    if (state.lines.length) {
+      const ms = state.startedAt ? Date.now() - state.startedAt : null;
+      appendStamp(exitCode === null ? "stopped" : exitCode === 0 ? "exit 0" : `exit ${exitCode}`, ms, exitCode === 0);
+    }
     refresh();
     if (exitCode !== 0) {
       toast(`The command stopped with exit ${exitCode === null ? "unknown" : exitCode}. Its output is above.`, "warn", "refused");
@@ -749,8 +912,9 @@
     });
 
     $("filter").addEventListener("input", (e) => {
-      state.filter = e.target.value;
+      state.filter = e.target.value.trim();
       rerenderConsole();
+      paintLineCount();
     });
     $("follow").addEventListener("click", () => {
       state.follow = !state.follow;
@@ -792,6 +956,26 @@
       }
     });
 
+    // The countdown is the one thing that must stay true while nothing else moves.
+    if (!clockTimer) {
+      clockTimer = setInterval(paintClock, 1000);
+    }
+
+    // Scrolled up out of the newest lines: offer the way back instead of yanking
+    // the view or silently dropping the follow.
+    $("out").addEventListener("scroll", () => {
+      const out = $("out");
+      const atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 24;
+      $("jump-latest").hidden = atBottom || state.lines.length === 0;
+    });
+    $("jump-latest").addEventListener("click", () => {
+      state.follow = true;
+      $("follow").classList.add("on");
+      const out = $("out");
+      out.scrollTop = out.scrollHeight;
+      $("jump-latest").hidden = true;
+    });
+
     api.onLine(({ stream, line }) => {
       state.lines.push({ stream, line });
       appendLine(stream, line);
@@ -800,7 +984,7 @@
         const out = $("out");
         while (out.childElementCount > MAX_LINES) out.removeChild(out.firstElementChild);
       }
-      $("stat-lines").textContent = `${state.lines.length} lines`;
+      paintLineCount();
     });
     api.onEnd(({ exitCode }) => finishRun(exitCode));
   }

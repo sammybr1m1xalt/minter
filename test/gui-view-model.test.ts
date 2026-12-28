@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import VM from "../src/gui/app/renderer/view-model.js";
 import { ACTIONS, actionById } from "../src/gui/actions";
+import { parsePriceSpec } from "../src/price-protection";
 
 const get = (id: string) => {
   const a = actionById(id);
@@ -248,5 +249,91 @@ describe("fmtDuration", () => {
     expect(VM.fmtDuration(4300)).toBe("4.3s");
     expect(VM.fmtDuration(42000)).toBe("42s");
     expect(VM.fmtDuration(125000)).toBe("2m 5s");
+  });
+});
+
+describe("the docket's arithmetic", () => {
+  it("counts tokens the way the CLI will", () => {
+    // Bare quantity applies to every wallet…
+    expect(VM.planTotals({ quantity: "2", wallets: "all" }, 3).tokens).toBe(6);
+    expect(VM.planTotals({ quantity: "2", wallets: "3" }, 5).tokens).toBe(6);
+    // …unset means one each…
+    expect(VM.planTotals({}, 4).tokens).toBe(4);
+    // …and per-wallet pairs are already a total.
+    expect(VM.planTotals({ quantity: "1:2,3:4", wallets: "1,3" }, 3).tokens).toBe(6);
+  });
+
+  it("resolves wallet specs, and refuses to guess", () => {
+    expect(VM.resolveWallets("all", 7)).toEqual({ count: 7, label: "all 7" });
+    expect(VM.resolveWallets("all", null).count).toBeNull();
+    expect(VM.resolveWallets("2", 7).count).toBe(2);
+    // "the first 5" on a 3-wallet file is 3.
+    expect(VM.resolveWallets("5", 3).count).toBe(3);
+    expect(VM.resolveWallets("1,3,4", 7).count).toBe(3);
+    expect(VM.resolveWallets("nonsense", 7).count).toBeNull();
+  });
+
+  it("agrees with the CLI about the spend ceiling, spec for spec", () => {
+    // The window must never disagree with src/price-protection.ts about money.
+    const specs = ["0.001", "0.001eth", "0.001/unit", "0.05total", "free", "0", "any", "1"];
+    for (const spec of specs) {
+      for (const units of [1, 3, 6]) {
+        const cli = parsePriceSpec(spec, units)!;
+        const win = VM.priceCeiling(spec, units);
+        if (cli.isUnlimited) {
+          expect(win.kind, spec).toBe("unlimited");
+          continue;
+        }
+        expect(win.kind, `${spec} × ${units}`).toBe(cli.maxPriceWei === 0n ? "free" : "capped");
+        expect(Number(win.totalEth), `${spec} × ${units}`).toBeCloseTo(Number(cli.maxPriceEth), 12);
+        expect(Number(win.unitEth), `${spec} × ${units}`).toBeCloseTo(Number(cli.unitPriceEth), 12);
+      }
+    }
+  });
+
+  it("says the cap as a total, and names the per-unit when they differ", () => {
+    const plan = VM.planTotals({ quantity: "2", wallets: "all", maxPrice: "0.001" }, 3);
+    expect(plan.capText).toBe("0.006 ETH");
+    expect(plan.capUnitText).toBe("0.001 ETH/unit");
+    expect(VM.planTotals({ maxPrice: "0.05total" }, 3).capText).toBe("0.05 ETH");
+    expect(VM.planTotals({ maxPrice: "free" }, 3).capText).toBe("free");
+    expect(VM.planTotals({ maxPrice: "any" }, 3).capText).toBe("no ceiling");
+    expect(VM.planTotals({}, 3).capText).toBeNull();
+  });
+
+  it("reads every --at shape the CLI accepts", () => {
+    const now = Date.parse("2026-12-24T12:00:00Z");
+    expect(VM.parseAt("in 30s", now)!.getTime()).toBe(now + 30_000);
+    expect(VM.parseAt("in 5m", now)!.getTime()).toBe(now + 300_000);
+    expect(VM.parseAt("in 2h", now)!.getTime()).toBe(now + 7_200_000);
+    expect(VM.parseAt("1800000000", now)!.getTime()).toBe(1_800_000_000_000);
+    expect(VM.parseAt("2026-12-24T16:00:00Z", now)!.getTime()).toBe(Date.parse("2026-12-24T16:00:00Z"));
+    // A clock time reads in this machine's zone, and rolls to tomorrow if it is past.
+    const clock = VM.parseAt("06:00", now)!;
+    expect(clock.getHours()).toBe(6);
+    expect(clock.getMinutes()).toBe(0);
+    expect(clock.getTime()).toBeGreaterThan(now);
+    // Rubbish is null, not a guess.
+    for (const bad of ["soon", "next tuesday", "25:00", "in 5", ""]) expect(VM.parseAt(bad, now)).toBeNull();
+  });
+
+  it("counts down, and calls it due when it is", () => {
+    expect(VM.fmtCountdown(12_000)).toBe("12s");
+    expect(VM.fmtCountdown(252_000)).toBe("4m 12s");
+    expect(VM.fmtCountdown(7_320_000)).toBe("2h 02m");
+    expect(VM.fmtCountdown(0)).toBe("due");
+    expect(VM.fmtCountdown(-5000)).toBe("due");
+    expect(VM.fmtEth(0.0045)).toBe("0.0045");
+    expect(VM.fmtEth(0)).toBe("0");
+    expect(VM.fmtEth(12)).toBe("12");
+  });
+
+  it("carries the whole plan for one action", () => {
+    const plan = VM.planTotals({ quantity: "2", wallets: "all", maxPrice: "0.001", at: "in 90s" }, 3);
+    expect(plan).toMatchObject({ wallets: 3, tokens: 6, capText: "0.006 ETH", firesText: "1m 30s" });
+    // "when it opens" has no clock, so no countdown to lie about.
+    const open = VM.planTotals({ whenOpen: true }, 3);
+    expect(open.firesText).toBe("when it opens");
+    expect(open.firesInMs).toBeNull();
   });
 });

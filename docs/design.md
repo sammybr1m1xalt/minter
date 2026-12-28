@@ -163,3 +163,28 @@ Chanel's rule, applied on the last pass: the action icon tile, the send mark and
 status bar were the accessories. The status bar stayed (it is the only place the
 wallet state is always visible), the tile stayed (it is the only place the group icon
 appears), the third was already gone.
+
+## Second pass: the docket commits itself
+
+The first pass made the window look like a document about metal. The second made it
+*behave* like one — a docket that totals, times and stamps itself, rather than a form
+that happens to be printed on paper.
+
+- **The total line.** Quantity × wallets × the `--max-price` ceiling, over the command
+  line, above the press: `6 tokens · 3 wallets · 0.006 ETH · fires in 4m 12s`. This is
+  the one piece of arithmetic a minting tool owes its operator before they spend
+  anything. It mirrors `src/price-protection.ts` exactly and is tested against it
+  spec-for-spec; unknowable cells are omitted, never filled with a guess.
+- **The clock.** A fire time becomes a countdown with a hairline of elapsed wait,
+  `due` in stamp red when it arrives, `fired` once the run it described is over.
+- **The stamp.** Every finished run gets `exit 0, 12.4s` ruled across the tape where
+  it ended — the record showing it was checked, which is what a stamp is for.
+- **The transcript became navigable.** Addresses and hashes are click-to-copy (they
+  are the content of a mint log), the filter reports `4 of 12 lines`, and scrolling
+  up offers `jump to latest` instead of either yanking the view or silently dropping
+  the follow.
+- **A real bug, found by looking:** the Run bar's label was invisible — `.btn.primary`
+  (two classes) outranked `.run` (one) on `color`, painting ink text on an ink bar.
+  The bar is its own control now (`.btn.run`), and a test asserts no `.btn.run` rule
+  sets a background without stating its colour, because a blank label on the one
+  control that spends money is the worst possible CSS bug to ship quietly.

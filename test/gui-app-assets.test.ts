@@ -89,6 +89,27 @@ describe("app assets", () => {
     expect(html).toContain(`v${pkg.version}`);
   });
 
+  it("keeps the Run bar readable by construction", () => {
+    // This was a real bug: `.btn.primary` (two classes) outranked `.run` (one) on
+    // `color`, so the Run bar painted ink text on an ink bar — an invisible label on
+    // the one control that spends money. The bar is its own control now, and these
+    // two assertions are what keep it that way.
+    const html = fs.readFileSync(path.join(RENDERER_DIR, "index.html"), "utf8");
+    const runTag = /<button[^>]*id="run"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(runTag).toContain('class="btn run"');
+    expect(runTag).not.toContain("primary");
+
+    const css = fs.readFileSync(path.join(RENDERER_DIR, "app.css"), "utf8");
+    // Every rule that paints the Run bar must also state its text colour.
+    const blocks = [...css.matchAll(/\.btn\.run[^{]*\{([^}]*)\}/g)].map((m) => m[1]);
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const body of blocks) {
+      if (/background:/.test(body) && !/color:/.test(body) && !/transform|border-color/.test(body)) {
+        throw new Error(`a .btn.run rule sets a background without a colour: ${body.trim()}`);
+      }
+    }
+  });
+
   it("ships the typefaces it sets type in", () => {
     // No network in the window, so a font that is referenced but not shipped is a
     // silent fall back to the system stack — the design disappears, nothing errors.

@@ -110,6 +110,26 @@
       <form id="form" class="fields" autocomplete="off"></form>
 
       <div class="action-bar">
+        <div class="total" id="plan" hidden>
+          <div class="cell" id="cell-tokens">
+            <span class="k">tokens</span>
+            <span class="v" id="plan-tokens">—</span>
+          </div>
+          <div class="cell" id="cell-wallets">
+            <span class="k">wallets</span>
+            <span class="v" id="plan-wallets">—</span>
+          </div>
+          <div class="cell wide" id="cell-cap">
+            <span class="k">ceiling</span>
+            <span class="v" id="plan-cap">—</span>
+            <span class="sub" id="plan-cap-unit"></span>
+          </div>
+          <div class="cell wide" id="cell-fires">
+            <span class="k">fires in</span>
+            <span class="v" id="plan-fires">—</span>
+            <span class="bar" id="plan-bar" hidden><i></i></span>
+          </div>
+        </div>
         <div class="preview" title="">
           <span class="prompt" aria-hidden="true">$</span>
           <code id="argv-preview">—</code>
@@ -117,7 +137,7 @@
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6.5A3.5 3.5 0 0 0 3 6.5v6A2.5 2.5 0 0 0 5.5 15"/></svg>
           </button>
         </div>
-        <button id="run" class="btn primary run" type="button">Run <kbd>⌘↵</kbd></button>
+        <button id="run" class="btn run" type="button">Run <kbd>⌘↵</kbd></button>
       </div>
       <div class="warnings" id="warnings"></div>
     </div>
@@ -148,6 +168,7 @@
     </div>
     <div class="console-body">
       <div id="out" class="out"></div>
+      <button id="jump-latest" class="jump" type="button" hidden>jump to latest</button>
       <div id="tablev" class="tablev" hidden></div>
       <div id="runs" class="runs" hidden></div>
       <div id="out-empty" class="out-empty">
@@ -182,7 +203,7 @@
   <span class="sb-sep"></span>
   <span class="sb-item"><kbd id="sb-kbd">⌘K</kbd></span>
   <!-- keep in step with package.json; there is no bridge call for the version -->
-  <span class="sb-item ver">v1.4.0</span>
+  <span class="sb-item ver">v1.5.0</span>
 </footer>
 
 <div class="toasts" id="toasts"></div>

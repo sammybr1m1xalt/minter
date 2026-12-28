@@ -223,6 +223,208 @@
     return `${m}m ${rest}s`;
   }
 
+  // ── the docket's arithmetic ────────────────────────────────────────────────
+  //
+  // What the run will actually commit: how many tokens, across how many wallets,
+  // against what ceiling, and when. All of it is derived from the same values the
+  // argv preview uses, and the price rules are a mirror of
+  // src/price-protection.ts — `test/gui-view-model.test.ts` runs the two side by
+  // side, because a window that quietly disagrees with the CLI about a spend cap
+  // is worse than one that shows nothing.
+
+  /** "all" | "3" | "1,3" → how many wallets this run touches, when it can be known. */
+  function resolveWallets(spec, walletCount) {
+    const raw = String(spec == null ? "" : spec).trim();
+    if (!raw || /^all$/i.test(raw)) {
+      return Number.isFinite(walletCount) && walletCount > 0
+        ? { count: walletCount, label: `all ${walletCount}` }
+        : { count: null, label: "all" };
+    }
+    if (/^\d+$/.test(raw)) {
+      const n = Number(raw);
+      // "N" is the first N — but never more wallets than the file has.
+      return { count: Number.isFinite(walletCount) && walletCount > 0 && n > walletCount ? walletCount : n, label: raw };
+    }
+    const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+    if (parts.length && parts.every((p) => /^\d+$/.test(p))) {
+      return { count: parts.length, label: raw };
+    }
+    return { count: null, label: raw };
+  }
+
+  /**
+   * "1" | "2" | "1:2,3:4" → tokens per wallet.
+   * Bare numbers apply to every wallet; `wallet:count` pairs pick wallets.
+   * Returns null for anything the CLI would refuse.
+   */
+  function parseQuantity(spec) {
+    const raw = String(spec == null ? "" : spec).trim();
+    if (!raw) return { perWallet: 1, pairs: null, total: null };
+    const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+    if (!parts.length) return null;
+    const pairs = [];
+    let bare = null;
+    for (const part of parts) {
+      const m = /^(?:(\d+):)?(\d+)$/.exec(part);
+      if (!m) return null;
+      if (m[1] === undefined) {
+        if (pairs.length) return null; // bare and per-wallet mixed: refused by the CLI
+        bare = Number(m[2]);
+        if (!Number.isInteger(bare) || bare < 1) return null;
+      } else {
+        if (bare !== null) return null;
+        const n = Number(m[2]);
+        if (!Number.isInteger(n) || n < 0) return null;
+        pairs.push({ wallet: Number(m[1]), count: n });
+      }
+    }
+    if (pairs.length) return { perWallet: null, pairs, total: pairs.reduce((sum, p) => sum + p.count, 0) };
+    return { perWallet: bare, pairs: null, total: null };
+  }
+
+  /**
+   * A max-price spec, resolved to the ceiling for the whole run.
+   * Mirrors parsePriceSpec(): bare numbers are per unit and multiply up,
+   * `Xtotal` is already a run total, `free` is zero, `any` is no ceiling.
+   */
+  function priceCeiling(spec, units) {
+    const raw = String(spec == null ? "" : spec).trim().toLowerCase();
+    if (!raw) return { kind: "unset", totalEth: null, unitEth: null };
+    if (["any", "none", "unlimited"].includes(raw)) return { kind: "unlimited", totalEth: null, unitEth: null };
+    if (raw === "free" || raw === "0" || raw === "0eth") return { kind: "free", totalEth: 0, unitEth: 0 };
+
+    const isTotal = raw.endsWith("total");
+    const clean = raw.replace(/eth$/, "").replace(/\/unit$/, "").replace(/total$/, "").trim();
+    if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(clean)) return { kind: "unreadable", spec: raw };
+    const num = Number(clean);
+    if (!Number.isFinite(num) || num < 0) return { kind: "unreadable", spec: raw };
+    const qty = Number.isInteger(units) && units > 0 ? units : 1;
+    const total = isTotal ? num : num * qty;
+    return {
+      kind: "capped",
+      totalEth: total,
+      unitEth: isTotal ? total / qty : num,
+      perUnit: !isTotal,
+    };
+  }
+
+  /** ETH with a sane number of decimals: 0.0045, 0.1, 12. */
+  function fmtEth(n) {
+    if (!Number.isFinite(n)) return "—";
+    if (n === 0) return "0";
+    const s = n.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+    return s === "" ? "0" : s;
+  }
+
+  /**
+   * "in 30s" | "in 5m" | "6:00" | "16:05:30" | ISO 8601 | unix seconds/ms → a Date.
+   * Mirrors what the CLI accepts for --at; anything else is null (the CLI refuses
+   * it too, but the window should not pretend to know when it would fire).
+   */
+  function parseAt(raw, now = Date.now()) {
+    const text = String(raw == null ? "" : raw).trim();
+    if (!text) return null;
+
+    const rel = /^in\s+(\d+)\s*(s|sec|secs|m|min|mins|h|hr|hrs)$/i.exec(text);
+    if (rel) {
+      const n = Number(rel[1]);
+      const unit = rel[2].toLowerCase()[0];
+      const ms = unit === "s" ? n * 1000 : unit === "m" ? n * 60000 : n * 3600000;
+      return new Date(now + ms);
+    }
+
+    const unix = /^\d{10}$/.exec(text);
+    if (unix) return new Date(Number(text) * 1000);
+    const unixMs = /^\d{13}$/.exec(text);
+    if (unixMs) return new Date(Number(text));
+
+    const clock = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+    if (clock) {
+      const h = Number(clock[1]);
+      const m = Number(clock[2]);
+      const sec = Number(clock[3] || 0);
+      if (h > 23 || m > 59 || sec > 59) return null;
+      const at = new Date(now);
+      at.setHours(h, m, sec, 0);
+      // A clock time already gone today means the next one.
+      if (at.getTime() <= now) at.setDate(at.getDate() + 1);
+      return at;
+    }
+
+    if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+      const t = Date.parse(text);
+      return Number.isNaN(t) ? null : new Date(t);
+    }
+    return null;
+  }
+
+  /** Countdown for the clock: "4m 12s", "12s", "due", "3h 02m". */
+  function fmtCountdown(ms) {
+    if (!Number.isFinite(ms)) return "—";
+    if (ms <= 0) return "due";
+    // Floor, not round: a countdown that says 4m 00s while 3m 59s are left is
+    // lying about a deadline.
+    const s = Math.floor(ms / 1000);
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+    const h = Math.floor(m / 60);
+    return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+  }
+
+  /**
+   * Everything the docket can say about what the current form commits to.
+   *
+   * Every field is nullable and carries `unknown` where it could not be worked
+   * out: the window shows what it knows and says nothing where it does not, which
+   * is the only honest option for numbers about money.
+   */
+  function planTotals(values, walletCount, now = Date.now()) {
+    const v = values || {};
+    const wallets = resolveWallets(v.wallets, walletCount);
+    const qty = parseQuantity(v.quantity);
+
+    const walletCountResolved = wallets.count;
+    let tokens = null;
+    if (qty) {
+      if (qty.pairs) tokens = qty.total;
+      else if (Number.isFinite(walletCountResolved)) tokens = qty.perWallet * walletCountResolved;
+    }
+
+    const ceiling = priceCeiling(v.maxPrice, tokens == null ? 1 : tokens);
+    const fireAt = parseAt(v.at, now);
+    const whenOpen = v.whenOpen === true || v.whenOpen === "true";
+
+    return {
+      wallets: walletCountResolved,
+      walletLabel: wallets.label,
+      perWallet: qty ? qty.perWallet : null,
+      tokens,
+      ceiling,
+      /** "0.0045 ETH", "free", "no ceiling", or null when there is nothing to say. */
+      capText:
+        ceiling.kind === "capped"
+          ? `${fmtEth(ceiling.totalEth)} ETH`
+          : ceiling.kind === "free"
+            ? "free"
+            : ceiling.kind === "unlimited"
+              ? "no ceiling"
+              : null,
+      capUnitText:
+        ceiling.kind === "capped" && ceiling.perUnit && Number.isFinite(tokens) && tokens > 1
+          ? `${fmtEth(ceiling.unitEth)} ETH/unit`
+          : null,
+      fireAt,
+      whenOpen,
+      firesInMs: fireAt ? fireAt.getTime() - now : null,
+      firesText: whenOpen
+        ? "when it opens"
+        : fireAt
+          ? fmtCountdown(fireAt.getTime() - now)
+          : null,
+    };
+  }
+
   // ── ANSI ───────────────────────────────────────────────────────────────────
   //
   // chalk writes colour codes to the child's stdout once FORCE_COLOR is set, so
@@ -420,5 +622,12 @@
     stripAnsi,
     parseTable,
     ansi256To16,
+    planTotals,
+    parseAt,
+    parseQuantity,
+    priceCeiling,
+    resolveWallets,
+    fmtCountdown,
+    fmtEth,
   };
 });

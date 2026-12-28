@@ -209,13 +209,26 @@ preview of the UI, not the product.
 | Region | What it does |
 |---|---|
 | **Left** | Every action, grouped with a count per group. `⌘K` / `Ctrl K` opens a command palette over the same list. A ⚡ marks the actions that can send. |
-| **Middle** | The form for the selected action — labels, help text, required markers, conditional fields, select options and validation, all generated from the action registry. Fields are grouped into **Details / Limits / Timing**, with the rare ones folded under **More options**. Under it: the exact command line, and **Run**. Nothing runs on its own. |
-| **Right** | The run, live: the child's real output with its colours, a `filter` box, `follow`, `copy`, and a **Table** view that turns `--selectors` / `--lp-inspect` output into columns (and widens itself to make room). **Runs** lists past jobs; click one to replay it. |
+| **Middle** | The form for the selected action — labels, help text, required markers, conditional fields, select options and validation, all generated from the action registry. Fields are grouped into **Details / Limits / Timing**, with the rare ones folded under **More options**. Under it the **total line**: how many tokens, across how many wallets, against what ceiling, and how long until it fires. Then the exact command line, then **Run**. Nothing runs on its own. |
+| **Right** | The run, live: the child's real output with its colours, a `filter` box that reports how many lines matched, `follow`, `copy`, and a **Table** view that turns `--selectors` / `--lp-inspect` output into columns (and widens itself to make room). Every finished run is **stamped** where it ended (`exit 0, 12.4s`). Addresses and hashes are click-to-copy, and scrolling up out of the newest lines offers a way back rather than moving the view for you. **Runs** lists past jobs; click one to replay it. |
 
 ![A run in progress](img/gui-run.png)
 
 Keyboard: `⌘K` search, `⌘↵` run, `↑↓↵` inside the palette, `Esc` closes the palette
 and the wallet popover.
+
+**The total line is the point of the window.** Quantity × wallets × the
+`--max-price` ceiling gives the run's worst case before you press anything:
+`6 tokens · 3 wallets · 0.006 ETH (0.001 ETH/unit) · fires in 4m 12s`. The price
+rules are a mirror of `src/price-protection.ts` and a test runs both side by side
+over the same specs, because a window that quietly disagrees with the CLI about a
+spend cap is worse than one that shows nothing. Where a number cannot be worked out
+(unreadable spec, unknown wallet count) the cell is omitted rather than guessed at.
+
+**The clock is visible.** A `--at` value turns into a countdown with a hairline
+showing how much of the wait is spent; when it arrives it says `due` in stamp red,
+and once the run it described is over it says `fired` instead of ticking on. "When
+open" says so, and claims no clock.
 
 **Refusal is a visible state, not a silence.** The action's ⚡/`can send` badge says
 what the button will do before you press it; a run that warns about sending shows the
