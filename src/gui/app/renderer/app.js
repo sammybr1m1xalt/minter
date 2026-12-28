@@ -791,7 +791,7 @@
 
   const EXAMPLES = [
     { id: "doctor", label: "Check my setup" },
-    { id: "auth-scan", label: "Is this site mintable headlessly?" },
+    { id: "auth-scan", label: "Is this site mintable?" },
     { id: "selectors", label: "Inspect a contract" },
   ];
 
