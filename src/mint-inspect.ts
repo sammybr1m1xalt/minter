@@ -26,6 +26,7 @@ import { askText, askYesNo } from "./prompt";
 import { loadHotWallets } from "./hot-cli";
 import { parseTargetRanks } from "./hot-cli";
 import { swallow } from "./swallow";
+import { walletStopCode } from "./wallet-gate";
 
 // `mintSeaDrop` on the collection is SeaDrop-singleton-only. Targeting it as a
 // raw selector from an EOA always reverts OnlyAllowedSeaDrop. The public stage
@@ -769,7 +770,7 @@ export async function runSelectedMints(
   let proof = opts.proof;
   let signature = opts.signature;
   const wallets = await loadHotWallets(opts.wallets);
-  if (!wallets) return 2;
+  if (!wallets) return walletStopCode();
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
   if (!urls.length) {
     console.error(chalk.red("\n❌ No RPC configured — nothing was sent."));

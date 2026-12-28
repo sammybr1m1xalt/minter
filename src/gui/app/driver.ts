@@ -13,6 +13,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { ACTIONS, actionById, buildArgv, type GuiAction } from "../actions";
 import { checkWalletPassphrase, type WalletPassCheck } from "../wallet-check";
+import { WALLET_LOCKED_EXIT } from "../../wallet-gate";
 
 export interface JobLine {
   stream: "out" | "err";
@@ -32,6 +33,14 @@ export interface Job {
   dropped: number;
   /** True when the child was handed WALLETS_PASSPHRASE (the value is never exposed). */
   walletUnlocked: boolean;
+  /**
+   * The child stopped because it needed a key and the wallet was locked (exit 3).
+   *
+   * Not a failure of the run: the screening output stands, nothing was signed, and
+   * the next step is the passphrase — which the window asks for here, after the
+   * run, because the child has no stdin to answer on and never did.
+   */
+  walletLocked: boolean;
   warnings: string[];
 }
 
@@ -70,6 +79,14 @@ export interface UnlockResult {
 type Listener = (event: "line", job: Job, line: JobLine) => void;
 type EndListener = (event: "end", job: Job) => void;
 
+/**
+ * stdin is deliberately closed: the window has no terminal to inherit, and a child
+ * that inherits one would steal keystrokes from the page. The cost is that a child
+ * prompt can never be answered — so no child is allowed to reach one. Wallet
+ * loaders ask `promptsAvailable()` first, and a run that needs a key exits with
+ * WALLET_LOCKED_EXIT so the window can ask for the passphrase itself, after the
+ * run (see src/wallet-gate.ts and src/prompt.ts).
+ */
 const defaultSpawn: SpawnFn = (argv, env, onLine, onExit) => {
   const child = nodeSpawn(argv[0], argv.slice(1), {
     env: env as NodeJS.ProcessEnv,
@@ -229,10 +246,20 @@ export class GuiDriver {
       lines: [],
       dropped: 0,
       walletUnlocked: !!(action.needsWalletPass && this.walletPassphrase),
+      walletLocked: false,
       warnings,
     };
     this.jobs.unshift(job);
     if (this.jobs.length > this.maxJobs) this.jobs.pop();
+
+    // Say it in the strip under the form, before the run: a run that needs the
+    // wallet and has no passphrase held will do all its reading and then stop at
+    // the gate. That is the designed order, and the readout says so in advance.
+    if (action.needsWalletPass && !this.walletPassphrase) {
+      job.warnings.push(
+        "No wallet passphrase is held: this run will do its reading first and stop where it needs a key, then ask for the passphrase here."
+      );
+    }
 
     const env: Record<string, string | undefined> = { ...process.env };
     if (action.needsWalletPass && this.walletPassphrase) env.WALLETS_PASSPHRASE = this.walletPassphrase;
@@ -257,6 +284,7 @@ export class GuiDriver {
       },
       (code) => {
         job.exitCode = code;
+        job.walletLocked = code === WALLET_LOCKED_EXIT;
         job.endedAt = Date.now();
         this.children.delete(id);
         for (const fn of this.endListeners) fn("end", job);

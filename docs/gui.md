@@ -272,6 +272,31 @@ A held passphrase lives **in the main process's memory** and is handed to the ch
 `WALLETS_PASSPHRASE` for the length of a run — never argv (which `ps` shows), never a
 log line, never a response. `Forget` drops it, and so does quitting.
 
+### A locked wallet is asked about after the run, never during it
+
+A child of the window has **no stdin**: the app has no terminal to give it, and a child
+sharing the window's would swallow keystrokes meant for the page. So a child that stops
+to ask a question cannot be answered — it would print the prompt, see the EOF, and die
+mid-run. The rule that follows is simple: **the run reads first and reaches for the
+wallet when it needs one**, and if the wallet is locked it says so and stops with exit
+**3** rather than prompting.
+
+What that looks like in the window:
+
+1. the ranking / selector report / listing prices are printed in full — the run's work
+   is not wasted;
+2. the run ends with `wallet locked`, the passphrase popover opens under the wallet
+   readout, and the note under the press says so;
+3. type the passphrase; the popover closes and the cursor goes to the bar. Nothing
+   starts on its own — sending is still a held press.
+
+The strip says it before you press, too: with no passphrase held, a spend-capable action
+reads *"can spend, wallet locked — the run does its reading first, then asks for the key"*,
+and the warnings under the form repeat it. The registry marks every action that can reach
+a transaction (`--hot --target`, `--mints`, `--fcfs`, `--scatter`, `--token-buy`,
+`--tokens-hot`) as both `canSend` and `needsWalletPass`; `--site-plan` needs the wallet
+without sending, and says so.
+
 ## Why the window is shaped this way
 
 - **No HTTP server, no port, no token.** The renderer is local files; the only way it

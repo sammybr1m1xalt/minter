@@ -24,6 +24,7 @@ import {
 } from "./lp-create";
 import type { DexDeployment } from "./lp-dexes";
 import { swallow } from "./swallow";
+import { walletStopCode } from "./wallet-gate";
 
 const ZERO = ZeroAddress;
 
@@ -332,7 +333,7 @@ export async function runLpV4Cli(ctx: V4CliCtx): Promise<number> {
     return 2;
   }
   const choice = await promptWalletChoice(opts.wallets);
-  if (!choice) return 2;
+  if (!choice) return walletStopCode();
   const signer = new Wallet(choice.wallets[0].privateKey,
     new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true }));
   const provider = signer.provider as JsonRpcProvider;

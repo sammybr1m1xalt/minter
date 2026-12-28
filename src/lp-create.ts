@@ -30,6 +30,7 @@ import {
 import { runLpV4Cli } from "./lp-v4-cli";
 import { runLpSupplyCli } from "./lp-supply";
 import { swallow } from "./swallow";
+import { walletStopCode } from "./wallet-gate";
 
 const FACTORY = new Interface([
   "function factory() view returns (address)",
@@ -583,7 +584,7 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
   }
 
   const choice = await promptWalletChoice(opts.wallets);
-  if (!choice) return 2;
+  if (!choice) return walletStopCode();
   const signer = new Wallet(
     choice.wallets[0].privateKey,
     new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true })

@@ -24,6 +24,7 @@ import { scanHotTokens, type HotTokenPick } from "./token-hot";
 import { fetchTokenOhlcv } from "./token-profit";
 import { runTokenBuyCli } from "./token-buy";
 import { promptWalletChoice } from "./wallet-pick";
+import { walletStopCode } from "./wallet-gate";
 
 const WINDOW_SECONDS: Record<string, number> = {
   "5m": 300, "15m": 900, "30m": 1800, "1h": 3600,
@@ -184,7 +185,7 @@ export async function runTokenApePicks(
     return 2;
   }
   const walletChoice = await promptWalletChoice(opts.wallets);
-  if (!walletChoice) return 2;
+  if (!walletChoice) return walletStopCode();
   if (walletChoice.wallets.length > 1) {
     console.log(chalk.gray(`  ${walletChoice.wallets.length} wallet(s) selected — assigned round-robin to picks.`));
   }

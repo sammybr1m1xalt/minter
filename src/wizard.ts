@@ -53,7 +53,8 @@ import {
 import { buildLocalMintPlanOnAnyRpc } from "./seadrop-public";
 import { localPublicSnipe } from "./local-mint";
 import { reconcileQuantity } from "./mint-cap";
-import { askChoice, askHidden, askNumber, askText, askYesNo, closePrompts } from "./prompt";
+import { askChoice, askHidden, askNumber, askText, askYesNo, closePrompts, promptsAvailable } from "./prompt";
+import { markWalletLocked } from "./wallet-gate";
 import {
   promptGasGwei,
   promptTiming,
@@ -2393,10 +2394,13 @@ export async function promptKeys(log: RunLogger, spec?: string | null): Promise<
   // Without this check the loop below asks forever: askHidden returns "" on EOF,
   // keys.length stays 0, and `continue` re-asks — a silent hang that looks like
   // the tool is thinking. Fail with the fix instead.
-  if (!process.stdin.isTTY && envKeys.length === 0) {
+  if (!promptsAvailable() && envKeys.length === 0) {
     throw new Error(
-      "No wallet keys available. Set PRIVATE_KEY (or PRIVATE_KEYS) or WALLETS_FILE, " +
-        "or run interactively so keys can be pasted."
+      walletFileLocked()
+        ? `No wallet keys available: ${walletFilePath()} is encrypted and no passphrase is available. ` +
+            "Set WALLETS_PASSPHRASE (or unlock the wallet in the window) and run again."
+        : "No wallet keys available. Set PRIVATE_KEY (or PRIVATE_KEYS) or WALLETS_FILE, " +
+            "or run interactively so keys can be pasted."
     );
   }
 
@@ -2407,7 +2411,7 @@ export async function promptKeys(log: RunLogger, spec?: string | null): Promise<
         console.log(chalk.red("  ✗ Need at least one key."));
         // A blank line on a non-TTY means EOF, not a user choosing to stop.
         // Re-asking here is the hang described above.
-        if (!process.stdin.isTTY) {
+        if (!promptsAvailable()) {
           throw new Error(
             "No wallet keys available. Set PRIVATE_KEY (or PRIVATE_KEYS) or WALLETS_FILE, " +
               "or run interactively so keys can be pasted."
@@ -2501,9 +2505,55 @@ export async function promptWalletPassphrase(): Promise<void> {
   // worst, since the loader uses the env value a moment later regardless.
   if ((process.env.WALLETS_PASSPHRASE ?? "").trim()) return;
   if (walletPassphrasePrompted) return;
+  // No terminal means nobody can answer. Asking anyway is what made a window run
+  // of `hot` print "Passphrase for wallets.json:" and then die on a closed stdin
+  // with exit 130, after its ranking table had already been earned. The run keeps
+  // that output, stops at the gate with WALLET_LOCKED_EXIT, and the window asks for
+  // the key afterwards — which is where a passphrase belongs.
+  if (!promptsAvailable()) return;
   walletPassphrasePrompted = true;
   const typed = await askHidden(`Passphrase for ${file}: `);
   if (typed.trim()) sessionWalletPassphrase = typed;
+}
+
+/**
+ * True when the wallet file is there, is encrypted, and this process holds no
+ * passphrase for it. The distinction matters: "locked" has one fix (unlock),
+ * an empty load has several (keys, a different file, a different directory).
+ */
+export function walletFileLocked(): boolean {
+  const file = walletFilePath();
+  const text = readWalletFilePath(file);
+  if (text == null) return false;
+  if ((process.env.WALLETS_PASSPHRASE ?? "").trim()) return false;
+  if (sessionWalletPassphrase) return false;
+  try {
+    return readWalletFile(text).kind === "encrypted";
+  } catch (e) {
+    swallow(e, "wizard.ts:walletFileLocked");
+    return false; // A malformed file is a different problem, reported elsewhere.
+  }
+}
+
+/**
+ * The one line that names the fix, plus the latch the command returns as a code.
+ * Loaders end with `return refuseLockedWallet()` so every entry point — CLI, TUI,
+ * or a child of the window — says the same thing and stops the same way.
+ */
+export function refuseLockedWallet(): null {
+  const file = walletFilePath();
+  markWalletLocked();
+  // The diagnosis (encrypted, no passphrase) was already printed by the loader;
+  // this is the fix, said once, by name.
+  console.error(chalk.red(`\n❌ No wallet could be loaded from ${file} — nothing was sent.`));
+  // stderr as well, so the two lines never interleave through the window's pipes.
+  console.error(
+    chalk.gray(
+      `  Unlock it and run again: set WALLETS_PASSPHRASE, pass --wallets to pick a wallet, ` +
+        `or type the passphrase in the window's wallet readout when the run asks for it.`
+    )
+  );
+  return null;
 }
 
 export function loadEnvKeys(): LoadedWallet[] {
@@ -2542,7 +2592,9 @@ export function loadEnvKeys(): LoadedWallet[] {
         walletFileWarningShown = true;
         say(
           loaded.status === "encrypted-locked"
-            ? `${file} is encrypted and no passphrase is available — set WALLETS_PASSPHRASE, or run interactively to be asked. Keys from the environment or pasted earlier are still loaded.`
+            ? (list.length
+              ? `${file} is encrypted and no passphrase is available — set WALLETS_PASSPHRASE, or unlock it in the window. The ${list.length} key(s) from the environment or pasted earlier are still loaded.`
+              : `${file} is encrypted and no passphrase is available — set WALLETS_PASSPHRASE, or unlock it in the window. Nothing from it could be loaded.`)
             : `${file} could not be read: ${loaded.detail}. Keys from the environment or pasted earlier are still loaded.`,
           "warn"
         );

@@ -53,3 +53,23 @@ yielding zero wallets: the run log says so, `--doctor` says "wallet file is
 encrypted and no passphrase is available" instead of "none loaded", and the
 keys supplied through the environment still load.
 
+### The wallet is reached for when the run needs it, not before
+
+A run does its reading first — the ranking, the selector report, the listing
+prices — and only then loads the wallet it would sign with. If the file is
+encrypted and this process holds no passphrase, that is an outcome with a name,
+not a crash:
+
+```
+❌ No wallet could be loaded from wallets.json — nothing was sent.
+  Unlock it and run again: set WALLETS_PASSPHRASE, pass --wallets to pick a
+  wallet, or type the passphrase in the window's wallet readout when the run asks.
+```
+
+The command exits **3** for this case (every other pre-send refusal stays at 2),
+so a wrapper can tell "the wallet was locked" from "the run refused". Nothing is
+prompted for on a closed stdin: a child with no terminal is never asked a
+question it cannot hear — the CLI says what is missing and stops. In the window
+that exit code opens the passphrase popover by itself, with the run's output still
+on screen; unlock, then hold the bar again.
+

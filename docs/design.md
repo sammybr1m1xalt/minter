@@ -300,3 +300,53 @@ rather than a window.
 - **A six-column table squeezed into a narrow console** produced clipped headers
   (`buck`, `seac`). Tables keep their columns (`min-width: max-content`), scroll
   sideways, and pin the first column so a row's identity never scrolls away.
+
+## Fifth pass: the wallet is reached for, not waited on
+
+The report was one line long and it was a design failure, not a bug in one branch:
+
+```
+Passphrase for wallets.json: Input closed — aborting. Nothing was sent.
+```
+
+A windowed run of `hot` ranked the contracts, printed the table, reached for the
+wallet — and died asking a closed stdin for a passphrase. The work was already
+done and visible; it was thrown away at the last question. Three things had to be
+true at once for that: the child had no stdin, the loader prompted anyway, and the
+action was registered as read-only so the window never handed it a passphrase.
+
+**The rule now.** A run does its reading first and reaches for a wallet when it
+needs one. If the wallet is locked, that is an outcome: the output stands, one line
+names the fix, the command exits 3, and the window asks for the passphrase itself —
+after the run, where there is someone to answer. Nothing dies on a closed stdin;
+no feature prompts a process that cannot hear it.
+
+What that changed, in order of how much it was hiding:
+
+- **`hot` was not marked as a spend.** `--target` mints the rows you name, but the
+  registry called the action read-only: no held press, no warning, and — the part
+  that caused the abort — no `WALLETS_PASSPHRASE` handed to the child, so even an
+  unlocked window would have hit the prompt. It is `canSend` + `needsWalletPass`
+  with the `--yes` field, and `--site-plan` is marked for reading the wallet
+  without sending.
+- **`promptWalletPassphrase()` asked with no terminal.** It now checks
+  `promptsAvailable()` and returns; the loaders that follow say "the file is
+  encrypted", name the fix, and stop with exit 3 (`src/wallet-gate.ts`). The exit
+  code is the whole mechanism: it is how the window tells "stopped at the gate"
+  from "refused".
+- **The same trap in eight other places.** `snipe`, `wallet-pick` (and through it
+  `token-buy`, `token-ape`, `lp-create`, `lp-fund`, `lp-supply`, `lp-v4`),
+  `mints`, `mint-inspect`, `site-plan`, `fcfs` and `wallet encrypt|decrypt` all
+  reach a prompt. Every one now answers "can anyone hear me?" first and takes a
+  named, non-fatal route; `--wallets` indices keep meaning the same wallet, because
+  a locked file loads nothing rather than loading something else.
+- **The window's own honesty.** With no passphrase held, the note under the press
+  reads *"can spend, wallet locked — the run does its reading first, then asks for
+  the key"*, and the warning strip says it before the hold. A run that ends at the
+  gate opens the passphrase popover with the run's output still on screen; on
+  unlock the cursor goes to the bar and nothing starts by itself. The press panel
+  still decides when a transaction happens, and only the press.
+
+The design intent is unchanged: colour is state, the ink is the interface, and the
+sentence case reads like a docket. Only the order of operations changed — ask the
+question when it is the next thing that matters, not before the work is done.

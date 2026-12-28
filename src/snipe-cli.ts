@@ -3,7 +3,10 @@
 import chalk from "chalk";
 import { fetchBestListing, executeListingBuy, executeBatchListingBuy, type ListingSummary } from "./buy-listings";
 import { runRarity, type RarityCapture } from "./reveal-scan-cli";
-import { loadEnvKeys, promptWalletPassphrase, selectFromLoaded } from "./wizard";
+import {
+  loadEnvKeys, promptWalletPassphrase, refuseLockedWallet, selectFromLoaded, walletFileLocked,
+} from "./wizard";
+import { walletStopCode } from "./wallet-gate";
 import { askText, askYesNo, closePrompts } from "./prompt";
 import { resolveChain, chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
@@ -225,6 +228,9 @@ async function loadBuyerWallet(spec?: string | null): Promise<string | null> {
     }
   }
   if (!wallets.length) {
+    // An encrypted file with no passphrase has exactly one fix; say that one
+    // instead of listing the options that cannot work in this process.
+    if (walletFileLocked()) return refuseLockedWallet();
     console.log(chalk.yellow("  No usable wallet: set PRIVATE_KEY/PRIVATE_KEYS, or WALLETS_FILE with WALLETS_PASSPHRASE."));
     console.log(chalk.gray("  Nothing was sent."));
     return null;
@@ -399,7 +405,7 @@ export async function runSnipeCli(args: string[]): Promise<number> {
       console.log(chalk.gray(`    token ${r.tokenId} — ${price} on ${r.listing.chain ?? chainKey}`));
     }
     const buyerKey = await loadBuyerWallet(o.wallets);
-    if (!buyerKey) return 2;
+    if (!buyerKey) return walletStopCode();
     const chainId = chainIdOrRefuse(chainKey);
     if (chainId === null) return 2;
     const rpcUrl = await pickRpc(switched ? resolveRpcsForChain(chainKey, []).urls : rpcs, chainId);

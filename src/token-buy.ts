@@ -32,6 +32,7 @@ import { dexRouterForChain, fetchDexBuyQuote } from "./dex-quote";
 import { discoverPools } from "./pool-discover";
 import { askYesNo } from "./prompt";
 import { swallow } from "./swallow";
+import { walletStopCode } from "./wallet-gate";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -335,7 +336,7 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
   }
 
   const choice = await promptWalletChoice(opts.wallets);
-  if (!choice) return 2;
+  if (!choice) return walletStopCode();
   const wallet = choice.wallets[0];
   const signer = new Wallet(wallet.privateKey);
   const urls = resolveRpcsForChain(chain.key, opts.rpc).urls;

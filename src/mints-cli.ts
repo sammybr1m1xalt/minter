@@ -23,6 +23,7 @@ import {
   proofRequirementError,
 } from "./mint-inspect";
 import type { RbfOptions } from "./rbf";
+import { walletStopCode } from "./wallet-gate";
 
 /**
  * `--quantity` is either one number for every selected selector, or
@@ -340,7 +341,7 @@ export async function runMintsCli(args: string[]): Promise<number> {
   }
 
   const wallets = await loadHotWallets(opts.wallets);
-  if (!wallets) return 2;
+  if (!wallets) return walletStopCode();
   const from = wallets[0].address;
 
   // Probe the site read-only and report what it can do. Login / browser work is

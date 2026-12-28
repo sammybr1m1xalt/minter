@@ -31,6 +31,7 @@ import { askYesNo } from "./prompt";
 import { rpcCall } from "./token-hot";
 import { ethCall, parseDecimal, type LpCreateArgs } from "./lp-create";
 import { swallow } from "./swallow";
+import { walletStopCode } from "./wallet-gate";
 
 const WETH9 = new Interface(["function deposit() payable"]);
 const ERC20 = new Interface([
@@ -300,7 +301,7 @@ export async function runGasFundedV2Supply(args: {
     console.log(chalk.gray(`  Dry-run planning address (read-only): ${plannerAddress}`));
   } else {
     const choice = await promptWalletChoice(opts.wallets);
-    if (!choice) { provider.destroy(); return 2; }
+    if (!choice) { provider.destroy(); return walletStopCode(); }
     signer = new Wallet(choice.wallets[0].privateKey, provider);
     plannerAddress = signer.address;
   }

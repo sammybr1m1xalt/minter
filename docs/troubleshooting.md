@@ -27,6 +27,13 @@ None of these block a mint.
 
 ## Troubleshooting
 
+**`Passphrase for wallets.json: Input closed — aborting. Nothing was sent.`**
+Seen on versions before 1.7.1, when a child process with no terminal (the window,
+docker, CI, any `stdio: ignore` parent) reached the wallet prompt. The wallet is now
+loaded only when the run needs it, and a locked file stops with `exit 3` and a named
+fix instead of asking a question nothing can answer. Unlock in the window's wallet
+readout, or set `WALLETS_PASSPHRASE`. See [wallets](wallets.md#the-wallet-is-reached-for-when-the-run-needs-it-not-before).
+
 **`No usable RPC endpoint for <chain>`**
 Every candidate was on the wrong chain or unreachable. Paste a working URL at the
 prompt, or set `RPC_URL_<CHAIN>` in `.env`.

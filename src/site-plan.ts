@@ -21,7 +21,7 @@ import { discoverSiteGate, type SiteSession } from "./site-auth";
 import { simulateTx } from "./simulate";
 import type { UniversalMintPlan } from "./universal-mint";
 import { loadHotWallets } from "./hot-cli";
-import { executeUniversalMint } from "./wizard";
+import { executeUniversalMint, walletFileLocked, walletFilePath } from "./wizard";
 import { askYesNo } from "./prompt";
 import { closePrompts } from "./prompt";
 import { swallow } from "./swallow";
@@ -374,7 +374,13 @@ export async function runSitePlanCli(args: string[]): Promise<number> {
   if (!urls.length) throw new Error(`No RPC endpoints for ${chain.name}.`);
 
   const selected = await loadHotWallets(wallets[0] ?? null);
-  if (!selected?.length) throw new Error("No usable wallet key — set PRIVATE_KEY or WALLETS_PASSPHRASE.");
+  if (!selected?.length) {
+    throw new Error(
+      walletFileLocked()
+        ? `${walletFilePath()} is encrypted and no passphrase is available — set WALLETS_PASSPHRASE (or unlock the wallet in the window) and run again. Nothing was sent.`
+        : "No usable wallet key — set PRIVATE_KEY or WALLETS_PASSPHRASE. Nothing was sent."
+    );
+  }
   const wallet = selected[0];
   let session;
   if (d.gate === "permit") {

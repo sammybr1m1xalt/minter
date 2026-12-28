@@ -181,11 +181,20 @@ export const ACTIONS: GuiAction[] = [
     label: "Hot — rank contracts by recent minters",
     group: "Discover",
     summary: "Scan recent logs for mint activity, then optionally target one of the ranked results.",
+    // The ranking is read-only, but --target hands the same run a spending path:
+    // it ranks, prints the table, then mints the rows you named. It was registered
+    // as read-only, so the window neither held the press nor passed the wallet
+    // passphrase to the child — which is how a windowed `hot --target 1` ended up
+    // asking a closed stdin for the passphrase and dying there after its table had
+    // already been printed.
+    canSend: true,
+    needsWalletPass: true,
     fields: [
       f.window(),
       chain(),
       { key: "target", label: "Target ranks", flag: "--target", type: "text", placeholder: "1,3 | all" },
       { key: "newOnly", label: "New deployments only", flag: "--new", type: "bool" },
+      f.yes(),
       f.debug(),
     ],
   },
@@ -238,6 +247,9 @@ export const ACTIONS: GuiAction[] = [
     label: "Site plan — what a mint site requires",
     group: "Inspect",
     summary: "Probes a custom mint site for sign-in mechanism, API endpoints and contract addresses.",
+    // It loads a wallet to sign a permit-gated probe, so it reads the wallet file
+    // even when nothing is sent: the window must be able to hand it the passphrase.
+    needsWalletPass: true,
     fields: [
       { key: "target", label: "Site URL", flag: null, type: "text", required: true, placeholder: "https://…" },
       chain(false),
@@ -564,7 +576,7 @@ export function buildArgv(action: GuiAction, values: Record<string, unknown>): B
   if (prefix) argv.unshift(prefix);
 
   if (action.canSend && values.yes !== true) {
-    warnings.push("This run can send transactions. Without “skip the confirmation prompt” the CLI will ask on stdin, which the browser cannot answer — add --yes to let it run unattended (the value caps still apply).");
+    warnings.push("This run can send transactions, and a confirmation is asked on a terminal. With “skip the confirmation prompt” unticked the CLI stops before sending rather than guess — tick it to let the run send unattended (the value caps still apply).");
   }
 
   return { argv, warnings };

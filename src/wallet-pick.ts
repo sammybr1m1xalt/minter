@@ -8,7 +8,7 @@
 
 import chalk from "chalk";
 import {
-  loadEnvKeys, promptWalletPassphrase, selectFromLoaded, walletFilePath,
+  loadEnvKeys, promptWalletPassphrase, refuseLockedWallet, selectFromLoaded, walletFileLocked, walletFilePath,
   type LoadedWallet,
 } from "./wizard";
 import { askChoices } from "./prompt";
@@ -32,6 +32,7 @@ export async function promptWalletChoice(spec?: string | null): Promise<WalletCh
   await promptWalletPassphrase();
   const all = loadEnvKeys();
   if (!all.length) {
+    if (walletFileLocked()) return refuseLockedWallet();
     console.error(
       chalk.red(
         `\n❌ No usable wallet key from ${walletFilePath()} or the environment. ` +

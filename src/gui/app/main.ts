@@ -151,7 +151,14 @@ function registerIpc(): void {
     mainWindow?.webContents.send("job:line", { jobId: job.id, ...line });
   });
   d.onEnd((_event, job) => {
-    mainWindow?.webContents.send("job:end", { jobId: job.id, exitCode: job.exitCode, endedAt: job.endedAt });
+    mainWindow?.webContents.send("job:end", {
+      jobId: job.id,
+      exitCode: job.exitCode,
+      endedAt: job.endedAt,
+      // Forwarded so the window can ask for the passphrase *after* the run: the
+      // child has no stdin, so a wallet prompt there can only ever be a dead end.
+      walletLocked: job.walletLocked,
+    });
   });
 }
 

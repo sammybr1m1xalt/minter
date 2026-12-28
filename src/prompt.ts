@@ -20,14 +20,34 @@ let waiter: ((line: string) => void) | null = null;
 
 // Terminal mode only when stdin really is a TTY. Forcing it on makes readline
 // treat a redirected stdin as raw keystrokes — the whole buffer echoes at once.
-const isTty = Boolean(process.stdin.isTTY);
+//
+// Read at call time, not at import time: a process can hand its terminal over and
+// take it back (the GUI does), and a value frozen at import would keep describing
+// the stdin the process booted with.
+function stdinAnswers(): boolean {
+  return Boolean(process.stdin.isTTY);
+}
+
+/**
+ * Whether a question put to the user right now could actually be answered.
+ *
+ * A child spawned by the window — and anything run by docker, CI, cron, or a
+ * `stdio: ignore` parent — has no terminal, so a prompt there is not a question,
+ * it is a ceiling: readline sees stdin close and the process dies with
+ * "Input closed — aborting". Every wallet loader asks this first and takes a
+ * named, non-fatal route instead. A real TTY with a closed stdin still aborts
+ * loudly: that is someone typing Ctrl+D mid-answer, not a missing terminal.
+ */
+export function promptsAvailable(): boolean {
+  return stdinAnswers();
+}
 
 function getRl(): readline.Interface {
   if (!rl) {
     rl = readline.createInterface({
       input: process.stdin,
       output: process.stdout,
-      terminal: isTty,
+      terminal: stdinAnswers(),
     });
 
     rl.on("line", (line) => {
@@ -89,7 +109,7 @@ export async function ask(prompt: string, fallback = ""): Promise<string> {
   // A TTY echoes what was typed and moves the cursor down on Enter; a pipe does
   // neither, which runs every prompt together into one unreadable line. Echo it
   // ourselves so scripted runs leave a transcript you can actually audit.
-  if (!isTty) process.stdout.write(`${answer}\n`);
+  if (!stdinAnswers()) process.stdout.write(`${answer}\n`);
   return answer.length > 0 ? answer : fallback;
 }
 
@@ -99,7 +119,7 @@ export async function ask(prompt: string, fallback = ""): Promise<string> {
 export async function askHidden(prompt: string): Promise<string> {
   process.stdout.write(prompt);
 
-  if (!isTty) {
+  if (!stdinAnswers()) {
     const answer = await readLine();
     process.stdout.write("\n"); // never echo the key itself
     return answer.trim();

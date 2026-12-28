@@ -310,3 +310,46 @@ describe("ipc contract", () => {
     for (const method of used) expect(exposed.has(method), `renderer calls api.${method}`).toBe(true);
   });
 });
+
+describe("the wallet gate in the window", () => {
+  const read = (rel: string) => fs.readFileSync(path.join(repo, rel), "utf8");
+
+  it("carries a stopped-at-the-wallet ending from the child to the page", () => {
+    const driver = read("src/gui/app/driver.ts");
+    const main = read("src/gui/app/main.ts");
+    const preload = read("src/gui/app/preload.ts");
+    const renderer = read("src/gui/app/renderer/app.js");
+    // The code the CLI returns (3) is what makes the ending nameable; the exit
+    // status alone cannot say "unlock and hold again".
+    expect(driver).toMatch(/WALLET_LOCKED_EXIT/);
+    expect(driver).toMatch(/job\.walletLocked = code === WALLET_LOCKED_EXIT/);
+    expect(main).toMatch(/walletLocked: job\.walletLocked/);
+    expect(preload).toMatch(/walletLocked\?: boolean/);
+    expect(renderer).toMatch(/api\.onEnd\(\(\{ exitCode, walletLocked \}\)/);
+    // And the page must ask for the passphrase itself, since the child has no stdin.
+    expect(renderer).toMatch(/if \(walletLocked\)/);
+    expect(renderer).toMatch(/openWalletPop\(\)/);
+    expect(renderer).toMatch(/state\.awaitingWallet = true/);
+  });
+
+  it("registers every action that can reach a transaction as able to send", () => {
+    // `hot --target` printed its ranking and then asked a closed stdin for the
+    // passphrase, because the registry described it as read-only: no hold, and no
+    // passphrase handed to the child.
+    const src = read("src/gui/actions.ts");
+    const block = (id: string) => {
+      const start = src.indexOf(`id: "${id}"`);
+      expect(start, `action ${id}`).toBeGreaterThan(-1);
+      return src.slice(start, src.indexOf("\n  },", start));
+    };
+    // `snipe` is the listing screen only — buying is not reachable from the form,
+    // so it stays read-only rather than pretending to be a spend.
+    for (const id of ["hot", "mints", "fcfs", "scatter", "token-buy", "tokens-hot"]) {
+      const b = block(id);
+      expect(b, `${id} declares canSend`).toMatch(/canSend: true/);
+    }
+    for (const id of ["hot", "mints", "fcfs", "scatter", "token-buy", "tokens-hot", "site-plan"]) {
+      expect(block(id), `${id} declares needsWalletPass`).toMatch(/needsWalletPass: true/);
+    }
+  });
+});

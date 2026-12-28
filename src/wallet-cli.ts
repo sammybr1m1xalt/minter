@@ -6,7 +6,7 @@
 
 import chalk from "chalk";
 import { Wallet } from "ethers";
-import { askHidden } from "./prompt";
+import { askHidden, promptsAvailable } from "./prompt";
 import { swallow } from "./swallow";
 import {
   decryptWalletText,
@@ -94,6 +94,16 @@ async function encrypt(): Promise<number> {
     return 1;
   }
 
+  // A passphrase is typed, so this needs a terminal: on a closed stdin the prompt
+  // would come back empty and the command would blame the passphrase.
+  if (!promptsAvailable()) {
+    console.error(
+      chalk.red(
+        `\n❌ encrypting ${filePath} needs a terminal to type the passphrase on — the file is unchanged.\n`
+      )
+    );
+    return 2;
+  }
   const passphrase = await askHidden("New passphrase: ");
   if (!passphrase) {
     console.error(chalk.red("\n❌ an empty passphrase would leave the file unreadable — aborted.\n"));
@@ -124,6 +134,14 @@ async function decrypt(): Promise<number> {
     return 1;
   }
 
+  if (!process.env.WALLETS_PASSPHRASE && !promptsAvailable()) {
+    console.error(
+      chalk.red(
+        `\n❌ ${filePath} is encrypted: set WALLETS_PASSPHRASE, or run decrypt on a terminal to be asked. The file is unchanged.\n`
+      )
+    );
+    return 2;
+  }
   const passphrase = process.env.WALLETS_PASSPHRASE || (await askHidden(`Passphrase for ${filePath}: `));
   let inner: string;
   try {

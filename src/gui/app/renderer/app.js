@@ -36,6 +36,8 @@
     /** When the fire time was last set — the clock measures from here. */
     armedAt: 0,
     plan: null,
+    /** A run stopped at the locked wallet; the next unlock is the answer to it. */
+    awaitingWallet: false,
   };
 
   let timer = null;
@@ -806,6 +808,22 @@
     $("wallet-chip").focus();
   }
 
+  /**
+   * Open the passphrase popover under the cell that owns it, not in a corner of the
+   * window: a panel that appears away from its handle makes you hunt for the
+   * connection. Shared, because a run that stops at the locked wallet opens it
+   * itself — that is where the user is asked for the key when the run needs one.
+   */
+  function openWalletPop() {
+    const pop = $("wallet-pop");
+    pop.hidden = false;
+    const cell = $("wallet-chip").getBoundingClientRect();
+    const left = Math.min(Math.max(8, cell.left), window.innerWidth - 340);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(cell.bottom + 6)}px`;
+    $("pass").focus();
+  }
+
   function paintWallet() {
     // The strip cell is the readout and the handle at once, so there is no second
     // place for the wallet's state to disagree with itself.
@@ -1105,9 +1123,13 @@
         ? "a child process is live; stop it from the run readout"
         : !action.canSend
           ? "read-only, nothing is signed"
-          : VM.isReady(action, state.values)
-            ? "this run can send a transaction; hold the bar to actuate"
-            : "can spend — fill the marked fields and the hold will actuate it";
+          : state.awaitingWallet
+            ? "that run stopped at the locked wallet — unlock it and hold again"
+            : !state.wallet.held
+              ? "can spend, wallet locked — the run does its reading first, then asks for the key"
+              : VM.isReady(action, state.values)
+                ? "this run can send a transaction; hold the bar to actuate"
+                : "can spend — fill the marked fields and the hold will actuate it";
   }
 
   function paintRunLabel() {
@@ -1194,7 +1216,7 @@
     for (const w of res.warnings || []) box.appendChild(el("div", "w", w));
   }
 
-  function finishRun(exitCode) {
+  function finishRun(exitCode, walletLocked) {
     state.running = false;
     $("run-progress").hidden = true;
     stopTimer();
@@ -1213,7 +1235,20 @@
       appendStamp(exitCode === null ? "stopped" : exitCode === 0 ? "exit 0" : `exit ${exitCode}`, ms, exitCode === 0);
     }
     refresh();
-    if (exitCode !== 0) {
+    if (walletLocked) {
+      // The one ending that is not a failure: the run reached the point where it
+      // needs a key, found the wallet locked, and said so. The screening output is
+      // above and stands — ask for the passphrase here, after the run, where there
+      // is someone to answer. Nothing is auto-run on unlock: a spend is still a
+      // deliberate hold.
+      state.awaitingWallet = true;
+      paintRunNote(); // the note is the run's own explanation of where it stopped
+      openWalletPop();
+      $("wallet-note").className = "pop-note bad";
+      $("wallet-note").textContent =
+        "That run stopped here: the wallet is locked and it needed a key. Unlock it, then hold the bar to send.";
+      toast("Stopped where it needed the wallet. Its output is above; unlock and hold again.", "warn", "wallet locked");
+    } else if (exitCode !== 0) {
       toast(`The command stopped with exit ${exitCode === null ? "unknown" : exitCode}. Its output is above.`, "warn", "refused");
     }
   }
@@ -1286,15 +1321,8 @@
 
     $("wallet-chip").addEventListener("click", () => {
       const pop = $("wallet-pop");
-      pop.hidden = !pop.hidden;
-      if (pop.hidden) return;
-      // The popover opens under the cell that owns it, not in a corner of the window:
-      // a panel that appears away from its handle makes you hunt for the connection.
-      const cell = $("wallet-chip").getBoundingClientRect();
-      const left = Math.min(Math.max(8, cell.left), window.innerWidth - 340);
-      pop.style.left = `${Math.round(left)}px`;
-      pop.style.top = `${Math.round(cell.bottom + 6)}px`;
-      $("pass").focus();
+      if (!pop.hidden) return closeWalletPop();
+      openWalletPop();
     });
     $("pop-close").addEventListener("click", () => closeWalletPop());
     // Clicking anywhere else closes it, the way every panel in every window does —
@@ -1318,6 +1346,14 @@
       if (res.held) {
         closeWalletPop();
         toast(res.note, "ok", "unlocked");
+        // The run that stopped at the gate is still on screen with all its output;
+        // hand the bar back with the cursor on it rather than starting anything.
+        if (state.awaitingWallet) {
+          state.awaitingWallet = false;
+          $("run").focus();
+          paintRunNote();
+          toast("Wallet unlocked. Hold the bar to run it again.", "ok", "ready");
+        }
       } else {
         $("wallet-note").classList.add("bad");
       }
@@ -1410,7 +1446,7 @@
       }
       paintLineCount();
     });
-    api.onEnd(({ exitCode }) => finishRun(exitCode));
+    api.onEnd(({ exitCode, walletLocked }) => finishRun(exitCode, !!walletLocked));
   }
 
   const EXAMPLES = [

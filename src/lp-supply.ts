@@ -18,6 +18,7 @@ import { runGasFundedV2Supply } from "./lp-fund";
 import { rpcCall } from "./token-hot";
 import { SELECTORS, type DexDeployment } from "./lp-dexes";
 import { swallow } from "./swallow";
+import { walletStopCode } from "./wallet-gate";
 
 const FACTORY = new Interface([
   "function getPair(address,address) view returns (address)",
@@ -285,7 +286,7 @@ export async function runLpSupplyCli(ctx: SupplyCtx): Promise<number> {
     return 2;
   }
   const choice = await promptWalletChoice(opts.wallets);
-  if (!choice) return 2;
+  if (!choice) return walletStopCode();
   const signer = new Wallet(choice.wallets[0].privateKey,
     new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true }));
   const provider = signer.provider as JsonRpcProvider;

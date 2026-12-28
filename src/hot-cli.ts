@@ -30,7 +30,11 @@ import { DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import { localPublicSnipe } from "./local-mint";
 import { fetchAbi, deriveMintCandidates } from "./abi-mint";
 import { planLogPages, planLogSlices, fallbackUrlsFor, fetchLogsWithRetry } from "./log-caps";
-import { loadEnvKeys, promptWalletPassphrase, selectFromLoaded, walletFilePath, type LoadedWallet } from "./wizard";
+import {
+  loadEnvKeys, promptWalletPassphrase, refuseLockedWallet, selectFromLoaded, walletFileLocked, walletFilePath,
+  type LoadedWallet,
+} from "./wizard";
+import { walletStopCode } from "./wallet-gate";
 import { swallow } from "./swallow";
 
 const ZERO_TOPIC = "0x" + "0".repeat(64);
@@ -940,6 +944,9 @@ export async function loadHotWallets(spec?: string | null): Promise<HotWallet[] 
   await promptWalletPassphrase();
   const loaded = loadEnvKeys();
   if (!loaded.length) {
+    // A locked file is not an empty one: name the fix that works. Reached by the
+    // window (no stdin to answer a prompt on) every time it runs before unlocking.
+    if (walletFileLocked()) return refuseLockedWallet();
     console.error(
       chalk.red(
         `\n❌ No usable wallet key from ${walletFilePath()} or the environment. ` +
@@ -1400,7 +1407,9 @@ export async function runHotCli(args: string[]): Promise<number> {
   // screened, confirmed and reported in full before the next begins; one
   // failure never aborts the rest.
   const wallets = await loadHotWallets(opts.wallets);
-  if (!wallets) return 2;
+  // 3 when the wallet was locked, so the window can offer the passphrase instead
+  // of reporting a bare failure (see src/wallet-gate.ts).
+  if (!wallets) return walletStopCode();
   if (wallets.length > 1) {
     console.log(chalk.gray(`  ${wallets.length} wallets selected — assigned round-robin to targets.`));
   }

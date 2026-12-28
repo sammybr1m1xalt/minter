@@ -26,7 +26,9 @@ export interface MinterBridge {
   listJobs: () => Promise<unknown[]>;
   replay: (jobId: string) => Promise<unknown>;
   onLine: (cb: (payload: { jobId: string } & Line) => void) => Unsubscribe;
-  onEnd: (cb: (payload: { jobId: string; exitCode: number | null; endedAt: number }) => void) => Unsubscribe;
+  onEnd: (
+    cb: (payload: { jobId: string; exitCode: number | null; endedAt: number; walletLocked?: boolean }) => void
+  ) => Unsubscribe;
 }
 
 const bridge: MinterBridge = {
@@ -49,7 +51,7 @@ const bridge: MinterBridge = {
   },
   onEnd: (cb) => {
     const handler = (_e: unknown, payload: unknown) =>
-      cb(payload as { jobId: string; exitCode: number | null; endedAt: number });
+      cb(payload as { jobId: string; exitCode: number | null; endedAt: number; walletLocked?: boolean });
     ipcRenderer.on("job:end", handler);
     return () => ipcRenderer.removeListener("job:end", handler);
   },
