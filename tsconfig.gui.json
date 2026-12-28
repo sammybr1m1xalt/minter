@@ -1,0 +1,15 @@
+{
+  // The Electron files are compiled separately, and on purpose.
+  //
+  // `npm run build` must never depend on Electron being installed: this is a CLI,
+  // and the window is optional. Keeping these two files out of the default program
+  // means a checkout without devDependencies still builds a working `minter`.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declaration": false,
+    "sourceMap": true
+  },
+  "include": ["src/gui/app/main.ts", "src/gui/app/preload.ts"],
+  // `exclude` is inherited and would filter the two files right back out again.
+  "exclude": ["node_modules", "dist"]
+}

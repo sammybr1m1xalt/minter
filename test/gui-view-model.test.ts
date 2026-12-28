@@ -11,6 +11,29 @@ const get = (id: string) => {
   return a;
 };
 
+describe("groupFields", () => {
+  it("puts every visible field in exactly one section, in a fixed order", () => {
+    for (const action of ACTIONS) {
+      const groups = VM.groupFields(action as any, {});
+      const keys = groups.flatMap((g: any) => g.fields.map((f: any) => f.key));
+      expect(new Set(keys).size).toBe(keys.length);
+      // same fields, re-ordered by section — nothing dropped, nothing invented
+      expect(keys.slice().sort()).toEqual(VM.visibleFields(action as any, {}).map((f: any) => f.key).sort());
+      const order = groups.map((g: any) => g.section);
+      expect(order).toEqual(["Details", "Limits", "Timing", "Advanced"].filter((s) => order.includes(s)));
+    }
+  });
+
+  it("sends the ceiling to Limits and the rare overrides to Advanced", () => {
+    const mints: any = ACTIONS.find((a) => a.id === "mints");
+    const section = (key: string) => VM.groupFields(mints, {}).find((g: any) => g.fields.some((f: any) => f.key === key)).section;
+    expect(section("maxPrice")).toBe("Limits");
+    expect(section("target")).toBe("Details");
+    expect(section("argsJson")).toBe("Advanced");
+    expect(section("abiFile")).toBe("Advanced");
+  });
+});
+
 describe("searchActions", () => {
   it("returns everything for an empty query", () => {
     expect(VM.searchActions(ACTIONS, "  ").length).toBe(ACTIONS.length);
@@ -21,6 +44,15 @@ describe("searchActions", () => {
     expect(hits[0]).toBe("auth-scan");
     expect(hits).toContain("mints");
     expect(hits.indexOf("auth-scan")).toBeLessThan(hits.indexOf("mints"));
+  });
+
+  it("does not let a word in the blurb outrank a group that is named for it", () => {
+    // "Volume sweep — thin liquidity vs mcap" is in Trade; typing "liq" means the
+    // Liquidity group, not that action's description.
+    const hits = VM.searchActions(ACTIONS, "liq").map((a: any) => a.id);
+    // …and among equals the registry order holds: inspect, create, supply.
+    expect(hits.slice(0, 3)).toEqual(["lp-inspect", "lp-create", "lp-supply"]);
+    expect(hits.indexOf("volume-sweep")).toBeGreaterThan(2);
   });
 
   it("keeps registry order among equals and returns nothing for no match", () => {

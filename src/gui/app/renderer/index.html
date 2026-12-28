@@ -12,34 +12,38 @@
 <header class="topbar">
   <div class="brand">
     <span class="mark" aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z" fill="currentColor"/></svg>
+      <svg viewBox="0 0 24 24" width="16" height="16"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z" fill="currentColor"/></svg>
     </span>
     <span class="brand-name">minter</span>
-    <span class="brand-ver">v1.0</span>
   </div>
 
-  <div class="search">
-    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-    <input id="search" type="text" placeholder="Search actions" autocomplete="off" spellcheck="false">
+  <button id="palette-open" class="palette-btn" aria-haspopup="dialog">
+    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <span>Search actions</span>
     <kbd id="search-kbd">⌘K</kbd>
-  </div>
+  </button>
 
   <div class="topbar-right">
     <button id="wallet-chip" class="wallet-chip" aria-haspopup="dialog">
       <span class="dot" id="wallet-dot"></span>
-      <span id="wallet-text">wallet: locked</span>
+      <span class="wallet-label">wallet</span>
+      <span id="wallet-text">locked</span>
     </button>
     <div class="run-chip" id="run-chip" hidden>
       <span class="spin" aria-hidden="true"></span>
       <span id="run-chip-text">running</span>
+      <span id="run-chip-time" class="run-time">0.0s</span>
       <button id="stop" class="btn tiny danger">stop</button>
     </div>
   </div>
 </header>
 
 <div class="wallet-pop" id="wallet-pop" role="dialog" aria-label="Wallet passphrase" hidden>
-  <h3>Wallet passphrase</h3>
-  <p class="pop-note" id="wallet-note">Checked against the wallet file before it is kept. Held in memory only.</p>
+  <div class="pop-head">
+    <h3>Wallet passphrase</h3>
+    <button id="pop-close" class="icon-btn" aria-label="Close">✕</button>
+  </div>
+  <p class="pop-note" id="wallet-note">Checked against the wallet file before it is kept — held in memory only.</p>
   <input id="pass" type="password" placeholder="passphrase" autocomplete="off" spellcheck="false">
   <div class="pop-actions">
     <button id="unlock" class="btn primary">Unlock</button>
@@ -48,32 +52,52 @@
   <p class="pop-path" id="wallet-path"></p>
 </div>
 
+<div class="palette" id="palette" hidden role="dialog" aria-label="Search actions">
+  <div class="palette-box">
+    <div class="palette-input">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input id="palette-input" type="text" placeholder="Jump to an action…" autocomplete="off" spellcheck="false">
+      <kbd>esc</kbd>
+    </div>
+    <div class="palette-list" id="palette-list"></div>
+    <div class="palette-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+      <span><kbd>↵</kbd> open</span>
+      <span><kbd>esc</kbd> close</span>
+      <span class="pal-legend">⚡ can send</span>
+    </div>
+  </div>
+</div>
+
 <main>
   <aside class="sidebar">
     <div class="side-scroll" id="action-list"></div>
-    <div class="side-foot">
-      <span id="action-count">—</span>
-      <span class="legend"><b>⚡</b> can send</span>
-    </div>
   </aside>
 
   <section class="center">
     <div class="empty" id="empty">
-      <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
-        <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#5cc8ff" stop-opacity=".9"/><stop offset="1" stop-color="#4ade80" stop-opacity=".55"/>
-        </linearGradient></defs>
-        <circle cx="32" cy="32" r="26" fill="none" stroke="url(#g)" stroke-width="1.5" stroke-dasharray="3 4"/>
-        <path d="M35 14 22 35h9l-2 15 13-21h-9z" fill="url(#g)"/>
+      <svg viewBox="0 0 72 72" width="72" height="72" aria-hidden="true">
+        <defs>
+          <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#6ee7ff"/><stop offset="1" stop-color="#5eead4"/>
+          </linearGradient>
+        </defs>
+        <circle cx="36" cy="36" r="29" fill="none" stroke="url(#g1)" stroke-width="1.2" stroke-dasharray="2 6" opacity=".7"/>
+        <circle cx="36" cy="36" r="19" fill="url(#g1)" opacity=".08"/>
+        <path d="M39 16 25 38h10l-2 16 14-23h-10z" fill="url(#g1)"/>
       </svg>
-      <h2>Pick an action</h2>
-      <p>Every action here is a command you could type. The form builds it, you see it, then it runs.</p>
-      <p class="empty-hint">Press <kbd>⌘K</kbd> to search, <kbd>⌘↵</kbd> to run.</p>
+      <h2>Choose an action</h2>
+      <p>Every screen here is a command you could type. Fill it in, see the exact command line, then run it.</p>
+      <div class="empty-keys">
+        <span><kbd id="e-k">⌘K</kbd> search</span>
+        <span><kbd id="e-r">⌘↵</kbd> run</span>
+      </div>
     </div>
 
     <div class="action" id="action" hidden>
       <div class="action-head">
-        <div>
+        <div class="icon-tile" id="a-icon"></div>
+        <div class="action-head-text">
           <div class="crumbs"><span id="a-group">—</span><span class="sep">/</span><span id="a-id">—</span></div>
           <h1 id="a-label">—</h1>
           <p id="a-summary">—</p>
@@ -87,6 +111,7 @@
         <div class="preview">
           <span class="prompt">$</span>
           <code id="argv-preview">—</code>
+          <button id="copy-cmd" class="icon-btn" title="Copy the command">⧉</button>
         </div>
         <button id="run" class="btn primary run" type="button">Run <kbd>⌘↵</kbd></button>
       </div>
@@ -97,24 +122,36 @@
   <section class="console">
     <div class="console-head">
       <div class="tabs">
-        <button class="tab on" data-view="console">Console</button>
+        <button class="tab on" data-view="console">Output</button>
         <button class="tab" data-view="table">Table</button>
         <button class="tab" data-view="runs">Runs</button>
       </div>
       <div class="console-tools">
-        <input id="filter" type="text" placeholder="filter output" autocomplete="off" spellcheck="false">
+        <input id="filter" type="text" placeholder="filter" autocomplete="off" spellcheck="false">
         <button id="follow" class="btn tiny on" title="Scroll to the newest line">follow</button>
         <button id="copy" class="btn tiny" title="Copy the visible output">copy</button>
         <button id="clear" class="btn tiny">clear</button>
       </div>
+    </div>
+    <div class="job-head" id="job-head" hidden>
+      <span class="job-state" id="job-state">running</span>
+      <span class="job-cmd" id="job-cmd">—</span>
+      <span class="job-time" id="job-time">0.0s</span>
     </div>
     <div class="console-body">
       <div id="out" class="out"></div>
       <div id="tablev" class="tablev" hidden></div>
       <div id="runs" class="runs" hidden></div>
       <div id="out-empty" class="out-empty">
-        <p>No output yet.</p>
-        <p class="dim">Pick an action, fill it in, press Run. Nothing is sent until you do.</p>
+        <svg class="out-empty-mark" width="52" height="52" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <circle cx="24" cy="24" r="22.2" stroke="#1d2836" stroke-width="1" stroke-dasharray="3 5"/>
+          <rect x="13" y="16.5" width="22" height="15" rx="3.5" stroke="#2c3c4d" stroke-width="1.4"/>
+          <path d="M18.5 22.4 21.5 24.5 18.5 26.6" stroke="#4a6076" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M24.5 27h6" stroke="#4a6076" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <p>Nothing has run yet</p>
+        <p class="dim">The command's real output appears here, colours and all.</p>
+        <p class="dim">Nothing leaves this window until you press Run.</p>
       </div>
     </div>
     <div class="console-foot">
@@ -124,6 +161,16 @@
     </div>
   </section>
 </main>
+
+<footer class="statusbar">
+  <span class="sb-item"><span class="dot" id="sb-dot"></span><span id="sb-wallet">wallet locked</span></span>
+  <span class="sb-sep"></span>
+  <span class="sb-item" id="sb-actions">— actions</span>
+  <span class="sb-spacer"></span>
+  <span class="sb-item dim" id="sb-hint">nothing is sent until you press Run</span>
+  <span class="sb-sep"></span>
+  <span class="sb-item dim">v1.1</span>
+</footer>
 
 <div class="toasts" id="toasts"></div>
 

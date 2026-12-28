@@ -24,11 +24,21 @@ argv with the same `buildArgv` the tests already pin and spawns the same
 
 | Region | What it does |
 |---|---|
-| **Left** | Every action, grouped. `⌘K` / `Ctrl K` searches it. A ⚡ marks the actions that can send. |
-| **Middle** | The form for the selected action — labels, help text, required markers, conditional fields, select options and validation, all generated from the action registry. Under it: the exact command line, and **Run**. Nothing runs on its own. |
+| **Left** | Every action, grouped with a count per group. `⌘K` / `Ctrl K` opens a command palette over the same list. A ⚡ marks the actions that can send. |
+| **Middle** | The form for the selected action — labels, help text, required markers, conditional fields, select options and validation, all generated from the action registry. Fields are grouped into **Details / Limits / Timing**, with the rare ones folded under **More options**. Under it: the exact command line, and **Run**. Nothing runs on its own. |
 | **Right** | The run, live: the child's real output with its colours, a `filter` box, `follow`, `copy`, and a **Table** view that turns `--selectors` / `--lp-inspect` output into columns (and widens itself to make room). **Runs** lists past jobs; click one to replay it. |
 
-Keyboard: `⌘K` search, `⌘↵` run, `Esc` closes the wallet popover.
+![A run in progress](img/gui-run.png)
+
+Keyboard: `⌘K` search, `⌘↵` run, `↑↓↵` inside the palette, `Esc` closes the palette
+and the wallet popover.
+
+**Refusal is a visible state, not a silence.** The action's ⚡/`can send` badge says
+what the button will do before you press it; a run that warns about sending shows the
+warning in the bar under the form *and* in a toast; a field that is wrong turns red with
+the reason under it the moment you press **Run** — and if the bad field is inside the
+folded **More options**, that section reopens so the reason is never hidden. **Run** is
+never a dead grey button: pressing it is always how you find out what is missing.
 
 ## The wallet passphrase
 
@@ -71,6 +81,14 @@ That file inlines the same CSS and JS the window loads and stubs the bridge with
 output, so the interface can be opened in any browser (or sent to someone) without
 Electron. Only the bridge is fake; the layout is the real one.
 
+The screenshots in this document are made the same way, because Electron cannot start on
+a box without GTK:
+
+```bash
+npm run gui:shot:headless                      # -> shot-form.png
+SHOT_SCENARIO=run SHOT_OUT=docs/img/gui-run.png npm run gui:shot:headless
+```
+
 `npm run gui:shot` captures the window to `shot.png` — useful on a headless box
 (`xvfb-run -a npm run gui:shot`) where "it compiles" is not the same as "it renders".
 
@@ -94,6 +112,13 @@ One question per field, the exact argv printed, then the child spawned with the
 terminal attached — so its prompts (including the wallet passphrase) work natively.
 It opens no port either. See the menu's own notes in the section above; the rules are
 identical because both faces read `src/gui/actions.ts`.
+
+## Typography and colour without a network
+
+The window loads **no fonts, no images, no CDN**: the in-window look is a system font
+stack, inline SVG for every icon and gradient, and CSS classes for ANSI colour, so the
+same bytes work offline and under the strict CSP. Cyan is "you can act here", amber is
+reserved for "this can send", green/red only ever mean finished/refused.
 
 ## What it does not do
 

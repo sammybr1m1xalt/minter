@@ -13,6 +13,46 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
+  // ── form sections ──────────────────────────────────────────────────────────
+  //
+  // Twenty fields in one flat column is a wall. Grouping them by what they do
+  // makes the screen readable, and hiding the ones almost nobody touches keeps the
+  // first view to the decisions that matter. The registry still owns the fields;
+  // this only decides where they sit.
+
+  const SECTION_ORDER = ["Details", "Limits", "Timing", "Advanced"];
+
+  const LIMIT_KEYS = ["maxPrice", "maxTotal", "quantity", "wallets", "select", "count", "minOut", "slippage", "amount", "amount0", "amount1", "initialPrice", "top", "minVolumeUsd", "positionUsd", "priceMove"];
+  const TIMING_KEYS = ["at", "whenOpen", "watchPhase", "window", "blocks", "fromBlock", "toBlock", "last", "newOnly"];
+  const ADVANCED_KEYS = ["argsJson", "proof", "signature", "abiFile", "abiUrl", "allowGated", "yes", "rbf", "debug", "rpc", "noProbe", "dryRun", "noBuy", "allowHooks", "poolType", "fromSite", "sub"];
+
+  function sectionFor(field) {
+    const key = field.key;
+    if (key.startsWith("abi")) return "Advanced";
+    if (LIMIT_KEYS.includes(key)) return "Limits";
+    if (TIMING_KEYS.includes(key)) return "Timing";
+    if (ADVANCED_KEYS.includes(key)) return "Advanced";
+    return "Details";
+  }
+
+  /**
+   * Fields grouped for display, in registry order inside each section.
+   * @returns [{section, fields}]
+   */
+  function groupFields(action, values) {
+    const visible = visibleFields(action, values);
+    const buckets = new Map();
+    for (const field of visible) {
+      const name = sectionFor(field);
+      if (!buckets.has(name)) buckets.set(name, []);
+      buckets.get(name).push(field);
+    }
+    return SECTION_ORDER.filter((name) => buckets.has(name)).map((name) => ({
+      section: name,
+      fields: buckets.get(name),
+    }));
+  }
+
   // ── registry ───────────────────────────────────────────────────────────────
 
   /**
@@ -25,11 +65,14 @@
     if (!q) return actions.slice();
     const score = (a) => {
       const id = a.id.toLowerCase();
-      const label = a.label.toLowerCase();
-      if (id.startsWith(q) || label.startsWith(q)) return 0;
-      if (id.includes(q) || label.includes(q)) return 1;
+      // Labels carry an em-dash description ("Volume sweep — thin liquidity …");
+      // only the name the list shows should count as a name match, or a word in
+      // the blurb outranks an action that actually lives in that group.
+      const name = a.label.split(" — ")[0].toLowerCase();
+      if (id.startsWith(q) || name.startsWith(q)) return 0;
+      if (id.includes(q) || name.includes(q)) return 1;
       if (a.group.toLowerCase().includes(q)) return 2;
-      if (a.summary.toLowerCase().includes(q)) return 3;
+      if (a.label.toLowerCase().includes(q) || a.summary.toLowerCase().includes(q)) return 3;
       return null;
     };
     return actions
@@ -324,6 +367,8 @@
 
   return {
     searchActions,
+    sectionFor,
+    groupFields,
     groupActions,
     shouldAsk,
     visibleFields,

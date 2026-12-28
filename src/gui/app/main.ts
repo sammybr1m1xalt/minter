@@ -19,21 +19,16 @@
 import { app, BrowserWindow, ipcMain, shell } from "electron";
 import * as path from "node:path";
 import { GuiDriver } from "./driver";
+import { CLI_ENTRY, PRELOAD_PATH, RENDERER_DIR } from "./paths";
 
-/**
- * The window's files, resolved from the compiled location: dist/gui/app → repo.
- * Exported so a test can assert they are where this says they are.
- */
-export const RENDERER_DIR = path.join(__dirname, "..", "..", "..", "src", "gui", "app", "renderer");
-
-/** Where the compiled preload script lives, next to this file. */
-export const PRELOAD_PATH = path.join(__dirname, "preload.js");
+// Re-exported so the packaged app and its tests share one definition.
+export { RENDERER_DIR, PRELOAD_PATH };
 
 let driver: GuiDriver | null = null;
 let mainWindow: BrowserWindow | null = null;
 
 function getDriver(): GuiDriver {
-  if (!driver) driver = new GuiDriver({ scriptPath: path.join(__dirname, "..", "..", "index.js") });
+  if (!driver) driver = new GuiDriver({ scriptPath: CLI_ENTRY });
   return driver;
 }
 

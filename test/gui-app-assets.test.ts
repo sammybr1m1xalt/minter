@@ -7,7 +7,18 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { PRELOAD_PATH, RENDERER_DIR, createWindow } from "../src/gui/app/main";
+import { PRELOAD_PATH, RENDERER_DIR } from "../src/gui/app/paths";
+
+// The window is optional: this suite must pass on a checkout that never installed
+// Electron, which is why the Electron-dependent check below is guarded.
+const hasElectron = (() => {
+  try {
+    require.resolve("electron");
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const repo = path.join(__dirname, "..");
 
@@ -29,9 +40,10 @@ describe("app assets", () => {
     expect(path.basename(PRELOAD_PATH)).toBe("preload.js");
   });
 
-  it("loads the renderer without booting Electron in this process", () => {
+  it.skipIf(!hasElectron)("loads the renderer without booting Electron in this process", async () => {
     // Importing main.ts must not start an app: it only boots when it is the entry.
-    expect(typeof createWindow).toBe("function");
+    const main = await import("../src/gui/app/main");
+    expect(typeof main.createWindow).toBe("function");
   });
 
   it("keeps inline script forbidden in the window", () => {

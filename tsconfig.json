@@ -15,5 +15,7 @@
     "sourceMap": true
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist"]
+  // main.ts and preload.ts import electron, which is a devDependency the CLI does
+  // not need. They live in tsconfig.gui.json and are built by `npm run build:app`.
+  "exclude": ["node_modules", "dist", "src/gui/app/main.ts", "src/gui/app/preload.ts"]
 }

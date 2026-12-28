@@ -1,0 +1,131 @@
+// Screenshots of the window without Electron.
+//
+// Electron cannot start on a box with no GTK (a container, CI), but the renderer is
+// just HTML + CSS + JS, so a headless Chromium can load it with a stubbed bridge. This
+// is how docs/img/*.png are made. Needs `npm run build` first (it reads the real
+// action registry) and the two devDependencies used for it.
+const { chromium } = require("playwright-core");
+const sparticuz = require("@sparticuz/chromium");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..");
+
+let ACTIONS;
+try {
+  ({ ACTIONS } = require(path.join(ROOT, "dist/gui/actions.js")));
+} catch (e) {
+  console.error("run `npm run build` first — this reads dist/gui/actions.js");
+  process.exit(1);
+}
+
+const scenario = process.env.SHOT_SCENARIO || "form";
+const out = process.env.SHOT_OUT || path.join(ROOT, `shot-${scenario}.png`);
+
+const LINES = [
+  ["out", "Inspecting 0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D on Ink Sepolia as 0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A…"],
+  ["out", "\u001b[1mAll selectors\u001b[22m on Ink Sepolia (ink-sepolia) · dispatch table 14 · matched 12"],
+  ["out", "  ABI etherscan · code 8,214 bytes · 2 proxies resolved"],
+  ["out", "\u001b[32m✓ auth scan: no third-party gate on the mint path\u001b[39m"],
+  ["out", "\u001b[38;5;214m  ! price ceiling: --max-price 0.001 ETH per token\u001b[39m"],
+  ["out", "  # | selector   | function             | bucket  | source | probe | note"],
+  ["out", "  1 | 0x49c26d34 | buy(uint256,uint256) | seadrop | abi    | ok    | price 0.0005 ETH"],
+  ["out", "  2 | 0xa0712d68 | mint(uint256)        | erc721  | abi    | ok    | —"],
+  ["out", "  3 | 0x4e71d92d | claim()              | unknown | none   | revert | needs proof"],
+  ["out", "\u001b[36m  quoting gas for 2 row(s) · 37,412 + L1 1,275,143 wei\u001b[39m"],
+  ["out", "\u001b[32m✓ 2 row(s) selected · awaiting confirmation\u001b[39m"],
+  ["err", "  note: history canary on this RPC is stale; block tags may lie"],
+];
+
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: await sparticuz.executablePath(),
+    args: [...sparticuz.args, "--font-render-hinting=none"],
+    headless: true,
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: Number(process.env.SHOT_DSF || 2) });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+
+  await page.addInitScript(({ actions, lines, scenario }) => {
+    const lineSubs = [], endSubs = [];
+    const held = scenario === "run" || scenario === "table";
+    window.minter = {
+      listActions: async () => actions,
+      preview: async () => ({ ok: true, argv: [], warnings: [] }),
+      walletState: async () => held
+        ? { held: true, wallet: { state: "encrypted", path: "wallets.json", verified: true, usable: true, walletCount: 2, note: "unlocked wallets.json (2 wallets)" } }
+        : { held: false, wallet: null },
+      unlock: async () => ({ held: false, note: "wrong passphrase, or the encrypted wallet file is damaged.", wallet: null }),
+      forget: async () => ({ held: false }),
+      run: async (id) => {
+        setTimeout(() => lines.forEach(([stream, line], i) => setTimeout(() => lineSubs.forEach((fn) => fn({ stream, line })), i * 70)), 120);
+        return { ok: true, jobId: "abc123", argv: ["--mints", "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D", "--chain", "ink-sepolia", "--max-price", "0.001"], warnings: ["This run can send transactions. Without --yes the CLI will ask on stdin."] };
+      },
+      stop: async () => true,
+      listJobs: async () => [
+        { id: "j1", label: "Mints — inspect selectors, then fire", startedAt: Date.now() - 94000, endedAt: Date.now() - 12000, exitCode: 0, lineCount: 214, walletUnlocked: true, argv: ["--mints", "0x2291…", "--chain", "ink-sepolia"] },
+        { id: "j2", label: "Auth gate scan — can a headless run even finish?", startedAt: Date.now() - 300000, endedAt: Date.now() - 292000, exitCode: 2, lineCount: 18, walletUnlocked: false, argv: [] },
+        { id: "j3", label: "Doctor — keys, wallets, RPC and history health", startedAt: Date.now() - 600000, endedAt: Date.now() - 590000, exitCode: 0, lineCount: 96, walletUnlocked: false, argv: [] },
+      ],
+      replay: async () => ({ lines: lines.map(([stream, line]) => ({ stream, line })), exitCode: 0 }),
+      onLine: (cb) => { lineSubs.push(cb); return () => {}; },
+      onEnd: (cb) => { endSubs.push(cb); return () => {}; },
+    };
+  }, { actions: ACTIONS, lines: LINES, scenario });
+
+  await page.goto("file://" + path.join(ROOT, "src/gui/app/renderer/index.html"));
+  await page.waitForTimeout(450);
+
+  const fillMints = async () => {
+    await page.fill("#f-target", "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D");
+    await page.fill("#f-maxPrice", "0.001");
+    await page.selectOption("#f-chain", "ink-sepolia");
+    await page.waitForTimeout(150);
+  };
+
+  if (scenario === "palette") {
+    await page.click("#palette-open");
+    await page.fill("#palette-input", "liq");
+    await page.waitForTimeout(300);
+  }
+  if (["form", "run", "table", "advanced", "invalid"].includes(scenario)) {
+    await page.locator("button.act").filter({ hasText: /^Mints/ }).first().click();
+    await page.waitForTimeout(200);
+    await fillMints();
+  }
+  if (scenario === "invalid") {
+    await page.fill("#f-target", "");
+    await page.selectOption("#f-chain", "ink-sepolia");
+    await page.click("#run");
+    await page.waitForTimeout(400);
+  }
+  if (scenario === "advanced") {
+    await page.click(".sec-toggle");
+    await page.waitForTimeout(250);
+  }
+  if (scenario === "run" || scenario === "table") {
+    await page.click("#run");
+    await page.waitForTimeout(2400); // let the stubbed stream finish
+  }
+  if (scenario === "table") {
+    await page.click('.tab[data-view="table"]');
+    await page.waitForTimeout(350);
+  }
+  if (scenario === "runs") {
+    await page.locator("button.act").filter({ hasText: /^Mints/ }).first().click();
+    await page.click('.tab[data-view="runs"]');
+    await page.waitForTimeout(400);
+  }
+  if (scenario === "wallet") {
+    await page.locator("button.act").filter({ hasText: /^Mints/ }).first().click();
+    await page.click("#wallet-chip");
+    await page.fill("#pass", "correct horse battery staple");
+    await page.click("#unlock");
+    await page.waitForTimeout(400);
+  }
+
+  await page.screenshot({ path: out });
+  console.log(`wrote ${out}`, errors.length ? `ERRORS: ${JSON.stringify(errors)}` : "");
+  await browser.close();
+})().catch((e) => { console.error("FAILED:", e.message); process.exit(1); });

@@ -1,6 +1,6 @@
 {
   "name": "minter",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "CLI sniper for public SeaDrop NFT mints AND FCFS/allowlist stages — builds calldata on-chain, no OpenSea token required for public path",
   "main": "dist/index.js",
   "bin": {
@@ -11,12 +11,15 @@
     "postbuild": "chmod +x dist/index.js",
     "start": "node dist/index.js",
     "dev": "ts-node src/index.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && npm run typecheck:app",
     "test": "vitest run",
     "test:watch": "vitest",
-    "app": "npm run build && electron dist/gui/app/main.js",
+    "app": "npm run build && npm run build:app && electron dist/gui/app/main.js",
     "gui:preview": "npm run build && node scripts/preview.cjs",
-    "gui:shot": "npm run build && electron scripts/screenshot.cjs"
+    "gui:shot:headless": "npm run build && node scripts/shot-headless.cjs",
+    "gui:shot": "npm run build:app && electron scripts/screenshot.cjs",
+    "build:app": "node scripts/preflight-electron.cjs && tsc -p tsconfig.gui.json",
+    "typecheck:app": "node scripts/preflight-electron.cjs --soft && tsc -p tsconfig.gui.json --noEmit"
   },
   "keywords": [
     "nft",
@@ -41,6 +44,7 @@
     "ws": "^8.23.2"
   },
   "devDependencies": {
+    "@sparticuz/chromium": "^147.0.0",
     "@types/node": "^20.10.0",
     "electron": "^41.7.1",
     "ts-node": "^10.9.2",
