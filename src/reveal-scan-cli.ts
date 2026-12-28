@@ -14,6 +14,7 @@ import { resolveContractToSlug } from "./slug-resolver";
 import { resolveChain, chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { swallow } from "./swallow";
+import { noStatedChain, statedChain } from "./chain-choice";
 
 function parseArgs(args: string[]): {
   contract: string | null;
@@ -37,9 +38,11 @@ function parseArgs(args: string[]): {
   slug: string | null;
 } {
   let contract: string | null = null;
-  // CHAIN is a default here, not a bypass — --chain still wins. Defaulting to
-  // a literal "ethereum" ignored the operator's configured chain entirely.
-  let chainKey = (process.env.CHAIN || "ethereum").trim().toLowerCase();
+  // --chain wins; CHAIN in .env is the fallback; a listing may name the chain
+  // later (it is authoritative when --chain was not given). What is NOT allowed
+  // is a literal default: "" here means "nothing stated yet", and the caller
+  // refuses rather than scanning Ethereum's logs for a contract on Base.
+  let chainKey = "";
   let chainExplicit = false;
   let rpcs: string[] = [];
   let blocks = 2000;
@@ -113,6 +116,7 @@ whatever IPFS or Arweave CIDs those already point at.`);
       if (!contract) contract = a;
     }
   }
+  if (!chainKey) chainKey = statedChain(null).key ?? "";
   return { contract, chainKey, chainExplicit, rpcs: rpcs.filter(Boolean), blocks, deep: !noDeep, ids, gateway, opensea, ipfsLink, rarity, limit, concurrency, top, pick, listings, verifyIpfs, yes, slug };
 }
 
@@ -379,6 +383,10 @@ export async function runRarity(o: {
 
   const rpcs: string[] = o.rpcs.length > 0 ? o.rpcs : resolveRpcsForChain(o.chainKey, []).urls;
   if (!cid && o.contract) {
+    if (!o.chainKey) {
+      console.error(chalk.red(`\n❌ ${noStatedChain("--reveal-scan", "A listing can name the chain when --listings / --opensea finds one.")}\n`));
+      return 2;
+    }
     const profile = resolveChain(o.chainKey);
     if (!profile) {
       console.error(chalk.red(`\n❌ unknown chain: ${o.chainKey}\n`));
@@ -718,6 +726,10 @@ export async function runRevealScanCli(args: string[]): Promise<number> {
   }
   if (!parsed.contract) {
     console.error(chalk.red("\n❌ reveal-scan needs a contract address: minter --reveal-scan <contract>\n"));
+    return 2;
+  }
+  if (!parsed.chainKey) {
+    console.error(chalk.red(`\n❌ ${noStatedChain("--reveal-scan", "A listing can name the chain when --listings / --opensea finds one.")}\n`));
     return 2;
   }
   const profile = resolveChain(parsed.chainKey);

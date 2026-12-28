@@ -50,9 +50,9 @@ const chain = (required = true): ActionField => ({
   type: "select",
   required,
   options: [
-    // The CLI has a chain default of its own; this entry is "not chosen yet", and
-    // the form refuses until a chain is picked. A mint on the wrong chain is the
-    // expensive kind of mistake.
+    // There is no chain default anywhere — not here, not in the CLI. This entry is
+    // "not chosen yet", and the form refuses until a chain is picked, because a
+    // mint on a chain nobody named is the expensive kind of mistake.
     { value: "", label: "choose a chain…" },
     ...CHAIN_OPTIONS,
   ],
@@ -321,7 +321,10 @@ export const ACTIONS: GuiAction[] = [
     summary: "Rarity plus listing prices for a collection, then pick what to buy.",
     fields: [
       { key: "target", label: "Collection", flag: null, type: "text", placeholder: "slug or 0x…" },
-      chain(false),
+      // Required: the form has no other way to state a chain, and the CLI will
+      // not pick one (a listing states its own chain, but only once a chain says
+      // where the balance is read).
+      chain(),
       f.debug(),
     ],
   },
@@ -365,7 +368,8 @@ export const ACTIONS: GuiAction[] = [
     label: "Volume sweep — thin liquidity vs mcap",
     group: "Trade",
     summary: "Rank high-volume ERC-20s whose liquidity is thin against their market cap.",
-    fields: [chain(false), f.top(), f.debug()],
+    // Required: a sweep reads volume on one named chain.
+    fields: [chain(), f.top(), f.debug()],
   },
   {
     id: "lp-inspect",
@@ -460,7 +464,9 @@ export const ACTIONS: GuiAction[] = [
     fields: [
       { key: "target", label: "Tx hash(es)", flag: null, type: "text", placeholder: "0x…,0x…", showWhen: { key: "last", equals: false } },
       { key: "last", label: "Use the newest run log's transactions", flag: "--last", type: "bool" },
-      chain(false),
+      // Optional, and honestly so: a run log carries the chain its transactions
+      // were sent on, so `--last` can read it back. A bare hash cannot.
+      { ...chain(false), help: "Needed for a bare hash; --last reads the chain from the log." },
       f.debug(),
     ],
   },

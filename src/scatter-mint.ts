@@ -43,6 +43,7 @@ import {
 } from "./scatter";
 import type { GasMode } from "./sell-after-mint";
 import { swallow } from "./swallow";
+import { requireChain } from "./chain-choice";
 
 /** How many of the fastest endpoints to fire at before escalating to the rest. */
 const BLAST_FIRST_WAVE = 2;
@@ -557,13 +558,7 @@ export async function runScatterBranchCli(
   targetArg: string,
   opts: ScatterCliOptions = {}
 ): Promise<void> {
-  const chainKey = (opts.chain || process.env.CHAIN || "").trim().toLowerCase();
-  if (!chainKey) {
-    throw new Error(
-      "No chain given. Pass --chain <key> or set CHAIN in .env " +
-        `(supported: ${CHAINS.map((c) => c.key).join(", ")}).`
-    );
-  }
+  const chainKey = requireChain("scatter", opts.chain);
   const chainProfile = resolveChain(chainKey);
   if (!chainProfile) throw new Error(`Unknown chain "${chainKey}"`);
   rememberChain(chainProfile.key);

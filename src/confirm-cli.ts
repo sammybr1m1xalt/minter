@@ -18,6 +18,7 @@ import { sweepOnChain, summarizeOnChain } from "./rpc-health";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { newestRunLog } from "./log-reader";
 import { swallow } from "./swallow";
+import { noStatedChain, statedChain } from "./chain-choice";
 
 /** A transaction hash is 0x + 64 hex. Anything else is not silently dropped. */
 const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
@@ -32,7 +33,8 @@ Confirm transactions on chain
   npm start -- --confirm --log <file>            use a specific run log's txs
   npm start -- --confirm --all                   every tx in .minter-logs/
 
-  --chain <key>   chain to read through (default: $CHAIN, else ethereum)
+  --chain <key>   chain to read through (default: $CHAIN, else the chain
+                  recorded in the log when --last/--log/--all supplied it)
   --budget <ms>   whole-sweep budget (default 60000)
 
 The verdict is one of SUCCESS, REVERTED, PENDING, NOT_FOUND or TIMEOUT. TIMEOUT
@@ -48,7 +50,9 @@ interface ConfirmOpts {
 
 function parseConfirmArgs(args: string[]): { opts?: ConfirmOpts; error?: string; help?: boolean } {
   const hashes: string[] = [];
-  let chainKey = (process.env.CHAIN || "ethereum").trim().toLowerCase();
+  // Empty means "nothing stated yet". CHAIN in .env is applied by runConfirmCli,
+  // after the logs are known: a log names the chain its transactions were sent on.
+  let chainKey = "";
   let budgetMs = 60_000;
   let last = false;
   let all = false;
@@ -102,6 +106,38 @@ function hashesFromLog(file: string): string[] {
   return [...new Set(found.map((h) => h.toLowerCase()))];
 }
 
+/**
+ * The chain a run log names, if it names one.
+ *
+ * A log records the argv it was invoked with (`--chain ink-sepolia`) and the
+ * `chain_env` it ran under. Reading that back is how `--confirm --last` can ask
+ * about a transaction on the chain it was actually sent to, instead of asking
+ * Ethereum about an Ink hash and reporting NOT_FOUND.
+ */
+export function chainFromLog(file: string): string | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf-8");
+  } catch (e) {
+    swallow(e, "confirm-cli.ts:chainFromLog");
+    return null;
+  }
+  const flag = text.match(/--chain[= ]+([a-z0-9-]+)/i);
+  if (flag) return flag[1].toLowerCase();
+  const env = text.match(/^\s*chain_env\s+(\S+)/m);
+  if (env && env[1] !== "<unset>") return env[1].toLowerCase();
+  return null;
+}
+
+/** The first chain named by any of these logs. */
+function chainFromLogs(files: string[]): string | null {
+  for (const f of files) {
+    const key = chainFromLog(f);
+    if (key) return key;
+  }
+  return null;
+}
+
 /** Every run log that mentions a transaction, newest first. */
 function allRunLogs(): string[] {
   try {
@@ -128,7 +164,10 @@ export async function runConfirmCli(args: string[]): Promise<number> {
     console.error(chalk.red(`\n❌ ${parsed.error}\n`));
     return 1;
   }
-  const { chainKey, budgetMs } = parsed.opts!;
+  const { budgetMs } = parsed.opts!;
+  let chainKey = parsed.opts!.chainKey;
+  /** Logs the hashes came from: they may be the only thing that names a chain. */
+  const usedLogs: string[] = [];
 
   // Gather hashes. An explicit hash that is not shaped like one is refused
   // rather than passed to the RPC, where it would come back "not found" and
@@ -149,6 +188,7 @@ export async function runConfirmCli(args: string[]): Promise<number> {
       return 1;
     }
     hashes = [...hashes, ...hashesFromLog(file)];
+    usedLogs.push(file);
     sourceNote = `from ${path.basename(file)}`;
   }
   if (args.includes("--log")) {
@@ -159,6 +199,7 @@ export async function runConfirmCli(args: string[]): Promise<number> {
       return 1;
     }
     hashes = [...hashes, ...hashesFromLog(file)];
+    usedLogs.push(file);
     sourceNote = `from ${path.basename(file)}`;
   }
   if (args.includes("--all")) {
@@ -167,7 +208,7 @@ export async function runConfirmCli(args: string[]): Promise<number> {
       console.error(chalk.red("\n❌ no run logs in .minter-logs/.\n"));
       return 1;
     }
-    for (const f of files) hashes = [...hashes, ...hashesFromLog(f)];
+    for (const f of files) { hashes = [...hashes, ...hashesFromLog(f)]; usedLogs.push(f); }
     sourceNote = `from ${files.length} run log(s)`;
   }
 
@@ -175,6 +216,18 @@ export async function runConfirmCli(args: string[]): Promise<number> {
   if (hashes.length === 0) {
     console.error(chalk.red(`\n❌ no transaction hashes found ${sourceNote}.\n`));
     return 1;
+  }
+
+  // --chain → CHAIN in .env → the chain the log itself names → refuse. Read
+  // before the RPC is chosen, because a wrong chain answers "NOT_FOUND" with a
+  // straight face and sends you looking for a transaction that landed fine.
+  if (!chainKey) chainKey = statedChain(null).key ?? "";
+  if (!chainKey && usedLogs.length > 0) chainKey = chainFromLogs(usedLogs) ?? "";
+  if (!chainKey) {
+    console.error(
+      chalk.red(`\n❌ ${noStatedChain("--confirm", "A log passed to --last / --log / --all carries the chain it ran on; without one, state it.")}\n`)
+    );
+    return 2;
   }
 
   let rpc: ReturnType<typeof resolveRpcsForChain>;

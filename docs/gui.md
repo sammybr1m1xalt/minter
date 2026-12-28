@@ -322,6 +322,18 @@ the reason under it the moment you press **Run** — and if the bad field is ins
 folded **More options**, that section reopens so the reason is never hidden. **Run** is
 never a dead grey button: pressing it is always how you find out what is missing.
 
+### A chain is never assumed
+
+The **Chain** field starts on `choose a chain…` and the form will not run until one
+is picked. There is no default in the window and none in the CLI behind it: a
+wallet file holds keys that work on every supported network, so nothing about a
+key says which chain a mint belongs on. When the field is left blank the run
+stops and lists the chains instead of choosing one.
+
+Some actions can take the chain from the target itself — an OpenSea link, a
+listing, `0xabc… on base` — and then the field may be left empty. Anything else
+asks.
+
 ## The wallet passphrase
 
 Click the **wallet** readout in the strip (the panel opens under it). The passphrase

@@ -46,7 +46,10 @@ async function htmlScrapeCollection(slug: string, timeoutMs = 10000): Promise<{ 
   const addrM = window.match(/"address":"(0x[a-fA-F0-9]{40})"/);
   const chainM = window.match(/"identifier":"([\w-]+)"/);
   if (!addrM || /^0x0+$/.test(addrM[1])) return null; // zero-address = placeholder
-  return { address: addrM[1], chain: chainM ? chainM[1] : "ethereum" };
+  // No chain on the page means unknown, not Ethereum. The caller has to state
+  // one (or get it from another surface); inventing it here is how a Base drop
+  // got resolved into an Ethereum contract read.
+  return { address: addrM[1], chain: chainM ? chainM[1] : "" };
 }
 
 // ── REST v2 (primary) ────────────────────────────────────────────────────────

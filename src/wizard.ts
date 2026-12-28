@@ -221,11 +221,14 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
     chainKey = chainSlug(opts.chain);
     console.log(chalk.gray(`  Chain: ${chainKey} (--chain)`));
   } else {
-    // Default to CHAIN when it names a chain we support, else ethereum.
+    // CHAIN in .env is offered as the pre-selected row when it names a chain we
+    // serve; otherwise nothing is pre-selected (-1). It used to fall back to
+    // index 0, so pressing Enter on the prompt minted on Ethereum — a chain the
+    // operator never said.
     const envIndex = envChain
       ? CHAINS.findIndex((c) => c.key === chainSlug(envChain))
       : -1;
-    const defaultIndex = envIndex >= 0 ? envIndex : 0;
+    const defaultIndex = envIndex >= 0 ? envIndex : -1;
     chainKey = await askChoice<string>(
       "Which chain?",
       CHAINS.map((c) => ({ label: c.name, value: c.key, hint: `chain id ${c.chainId}` })),

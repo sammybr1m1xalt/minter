@@ -13,6 +13,7 @@ import { resolveRpcsForChain } from "./rpc-resolver";
 import { normalizeIpfsLink } from "./reveal-scan-cli";
 import { scrapeOne, scrapeMany, printTargetedScrape, resolveListingContext } from "./snipe-target";
 import { swallow } from "./swallow";
+import { noStatedChain, statedChain } from "./chain-choice";
 
 interface SnipeArgs {
   target: string | null;
@@ -75,7 +76,8 @@ export function parseBatchPromptAnswer(answer: string, listedIds: string[]): Bat
 export function parseArgs(args: string[]): SnipeArgs {
   const out: SnipeArgs = {
     target: null, tokenId: null, tokenIds: [], count: null, slug: null, wallets: null,
-    chainKey: "ethereum", chainExplicit: false, rpcs: [],
+    // "" = nothing stated yet. `--chain`, else CHAIN in .env (applied below).
+    chainKey: "", chainExplicit: false, rpcs: [],
     gateway: null, ipfsLink: null, rarity: false, limit: 20, top: 20, yes: false, blocks: 2000, deep: true,
   };
   const positional: string[] = [];
@@ -98,7 +100,7 @@ export function parseArgs(args: string[]): SnipeArgs {
     } else if (a === "--count") out.count = Number(args[++i] ?? 0) || null;
     else if (a === "--slug") out.slug = args[++i] ?? null;
     else if (a === "--wallets" || a === "-w") out.wallets = args[++i] ?? null;
-    else if (a === "--chain") { out.chainKey = args[++i] ?? "ethereum"; out.chainExplicit = true; }
+    else if (a === "--chain") { out.chainKey = args[++i] ?? ""; out.chainExplicit = true; }
     else if (a === "--rpc") out.rpcs.push(args[++i] ?? "");
     else if (a === "--gateway") out.gateway = args[++i] ?? null;
     else if (a === "--ipfs") out.ipfsLink = args[++i] ?? null;
@@ -116,7 +118,7 @@ export function parseArgs(args: string[]): SnipeArgs {
   --rarity           accepted for --reveal-scan --rarity --snipe form
   --slug <slug>      override the OpenSea collection slug
   --wallets <spec>   all | N | 1,3,4 — which loaded wallet to buy with (default 1)
-  --chain <key>      chain key (default ethereum)
+  --chain <key>      chain key (required; CHAIN in .env also counts)
   --rpc <url>        RPC endpoint (repeatable)
   --gateway <url>    pin an IPFS gateway
   --limit <n>        rarity sample size (default 20)
@@ -134,6 +136,8 @@ export function parseArgs(args: string[]): SnipeArgs {
   out.tokenIds = [...new Set(out.tokenIds)];
   out.tokenId = out.tokenIds[0] ?? null;
   if (!out.target) out.target = positional.find((p) => !/^\d+$/.test(p)) ?? numbers[1] ?? null;
+  // Nothing stated yet: fall back to CHAIN in .env, never to a literal.
+  if (!out.chainKey) out.chainKey = statedChain(null).key ?? "";
   return out;
 }
 
@@ -167,7 +171,7 @@ async function pickRpc(urls: string[], chainId: number): Promise<string> {
 
 /**
  * A chain mismatch is the usual reason a "funded" wallet looks empty: the
- * balance was read on the chain selected by --chain (default ethereum), not the
+ * balance was read on the chain selected by --chain, never on an assumed one, not the
  * chain the listing actually lives on. Refuse before loading a wallet or
  * estimating gas when OpenSea states a chain we recognise.
  */
@@ -206,6 +210,12 @@ function followListingChain(
 
 /** Never fall back to Ethereum for an unknown key — that reads the wrong balance. */
 function chainIdOrRefuse(key: string): number | null {
+  // Nothing stated at all. `--snipe` then has no chain to read a balance on, and
+  // guessing one is how a funded wallet reads as empty.
+  if (!key) {
+    console.log(chalk.yellow(`\n  ${noStatedChain("--snipe", "A listing states its own chain, but only once --chain says where to read it from.")}\n`));
+    return null;
+  }
   const profile = resolveChain(key);
   if (!profile) {
     console.log(chalk.yellow(`\n  Unknown chain "${key}" — nothing was sent. Pass --chain <key> from --help.\n`));

@@ -35,6 +35,7 @@ import {
   type LoadedWallet,
 } from "./wizard";
 import { walletStopCode } from "./wallet-gate";
+import { noStatedChain, statedChain } from "./chain-choice";
 import { swallow } from "./swallow";
 
 const ZERO_TOPIC = "0x" + "0".repeat(64);
@@ -1283,9 +1284,15 @@ async function askTargetRanks(
 
 export async function runHotCli(args: string[]): Promise<number> {
   const opts = parseHotArgs(args);
-  const chainKeys = opts.chains.length
-    ? opts.chains
-    : [process.env.CHAIN?.trim().toLowerCase() || "ethereum"];
+  // No chain is invented here. `--hot` scans logs on a specific network, so it has
+  // to be told which: --chain, or CHAIN in .env, or nothing runs.
+  // (--chain / --chains feed opts.chains directly; anything else falls to CHAIN.)
+  const stated = statedChain(null);
+  const chainKeys = opts.chains.length ? opts.chains : stated.key ? [stated.key] : [];
+  if (!chainKeys.length) {
+    console.error(chalk.red(`\n❌ ${noStatedChain("--hot")}\n`));
+    return 2;
+  }
   const { chains: resolved, unknown } = resolveHotChains(chainKeys);
   if (unknown) {
     console.error(chalk.red(`❌ Unknown chain "${unknown}". Known: ${CHAINS.map((x) => x.key).join(", ")}`));

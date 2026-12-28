@@ -24,6 +24,7 @@ import {
 } from "./mint-inspect";
 import type { RbfOptions } from "./rbf";
 import { walletStopCode } from "./wallet-gate";
+import { noStatedChain, statedChain } from "./chain-choice";
 
 /**
  * `--quantity` is either one number for every selected selector, or
@@ -277,10 +278,20 @@ export async function runMintsCli(args: string[]): Promise<number> {
 
   let contract: string;
   let siteUrl: string | undefined;
-  let chainKey = opts.chain ?? process.env.CHAIN?.trim().toLowerCase() ?? "ethereum";
+  // --chain (this command) → the chain named in the target → CHAIN in .env →
+  // refuse. The old line ended in `?? "ethereum"`, which turned a quiet .env into
+  // a decision to resolve the contract on Ethereum.
+  const stated = statedChain(opts.chain);
+  let chainKey = stated.key ?? "";
   try {
     const parsed = parseTarget(opts.target);
-    if (parsed.chain) chainKey = parsed.chain;
+    if (parsed.chain && stated.from !== "--chain") chainKey = parsed.chain;
+    if (!chainKey) {
+      console.error(
+        chalk.red(`\n❌ ${noStatedChain("--mints", "Or name the chain in the target, e.g. `0xabc… on base` or an OpenSea link that carries one.")}\n`)
+      );
+      return 2;
+    }
     if (parsed.platform === "site") siteUrl = parsed.url;
     if (opts.site) siteUrl = opts.site; // explicit site even when target is a contract
     const resolved = await resolveTarget(parsed, process.env.OPENSEA_API_KEY || "", chainKey);

@@ -22,6 +22,12 @@ npm start -- wallet decrypt
 `--wallets`, which is the mint flag that selects *which* wallets to mint with
 and takes `all | N | 1,3,4`.
 
+The verb alone works too — `npm start -- decrypt` is a file operation. These are
+not mint targets: `decrypt` is never treated as a collection name, never gets
+resolved to a contract, and never asks which chain it belongs on, because a
+wallet file holds keys and a key is not tied to a network. A stray mint flag on
+one of them (`decrypt --wallets all`) is noted and ignored rather than obeyed.
+
 The file holds keys in any of these shapes — a bare array, or an object with a
 `wallets` array whose entries are either strings or `{ "pk": ... }` /
 `{ "privateKey": ... }`:

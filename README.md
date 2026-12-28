@@ -298,7 +298,7 @@ target. Aliases are in parentheses; `npm start -- --help` prints the short list.
 | `--wallets <spec>` (`-w`) | `all`, `N`, or `1,3,4` (1-based) | wizard, `--fcfs`, `--mints`, `--hot`, `--snipe`, `--tokens-hot`, `--tokens-ape`, `--token-buy`, `--lp-create` | Choose which loaded wallets send. An unknown spec, `0`, an out-of-range index or a duplicate is **refused** by name, not clamped. Interactive token flows also print a numbered wallet list and prompt for the choice (encrypted `wallets.json` asks for its passphrase once). `--mints` assigns wallets round-robin to selected selectors, `--hot` to targets, and `--tokens-hot`/`--tokens-ape` to picked tokens. |
 | `--quantity <n>` (`-q`, `--amount`) | integer `1..10000`, default `1` | wizard, `--fcfs`, `--mints` | NFTs per wallet. `--mints` also accepts `1:2,3:4` to set a quantity per **table rank** (unlisted ranks stay at 1). Checked against `walletLimit()` / `allowlistLimit()` / `mintedBy()` **before** any `--at` or `--watch-phase` wait. |
 | `--max-price <price>` (`-p`, `--maxprice`) | ETH decimal, `free`, `any` (`none` / `unlimited`), `0.05/unit`, `0.05total`; default no cap | wizard, `--fcfs` | Refuse a mint above the cap. A plain number is per NFT; `/unit` states that explicitly and `total` caps the whole mint. |
-| `--chain <key>` (`--chains` in `--hot`) | `ethereum`, `base`, `robinhood`, `arc`, `soneium`, `ink`, `longyu`, `bnb` (`bsc` alias) | every command | Chain to mint or read on. `--hot` additionally accepts comma-separated, space-separated and repeated keys plus `all`; aliases collapse to one scan each. |
+| `--chain <key>` (`--chains` in `--hot`) | `ethereum`, `base`, `robinhood`, `arc`, `soneium`, `ink`, `longyu`, `bnb` (`bsc` alias) | every command | Chain to mint or read on. **Required**: nothing has a default chain. Say it here, name it in the target (`0xabc… on base`, an OpenSea link), or set `CHAIN` in `.env`; with none of the three, the command refuses and lists the chains. `--hot` additionally accepts comma-separated, space-separated and repeated keys plus `all`; aliases collapse to one scan each. |
 | `--mode <nft\|token>` | `nft` (default flow) or `token` | wizard | Answer to step 2b, skipping the prompt: `nft` continues to quantity/target/mint, `token` enters the fungible-token handler menu. |
 | `--rpc <url>` | repeatable | `--mints`, `--hot`, `--reveal-scan`, `--snipe`, wizard token branch | Add an endpoint, overriding `.env` and the public fallbacks. Every endpoint is chain-id checked; ones on the wrong chain are dropped, not blasted at. |
 
@@ -335,7 +335,7 @@ target. Aliases are in parentheses; `npm start -- --help` prints the short list.
 | `--scan <url> [--timeout ms] [--no-bundles]` | Exploratory any-site scan — candidate contracts ranked with their evidence. `--timeout` defaults to `15000` ms; `--no-bundles` skips linked JS chunks. |
 | `--reveal-scan <contract> …` | `--chain`, `--rpc` (repeatable), `--blocks <n>` (default `2000`), `--ids 1,2,3` (default `1..5`), `--gateway <url>`, `--no-deep`, `--ipfs <link>`, `--opensea`, `--rarity`, `--limit <n>` (default `100`, `0` = all), `--concurrency <n>` (default `8`), `--top <n>`, `--pick <n>`, `--listings`, `--verify-ipfs`, `--slug <slug>`. See [Marketplace and reveal tools](docs/marketplace.md). |
 | `--drop-uri [--from-block n] [--to-block n] [--blocks n] [--top n]` | Read SeaDrop's `DropURIUpdated` log history. `--blocks` defaults to `50000`, `--top` to `50`; `--from-block` must not exceed `--to-block`. |
-| `--confirm <tx…>` | Receipt audit by hash: SUCCESS / REVERTED / PENDING / NOT_FOUND / TIMEOUT. Alternatives: `--last`, `--log <file>` (`--file` alias), `--all`; optional `--chain <key>` (default `$CHAIN` or ethereum) and `--budget <ms>` (default `60000`). |
+| `--confirm <tx…>` | Receipt audit by hash: SUCCESS / REVERTED / PENDING / NOT_FOUND / TIMEOUT. Alternatives: `--last`, `--log <file>` (`--file` alias), `--all`; `--chain <key>` (else `$CHAIN`, else the chain recorded in the log it is reading) and `--budget <ms>` (default `60000`). |
 | `--logger [file]` | Digest a run log — newest, a specific file, or `-` for stdin. |
 | `--doctor` | Read-only health check of config, wallets, key pool, sessions and RPC per chain. Exits 1 on a blocker. |
 | `--auth-scan <url>` | Read-only: can a headless run finish on this site? Reports third-party sign-in (X, Discord, Google, …), wallet gates and human challenges with the evidence for each, plus same-origin route probes. `--no-probe`, `--json`. Exits 2 when the answer is "no". |
@@ -459,6 +459,11 @@ Each of these is checked *before* anything is broadcast:
   the ceiling you *can* afford.
 - **Firing before the stage opens** — SeaDrop reverts with `NotActive` and burns
   gas. "Fire now" isn't offered when the stage opens later.
+- **No chain given** — nothing has a default chain. A wallet file is not tied to
+  a network (the same keys mint on every one), so the chain has to be stated:
+  `--chain <key>`, the target itself (`0xabc… on base`, an OpenSea link), or
+  `CHAIN` in `.env`. With none of the three the command refuses and lists the
+  chains rather than quietly reading Ethereum.
 - **Wrong network** — every RPC is checked for its chain ID; any on the wrong
   chain is dropped rather than blasted at. A target that resolves to a different
   chain than the one you picked switches chains and re-resolves endpoints instead

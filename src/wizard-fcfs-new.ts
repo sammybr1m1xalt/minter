@@ -49,6 +49,7 @@ import {
 } from "./wizard-helpers";
 import { formatRemaining, formatLocalTime } from "./time-format";
 import { swallow } from "./swallow";
+import { requireChain } from "./chain-choice";
 
 // ── Main FCFS branch entry ──────────────────────────────────────────────────
 
@@ -1000,13 +1001,7 @@ export async function runEligibilityCheck(
   // missing value must be an ERROR, not a silent guess: defaulting to "base"
   // meant `--eligibility <slug>` with no chain and no CHAIN env polled Base
   // while the user's collection was almost certainly elsewhere.
-  const chainKey = (opts.chain || process.env.CHAIN || "").trim().toLowerCase();
-  if (!chainKey) {
-    throw new Error(
-      "No chain given. Pass --chain <key> or set CHAIN in .env " +
-        `(supported: ${require("./chains").CHAINS.map((c: any) => c.key).join(", ")}).`
-    );
-  }
+  const chainKey = requireChain("--eligibility", opts.chain);
   const chainProfile = resolveChain(chainKey);
   if (!chainProfile) throw new Error(`Unknown chain "${chainKey}"`);
 
@@ -1148,13 +1143,7 @@ export async function runFcfsBranchCli(
   // --chain wins over CHAIN. No interactive prompt on this path, so a missing
   // value is an ERROR rather than a silent guess — defaulting to "base" meant
   // `--fcfs <target>` with no chain and no CHAIN env minted on the wrong chain.
-  const chainKey = (opts.chain || process.env.CHAIN || "").trim().toLowerCase();
-  if (!chainKey) {
-    throw new Error(
-      "No chain given. Pass --chain <key> or set CHAIN in .env " +
-        `(supported: ${CHAINS.map((c) => c.key).join(", ")}).`
-    );
-  }
+  const chainKey = requireChain("--fcfs", opts.chain);
   const chainProfile = resolveChain(chainKey);
   if (!chainProfile) throw new Error(`Unknown chain "${chainKey}"`);
   // Remember an explicit choice. A `--chain` that differs from a stale CHAIN in

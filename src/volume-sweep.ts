@@ -20,6 +20,7 @@ import { scanTokenChain } from "./token-hot";
 import { getValidApiKey } from "./opensea-key";
 import { buildOnchainSweepRow } from "./onchain-sweep";
 import { swallow } from "./swallow";
+import { noStatedChain, statedChain } from "./chain-choice";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 const WINDOW_SECONDS: Record<string, number> = {
@@ -256,8 +257,12 @@ export async function runVolumeSweepCli(
     console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`));
     return 2;
   }
-  const chainKeys = opts.chains.length
-    ? opts.chains : [process.env.CHAIN?.trim().toLowerCase() || "ethereum"];
+  // A sweep reads volume on one named chain; it does not pick one for you.
+  const chainKeys = opts.chains.length ? opts.chains : [statedChain(null).key].filter(Boolean) as string[];
+  if (!chainKeys.length) {
+    console.error(chalk.red(`\n❌ ${noStatedChain("--volume-sweep")}\n`));
+    return 2;
+  }
   const { chains: resolved, unknown } = resolveHotChains(chainKeys);
   if (unknown) {
     console.error(chalk.red(`❌ Unknown chain "${unknown}". Known: ${CHAINS.map((c) => c.key).join(", ")}\n`));

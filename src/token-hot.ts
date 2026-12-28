@@ -30,6 +30,7 @@ import { scanSwapVolume } from "./lp-swap-volume";
 import { planLogPages, planLogSlices, fallbackUrlsFor, fetchLogsWithRetry } from "./log-caps";
 import { dexesForChain } from "./lp-dexes";
 import { swallow } from "./swallow";
+import { noStatedChain, statedChain } from "./chain-choice";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 
@@ -771,6 +772,8 @@ export interface HotTokenScan {
   resolved: ChainProfile[];
   apiKey: string | null;
   badChain: string | null;
+  /** Set when no chain was stated at all: the scan cannot start, and says why. */
+  noChain?: string | null;
 }
 
 /**
@@ -781,8 +784,9 @@ export interface HotTokenScan {
 export async function scanHotTokens(opts: {
   windows: string[]; chains: string[]; top: number; rpc: string[]; noEnrich: boolean;
 }): Promise<HotTokenScan> {
-  const chainKeys = opts.chains.length
-    ? opts.chains : [process.env.CHAIN?.trim().toLowerCase() || "ethereum"];
+  // Read the logs of a chain that was named, never of a chain we picked for you.
+  const chainKeys = opts.chains.length ? opts.chains : [statedChain(null).key].filter(Boolean) as string[];
+  if (!chainKeys.length) return { picks: [], resolved: [], apiKey: null, badChain: null, noChain: noStatedChain("--tokens-hot") };
   const { chains: resolved, unknown } = resolveHotChains(chainKeys);
   if (unknown) return { picks: [], resolved: [], apiKey: null, badChain: unknown };
   const apiKey = opts.noEnrich ? null : (await getValidApiKey({ timeoutMs: 8_000, wallets: 1 }))?.api_key ?? null;
@@ -897,6 +901,10 @@ export async function scanHotTokens(opts: {
 export async function runTokenHotCli(args: string[]): Promise<number> {
   const opts = parseTokenHotArgs(args);
   const scan = await scanHotTokens(opts);
+  if (scan.noChain) {
+    console.error(chalk.red(`\n❌ ${scan.noChain}\n`));
+    return 2;
+  }
   if (scan.badChain) {
     console.error(chalk.red(`❌ Unknown chain "${scan.badChain}". Known: ${CHAINS.map((c) => c.key).join(", ")}`));
     return 2;

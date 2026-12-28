@@ -473,7 +473,7 @@ export async function fetchSignedPayload(
           slug: slug.trim(),
           minterAddress: walletAddress,
           contract: nftContract,
-          chain: chainKey || "ethereum",
+          chain: requireChainKey("fcfs payload", chainKey),
           quantity,
           apiKey: apiKey || null,
           timeoutMs,
@@ -498,7 +498,7 @@ export async function fetchSignedPayload(
             source: "rest",
             promise: postMintTxFallback(
               slug, walletAddress, quantity, apiKey, timeoutMs,
-              chainKey || "ethereum", nftContract, opts.accessToken,
+              requireChainKey("fcfs payload", chainKey), nftContract, opts.accessToken,
             ),
           },
         ],
@@ -521,7 +521,7 @@ export async function fetchSignedPayload(
   // and postMintRequest logs the refusal instead of collapsing it to a null.
   if (!opts.accessToken && slug && walletAddress) {
     const restPayload = await postMintTxFallback(
-      slug, walletAddress, quantity, apiKey, timeoutMs, chainKey || "ethereum", nftContract,
+      slug, walletAddress, quantity, apiKey, timeoutMs, requireChainKey("fcfs payload", chainKey), nftContract,
       null,
     );
     if (restPayload) return restPayload;
@@ -700,13 +700,25 @@ export function mintResponseToPayload(
  *  `accessToken` (the wallet JWT) is required for presale stages: the endpoint
  *  builds a per-wallet transaction, and OpenSea answers 401/422 without it.
  */
+/**
+ * The OpenSea payload surfaces are per-chain, so they must be told the chain.
+ * This used to be `chainKey || "ethereum"`: an unstated chain asked OpenSea for
+ * a signed mint on Ethereum, and a drop elsewhere came back NotEligible while the
+ * wallet was fine. Refuse instead — a wrong-chain answer looks like a real one.
+ */
+function requireChainKey(where: string, chainKey: string | undefined): string {
+  const key = (chainKey ?? "").trim().toLowerCase();
+  if (!key) throw new Error(`${where}: no chain given — pass --chain <key> or set CHAIN in .env.`);
+  return key;
+}
+
 export async function postMintTxFallback(
   slug: string,
   walletAddress: string,
   quantity: number,
   apiKey?: string | null,
   timeoutMs = 15000,
-  _chainKey = "ethereum",
+  _chainKey = "",
   nftContract = "",
   accessToken?: string | null,
 ): Promise<FcfsSignedPayload | null> {
@@ -802,7 +814,7 @@ export async function fetchSignedPayloadWithSession(
         slug: slug.trim(),
         minterAddress: walletAddress,
         contract: nftContract,
-        chain: chainKey || "ethereum",
+        chain: requireChainKey("fcfs payload", chainKey),
         quantity,
         cookie,
         apiKey: apiKey || null,

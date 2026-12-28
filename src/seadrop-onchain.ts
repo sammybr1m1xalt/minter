@@ -109,14 +109,16 @@ const RPC_URLS_BY_CHAIN: Record<string, string[]> = Object.fromEntries(
   ])
 );
 
-const DEFAULT_RPC_URLS = RPC_URLS_BY_CHAIN.ethereum;
-
-// Use .env RPC first if configured (private, faster), then fall back to public
+// Use .env RPC first if configured (private, faster), then fall back to public.
+// No chain, or a chain this table does not know, means no endpoints — an empty
+// read is honest, a read of Ethereum's endpoints while the drop is elsewhere is
+// not. The old `?? RPC_URLS_BY_CHAIN.ethereum` was exactly that mistake.
 function rpcUrlsForChain(chainKey?: string): string[] {
-  const key = (chainKey || "ethereum").trim().toLowerCase();
+  const key = (chainKey ?? "").trim().toLowerCase();
+  if (!key) return [];
   const envVar = `RPC_URL_${key.toUpperCase()}`;
   const envRpc = process.env[envVar];
-  const publics = RPC_URLS_BY_CHAIN[key] ?? DEFAULT_RPC_URLS;
+  const publics = RPC_URLS_BY_CHAIN[key] ?? [];
   if (envRpc && envRpc.trim()) {
     return [envRpc.trim(), ...publics];
   }
@@ -424,7 +426,7 @@ export async function fetchOnChainDrops(
   if (!provider) {
     // An empty result is indistinguishable from "this contract has no phases",
     // so say which one it was.
-    say(`    on-chain discovery: no provider for ${chainKey ?? "ethereum"} — skipped`, "warn");
+    say(`    on-chain discovery: no provider for ${chainKey || "(no chain given)"} — skipped`, "warn");
     return [];
   }
 

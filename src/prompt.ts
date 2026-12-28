@@ -153,10 +153,14 @@ export async function askChoice<T>(
     console.log(`    ${chalk.bold.cyan(`${i + 1})`)} ${c.label}${hint}`);
   });
 
+  // defaultIndex < 0 means "nothing is preselected": the list has no bunch of
+  // keys already pressed, and a blank line is not an answer. Used where a choice
+  // must be made by the operator — a chain, most of all.
+  const hasDefault = defaultIndex >= 0;
   for (;;) {
     const raw = await ask(
-      chalk.gray(`  › choose 1-${choices.length} [${defaultIndex + 1}]: `),
-      String(defaultIndex + 1)
+      chalk.gray(`  › choose 1-${choices.length}${hasDefault ? ` [${defaultIndex + 1}]` : ""}: `),
+      hasDefault ? String(defaultIndex + 1) : ""
     );
     const idx = parseInt(raw, 10) - 1;
     if (Number.isInteger(idx) && idx >= 0 && idx < choices.length) {

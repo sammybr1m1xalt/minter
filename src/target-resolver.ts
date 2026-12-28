@@ -53,8 +53,13 @@ const CHAIN_ALIASES: Record<string, string> = {
 };
 
 export function chainSlug(s: string | null | undefined): string {
-  if (!s) return "ethereum";
-  return CHAIN_ALIASES[s.trim().toLowerCase()] ?? s.trim().toLowerCase();
+  // Empty stays empty. This used to answer "ethereum", which turned every missing
+  // chain — an unstated --chain, a URL with no chain segment — into a silent
+  // decision to mint on Ethereum. Callers now have to say which chain they mean;
+  // see src/chain-choice.ts.
+  const raw = (s ?? "").trim().toLowerCase();
+  if (!raw) return "";
+  return CHAIN_ALIASES[raw] ?? raw;
 }
 
 /**
