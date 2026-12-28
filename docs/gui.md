@@ -355,6 +355,45 @@ the reason under it the moment you press **Run** — and if the bad field is ins
 folded **More options**, that section reopens so the reason is never hidden. **Run** is
 never a dead grey button: pressing it is always how you find out what is missing.
 
+### Every flag the CLI reads has a field
+
+The form is generated from the registry, and the registry is held to the CLI by a
+test: it parses each subcommand's own argument loop and fails if the module accepts a
+flag the form cannot express. `--reveal-scan` was the first offender found this way —
+it reads eighteen flags and the window offered four, so rarity scoring was
+terminal-only. It and the rest are now fields:
+
+| Action | Flags that were CLI-only, now in the form |
+|---|---|
+| `--reveal-scan` | `--rarity`, `--ids`, `--limit`, `--concurrency`, `--pick`, `--listings`, `--verify-ipfs`, `--opensea`, `--no-deep`, `--blocks`, `--slug`, `--gateway`, `--ipfs`, `--rpc` |
+| `--snipe` | the same scan set, plus `--token-id`, `--count`, `--wallets`, `--rbf`, `--yes` |
+| `--mints` | `--abi-contract`, `--abi-from-site`, `--site-auth`, `--site-browser`, `--at-grace`, `--open-timeout`, `--watch-timeout` |
+| `--hot` | `--chains`, `--top`, `--wallets`, `--rbf`, `--rpc` |
+| `--token-buy` | `--max-price`, `--max-price-impact`, `--min-profit-usd`, `--min-roi`, `--target-roi`, `--min-liquidity-usd`, `--min-volume-usd`, `--max-candle-drop`, `--require-verified`, `--allow-loss`, `--auto-sell`, `--wallets`, `--rbf`, `--rpc` |
+| `--volume-sweep` | `--tokens`, `--chains`, `--window`, `--all-windows`, `--min-volume-usd`, `--native-usd`, `--min-volume-mcap-pct`, `--max-liquidity-mcap-pct`, `--source`, `--rpc` |
+| `--lp-inspect` | `--position-usd`, `--price-move`, `--scan-blocks`, `--rpc` |
+| `--lp-create` / `--lp-supply` | `--amount1`, `--pair-token`, `--price`, `--fee`, `--tick-spacing`, `--tick-lower`, `--tick-upper`, `--pool`, `--pool-id`, `--hooks`, `--allow-hooks`, `--slippage-bps`, `--deadline-sec`, `--dex`, `--npm`, `--router`, `--factory`, `--quote-from`, `--fund-from-gas`, `--fund-native`, `--gas-reserve`, `--scan-blocks`, `--allow-quote-disagreement`, `--allow-target-pool-buy`, `--wallets`, `--rbf`, `--rpc` |
+| `--selectors`, `--site-plan`, `--scan`, `--auth-scan`, `--tokens-hot`, `--confirm` | `--abi-contract`, `--max-price`, `--dry-run`, `--wallets`, `--yes`, `--timeout`, `--no-bundles`, `--json`, `--chains`, `--max-price-impact`, `--no-enrich`, `--top`, `--rbf`, `--all`, `--log`, `--budget`, `--rpc` |
+
+The knobs that only mean something inside a rarity run (`--limit`, `--concurrency`,
+`--pick`, `--listings`, `--verify-ipfs`) appear once **Score rarity** is on, so an
+off switch does not leave five dead rows behind.
+
+![Reveal scan with rarity scoring](img/gui-reveal.png)
+
+The exception list is short and every entry is a reason: `--help` (the CLI prints its
+own usage), the alternate spellings that duplicate a field already there (`--amount`
+for `--quantity`, `--targets` for `--target`, `--read-only` for `--no-buy`,
+`--max-liq-mcap` for `--max-liquidity-mcap-pct`, `--file` for `--log`), and
+`--etherscan-key`, which is a key: it belongs in the environment, not in argv, where
+`ps` would show it.
+
+Holding the form to the CLI also turned up a classification bug rather than a missing
+field: **`--snipe` buys** — `executeBatchListingBuy` is reached from both its batch and
+its `--token-id` form — but it was registered as a read-only action, so the window
+never held the press, never passed the wallet passphrase, and never offered `--yes`.
+It is now marked `canSend` and `needsWalletPass` like `--hot --target` before it.
+
 ### A chain is never assumed
 
 The **Chain** field starts on `choose a chain…` and the form will not run until one

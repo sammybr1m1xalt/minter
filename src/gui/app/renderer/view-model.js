@@ -57,9 +57,31 @@
 
   const SECTION_ORDER = ["Details", "Limits", "Timing", "Advanced"];
 
-  const LIMIT_KEYS = ["maxPrice", "maxTotal", "quantity", "wallets", "select", "count", "minOut", "slippage", "amount", "amount0", "amount1", "initialPrice", "top", "minVolumeUsd", "positionUsd", "priceMove"];
-  const TIMING_KEYS = ["at", "whenOpen", "watchPhase", "window", "blocks", "fromBlock", "toBlock", "last", "newOnly"];
-  const ADVANCED_KEYS = ["argsJson", "proof", "signature", "abiFile", "abiUrl", "allowGated", "yes", "rbf", "debug", "rpc", "noProbe", "dryRun", "noBuy", "allowHooks", "poolType", "fromSite", "sub"];
+  const LIMIT_KEYS = [
+    // A ceiling, a size or a sample count: the numbers a run is bounded by.
+    "maxPrice", "maxTotal", "quantity", "wallets", "select", "count", "minOut", "slippage", "slippageBps",
+    "amount", "amount0", "amount1", "initialPrice", "top", "limit", "minVolumeUsd", "positionUsd", "priceMove",
+    "minProfitUsd", "minRoi", "targetRoi", "minLiquidityUsd", "maxPriceImpact", "maxCandleDrop",
+    "minVolumeMcapPct", "maxLiqMcap", "nativeUsd", "deadlineSec", "budget", "gasReserve",
+  ];
+  const TIMING_KEYS = [
+    // When a run may act, and how long it waits before giving up.
+    "at", "atGrace", "whenOpen", "openTimeout", "watchPhase", "watchTimeout", "window", "blocks",
+    "fromBlock", "toBlock", "last", "newOnly",
+  ];
+  const ADVANCED_KEYS = [
+    // The rare overrides: things almost nobody sets, folded under "More options".
+    "argsJson", "proof", "signature", "abiFile", "abiUrl", "abiContract", "allowGated", "yes", "rbf",
+    "debug", "rpc", "noProbe", "dryRun", "noBuy", "allowHooks", "poolType", "fromSite", "sub",
+    // reading a collection: reveal scan and rarity
+    "rarity", "ids", "concurrency", "pick", "listings", "verifyIpfs", "opensea", "noDeep", "slug",
+    "gateway", "ipfs", "tokenId", "noEnrich", "noBundles", "timeout", "json", "siteAuth", "siteBrowser",
+    // token and pool knobs
+    "allowLoss", "autoSell", "requireVerified", "fee", "tickSpacing", "tickLower", "tickUpper", "pool",
+    "poolId", "hooks", "dex", "router", "factory", "quoteFrom", "price", "pairToken", "scanBlocks",
+    "fundFromGas", "fundNative", "allowQuoteDisagreement", "allowTargetPoolBuy", "supply", "source",
+    "allWindows", "tokens", "chains", "logFile", "all",
+  ];
 
   function sectionFor(field) {
     const key = field.key;
