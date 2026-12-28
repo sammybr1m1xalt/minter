@@ -99,7 +99,9 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   npm start -- --volume-sweep [--chain ethereum]   rank high-volume ERC-20s with thin liquidity vs mcap
   npm start -- --classify <ca> --chain <key>        report ERC-20/BEP-20 vs NFT ERC tags and routing
   npm start -- --mints <contract>   report all mint selectors; target several serially (--quantity, --at, --when-open, --watch-phase; gated selectors schedule inline)\n  npm start -- --snipe [target]      rarity + listing prices, then ask which to buy\n  npm start -- --drop-uri [--blocks n]  read SeaDrop DropURIUpdated event history\n  npm start -- --logger [file]      read a run log as a digest (newest, or - for stdin)
-  npm start -- --gui                 local GUI: every command as a form, streamed output (--port, --no-open)
+  npm start -- --gui                 the desktop window: every action as a form, streamed output
+                                     (falls back to --menu when there is no window to open)
+  npm start -- --menu                the same actions as a numbered shell menu; no display needed
   npm start -- --auth-scan <url>     can a headless run finish on this site? (third-party auth gates)
   npm start -- --confirm <tx…>      ask the chain whether a transaction landed
   npm start -- --confirm --last     … using the newest run log's transactions\n  npm start -- wallet <cmd>        status | encrypt | decrypt the wallet file
@@ -329,9 +331,42 @@ async function main(): Promise<void> {
   recordInvocationStart(args);
   process.on("exit", (code) => recordInvocationEnd(code));
 
-  // `--gui` opens the shell action menu. Opt-in only, and it dispatches nothing
-  // else, so every CLI path below is untouched.
-  if (args.includes("--gui")) {
+  // `--gui` opens the desktop window; `--menu` is the shell menu that does the
+  // same thing without a display. Opt-in only, and they dispatch nothing else,
+  // so every CLI path below is untouched.
+  const wantsMenu = args.includes("--menu");
+  if (args.includes("--gui") && !wantsMenu) {
+    const { planWindowLaunch, launchInputs } = await import("./gui/launch");
+    const plan = planWindowLaunch(launchInputs());
+    if (plan.kind === "window") {
+      const { spawn } = await import("node:child_process");
+      console.log(chalk.gray("  opening the minter window…"));
+      // The window owns the terminal until it closes; its exit code is ours.
+      const code = await new Promise<number>((resolve) => {
+        const child = spawn(plan.binary, plan.args, { stdio: "inherit" });
+        child.on("error", (e: Error) => {
+          console.error(chalk.red(`\n❌ the window failed to start: ${e.message}\n`));
+          resolve(1);
+        });
+        child.on("exit", (c) => resolve(c ?? 0));
+      });
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
+      closePrompts();
+      process.exit(code);
+    }
+    // No window on this machine: say why, then give them the menu instead of a
+    // dead end. Both faces read the same registry, so nothing is lost.
+    console.log("");
+    console.log(chalk.yellow(`  ${plan.reason}`));
+    console.log(chalk.gray(`  → ${plan.hint}`));
+    console.log(chalk.gray("  falling back to the shell menu (--menu)\n"));
+  }
+
+  if (args.includes("--gui") || wantsMenu) {
     try {
       const { runGuiTui } = await import("./gui/tui");
       const code = await runGuiTui();
@@ -351,6 +386,11 @@ async function main(): Promise<void> {
   if (isWalletFileCommand(args[0])) {
     try {
       const code = await runWalletCli(args.slice(1));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -367,6 +407,11 @@ async function main(): Promise<void> {
   if (args.includes("--confirm")) {
     try {
       const code = await runConfirmCli(args.filter((a) => a !== "--confirm"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -389,6 +434,11 @@ async function main(): Promise<void> {
   if (args.includes("--logger")) {
     try {
       const code = await runLoggerCli(args.filter((a) => a !== "--logger"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -404,6 +454,11 @@ async function main(): Promise<void> {
     try {
       const { runAuthScanCli } = await import("./auth-scan");
       const code = await runAuthScanCli(args.filter((a) => a !== "--auth-scan"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -417,6 +472,11 @@ async function main(): Promise<void> {
   if (args.includes("--scan")) {
     try {
       const code = await runScanCli(args.filter((a) => a !== "--scan"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -433,6 +493,11 @@ async function main(): Promise<void> {
       const code = await runSelectorCli(
         args.filter((a) => a !== "--selectors" && a !== "--all-selectors")
       );
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -447,6 +512,11 @@ async function main(): Promise<void> {
     try {
       const { runSitePlanCli } = await import("./site-plan");
       const code = await runSitePlanCli(args.filter((a) => a !== "--site-plan"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -461,6 +531,11 @@ async function main(): Promise<void> {
   if (args.includes("--hot")) {
     try {
       const code = await runHotCli(args.filter((a) => a !== "--hot"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -474,6 +549,11 @@ async function main(): Promise<void> {
   if (args.includes("--tokens-hot")) {
     try {
       const code = await runTokenHotCli(args.filter((a) => a !== "--tokens-hot"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -485,6 +565,11 @@ async function main(): Promise<void> {
   if (args.includes("--token-buy")) {
     try {
       const code = await runTokenBuyCli(args.filter((a) => a !== "--token-buy"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -498,6 +583,11 @@ async function main(): Promise<void> {
   if (args.includes("--lp-inspect")) {
     try {
       const code = await runLpInspectCli(args.filter((a) => a !== "--lp-inspect"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -511,6 +601,11 @@ async function main(): Promise<void> {
   if (args.includes("--classify")) {
     try {
       const code = await runClassifyCli(args.filter((a) => a !== "--classify"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -524,6 +619,11 @@ async function main(): Promise<void> {
   if (args.includes("--tokens-ape")) {
     try {
       const code = await runTokenApeCli(args.filter((a) => a !== "--tokens-ape"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -537,6 +637,11 @@ async function main(): Promise<void> {
   if (args.includes("--volume-sweep")) {
     try {
       const code = await runVolumeSweepCli(args.filter((a) => a !== "--volume-sweep"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -550,6 +655,11 @@ async function main(): Promise<void> {
   if (args.includes("--lp-supply")) {
     try {
       const code = await runLpCreateCli(["--supply", ...args.filter((a) => a !== "--lp-supply")]);
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -563,6 +673,11 @@ async function main(): Promise<void> {
   if (args.includes("--lp-create")) {
     try {
       const code = await runLpCreateCli(args.filter((a) => a !== "--lp-create"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -577,6 +692,11 @@ async function main(): Promise<void> {
   if (args.includes("--mints")) {
     try {
       const code = await runMintsCli(args.filter((a) => a !== "--mints"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -590,6 +710,11 @@ async function main(): Promise<void> {
   if (args.includes("--drop-uri")) {
     try {
       const code = await runDropUriCli(args.filter((a) => a !== "--drop-uri"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -604,6 +729,11 @@ async function main(): Promise<void> {
   if (args.includes("--snipe") || args.includes("--buy")) {
     try {
       const code = await runSnipeCli(args.filter((a) => a !== "--snipe"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -617,6 +747,11 @@ async function main(): Promise<void> {
   if (args.includes("--reveal-scan")) {
     try {
       const code = await runRevealScanCli(args.filter((a) => a !== "--reveal-scan"));
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {
@@ -632,6 +767,11 @@ async function main(): Promise<void> {
   if (args.includes("--doctor")) {
     try {
       const code = await runDoctor();
+      if (code !== 0) {
+        console.log(
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+        );
+      }
       closePrompts();
       process.exit(code);
     } catch (e: any) {

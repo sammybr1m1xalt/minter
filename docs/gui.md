@@ -7,7 +7,7 @@ on the left, the form in the middle, a live console on the right.
 
 ```bash
 npm run setup:window     # dependencies, Electron, and what the window still needs
-npm run app
+npm start -- --gui       # open the window (same thing as `npm run app`)
 ```
 
 ## What you need installed
@@ -47,7 +47,8 @@ What it does on its own, and what it will not:
   side effect of installing npm ones.
 - `npm run app` runs it first (`--window --auto`), so a first-time runner can go
   straight to `npm run app` and be told what is missing instead of meeting
-  `libgtk-3.so.0: cannot open shared object file`.
+  `libgtk-3.so.0: cannot open shared object file`. `npm start -- --gui` does not
+  install anything: it reports what is missing and opens the menu instead.
 
 On macOS and Windows there are no system libraries to chase; the table's Linux rows
 simply do not apply.
@@ -134,13 +135,22 @@ SHOT_SCENARIO=run SHOT_OUT=docs/img/gui-run.png npm run gui:shot:headless
 `npm run gui:shot` captures the window to `shot.png` — useful on a headless box
 (`xvfb-run -a npm run gui:shot`) where "it compiles" is not the same as "it renders".
 
-## When there is no window: `--gui`
+`--gui` is the window from the CLI. It decides at run time whether this machine can
+open one, and falls back to the shell menu (below) rather than dead-ending:
+
+| What is missing | What `--gui` says | Fix |
+|---|---|---|
+| Electron | "Electron is not installed, so there is no window to open." | `npm run setup:window` |
+| the compiled window | "The window has not been built yet." | `npm run build:app` |
+| a display (Linux) | "No display in this session…" | `ssh -X`, or `xvfb-run -a npm start -- --gui` |
+
+## When there is no window: `--menu`
 
 Over SSH, in a container, or on a machine without a display, the same registry drives a
 shell menu:
 
 ```bash
-npm start -- --gui
+npm start -- --menu
 ```
 
 ```

@@ -336,7 +336,7 @@ function stepDisplay() {
   }
   warn("no DISPLAY — the window cannot open in this session (headless box, SSH, container)");
   hint("over SSH: ssh -X, or `xvfb-run -a npm run app`");
-  hint("no window needed? `npm start -- --gui` gives the same actions as a menu");
+  hint("no display? `npm start -- --menu` gives the same actions as a shell menu");
   return true; // a warning, not a blocker: the CLI still works
 }
 

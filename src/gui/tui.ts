@@ -1,4 +1,4 @@
-// ── The shell GUI (`--gui`) ──────────────────────────────────────────────────
+// ── The shell menu (`--menu`, and where `--gui` lands with no window) ─────────────────────────────────────────────────────────
 //
 // A driver over the CLI, in the same voice as the wizard: numbered menus, one
 // question per field, no raw-mode key handling. Every action maps to argv for an
@@ -292,7 +292,8 @@ export interface TuiOptions {
 }
 
 /**
- * `--gui`: the action menu, in a loop, until the operator quits.
+ * `--menu`: the action menu, in a loop, until the operator quits. Also what
+ * `--gui` falls back to when this machine cannot open a window.
  *
  * Refuses to run without a terminal rather than half-working: every screen is a
  * question, and a question with no one to answer it is a hang.
@@ -303,8 +304,9 @@ export async function runGuiTui(opts: TuiOptions = {}): Promise<number> {
   if (!io.isTty()) {
     io.say(
       chalk.red(
-        "❌ --gui needs an interactive terminal: every screen here is a question.\n" +
-          "   Use the CLI flags directly when scripting, or run --gui from a real shell."
+        "❌ the shell menu needs an interactive terminal: every screen here is a question.\n" +
+          "   Use the CLI flags directly when scripting, run --menu from a real shell,\n" +
+          "   or run --gui if you wanted the window."
       )
     );
     return 2;

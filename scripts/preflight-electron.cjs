@@ -26,7 +26,7 @@ if (!installed) {
   console.log("      npm install             # …or install devDependencies yourself");
   console.log("");
   console.log("  The CLI does not need it — `npm run build` and `npm start` work as they are.");
-  console.log("  Over SSH or without a display, `npm start -- --gui` gives the same actions as a menu.");
+  console.log("  Without a window, `npm start -- --menu` gives the same actions as a shell menu.");
   console.log("");
   if (!soft) process.exit(1);
 }
