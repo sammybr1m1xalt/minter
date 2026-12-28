@@ -18,6 +18,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { encryptWalletPayload } from "../src/wallet-file";
 import {
   loadEnvKeys,
+  promptKeys,
   promptWalletPassphrase,
   refuseLockedWallet,
   walletFileLocked,
@@ -204,5 +205,63 @@ describe("the window hears about the gate", () => {
     driver._holdPassphraseForTest("s3cret");
     const after = driver.start("hot", { chain: "ink-sepolia", target: "1" });
     expect(after.warnings.join(" ")).not.toMatch(/reading first/);
+  });
+});
+
+describe("a locked wallet is the gate even when the loader throws", () => {
+  // The gap this pins: the wizard, `--scatter` and the FCFS branch pasted keys
+  // through promptKeys, which *threw* when the file was encrypted and there was no
+  // terminal. The refusal was right and the code was 1, so the window showed
+  // "refused" and never offered the passphrase — the one place it was needed.
+  it("marks the gate when the key loader throws on a locked file", async () => {
+    process.env.WALLETS_FILE = lockedFile;
+    resetWalletGate();
+    let caught: Error | null = null;
+    try {
+      await promptKeys({ info() {}, field() {}, warn() {} } as any, null);
+    } catch (e: any) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught!.message).toMatch(/is encrypted and no passphrase is available/);
+    // The latch is what turns an ordinary throw into "ask for the passphrase".
+    expect(walletWasLocked()).toBe(true);
+    expect(walletStopCode(1)).toBe(WALLET_LOCKED_EXIT);
+  });
+
+  it("does not mark the gate when there is simply no wallet file — that is a different fix", async () => {
+    process.env.WALLETS_FILE = path.join(dir, "not-there.json");
+    delete process.env.PRIVATE_KEY;
+    delete process.env.PRIVATE_KEYS;
+    resetWalletGate();
+    let caught: Error | null = null;
+    try {
+      await promptKeys({ info() {}, field() {}, warn() {} } as any, null);
+    } catch (e: any) {
+      caught = e;
+    }
+    expect(caught!.message).toMatch(/Set PRIVATE_KEY/);
+    expect(walletWasLocked()).toBe(false);
+    expect(walletStopCode(1)).toBe(1);
+  });
+});
+
+describe("the CLI's refusal exits ask the gate for the code", () => {
+  // Pinned as source because the arms live in index.ts, whose import runs main().
+  // The rule: no arm may hard-code `process.exit(1)` for a refusal, because the
+  // same throw can be the locked wallet — and then the window must be told so.
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "index.ts"), "utf8");
+  const arms = src.split("\n").filter((l, i, all) => {
+    if (!/process\.exit\(1\);/.test(l)) return false;
+    const ctx = all.slice(Math.max(0, i - 3), i).join("\n");
+    return /failed: \$\{e\?\.message \?\? e\}|dumpError/.test(ctx);
+  });
+
+  it("has no action arm that hard-codes exit 1 after a throw", () => {
+    expect(arms).toEqual([]);
+  });
+
+  it("routes the flagged-action refusals through walletStopCode", () => {
+    expect(src).toMatch(/process\.exit\(walletStopCode\(1\)\);/);
   });
 });

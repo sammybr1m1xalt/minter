@@ -402,6 +402,22 @@ What that looks like in the window:
 3. type the passphrase; the popover closes and the cursor goes to the bar. Nothing
    starts on its own — sending is still a held press.
 
+Every refusal that happens **at the wallet** carries that code — not just the ones the
+loaders report — because the window has no other way to know that this particular
+failure is the one with a fix it can offer. A run that stops for an unrelated reason
+(a target that is not a Scatter slug, no metadata to score, a flag it cannot pair) keeps
+its own code and gets no passphrase panel, since unlocking would not have helped.
+
+### Why the terminal asks first and the window asks after
+
+The TUI can: it owns a terminal, so a hidden prompt can be read and the keys are in hand
+before anything is planned. The window cannot — so it asks at the two moments where the
+answer is actually needed: **when you volunteer it** (click the wallet readout, checked
+against the file immediately) and **when a run stops for it** (exit 3, popover opens by
+itself, focus in the field). It deliberately does not ask before the press: most runs
+never reach a transaction, and a passphrase demanded up front for a report-only action is
+a question with no consequence.
+
 The strip says it before you press, too: with no passphrase held, a spend-capable action
 reads *"can spend, wallet locked — the run does its reading first, then asks for the key"*,
 and the warnings under the form repeat it. The registry marks every action that can reach

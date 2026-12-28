@@ -2398,13 +2398,7 @@ export async function promptKeys(log: RunLogger, spec?: string | null): Promise<
   // keys.length stays 0, and `continue` re-asks — a silent hang that looks like
   // the tool is thinking. Fail with the fix instead.
   if (!promptsAvailable() && envKeys.length === 0) {
-    throw new Error(
-      walletFileLocked()
-        ? `No wallet keys available: ${walletFilePath()} is encrypted and no passphrase is available. ` +
-            "Set WALLETS_PASSPHRASE (or unlock the wallet in the window) and run again."
-        : "No wallet keys available. Set PRIVATE_KEY (or PRIVATE_KEYS) or WALLETS_FILE, " +
-            "or run interactively so keys can be pasted."
-    );
+    throw noKeysError();
   }
 
   for (;;) {
@@ -2414,12 +2408,7 @@ export async function promptKeys(log: RunLogger, spec?: string | null): Promise<
         console.log(chalk.red("  ✗ Need at least one key."));
         // A blank line on a non-TTY means EOF, not a user choosing to stop.
         // Re-asking here is the hang described above.
-        if (!promptsAvailable()) {
-          throw new Error(
-            "No wallet keys available. Set PRIVATE_KEY (or PRIVATE_KEYS) or WALLETS_FILE, " +
-              "or run interactively so keys can be pasted."
-          );
-        }
+        if (!promptsAvailable()) throw noKeysError();
         continue;
       }
       break;
@@ -2557,6 +2546,29 @@ export function refuseLockedWallet(): null {
     )
   );
   return null;
+}
+
+/**
+ * The error for "there are no keys and no terminal to paste them on".
+ *
+ * Thrown by the wizard, `--scatter` and the FCFS branch, and it carries the gate
+ * latch: the window decides whether to offer the passphrase from the child's exit
+ * code, so a locked wallet that only threw looked like an ordinary failure — the
+ * run stopped, and the window said "refused" instead of asking for the key. Same
+ * mistake as asking a closed stdin, in a different place.
+ */
+export function noKeysError(context?: string): Error {
+  if (walletFileLocked()) {
+    markWalletLocked();
+    return new Error(
+      `No wallet keys available: ${walletFilePath()} is encrypted and no passphrase is available. ` +
+        `Set WALLETS_PASSPHRASE (or unlock the wallet in the window) and run again.${context ? ` ${context}` : ""}`
+    );
+  }
+  return new Error(
+    "No wallet keys available. Set PRIVATE_KEY (or PRIVATE_KEYS) or WALLETS_FILE, " +
+      `or run interactively so keys can be pasted.${context ? ` ${context}` : ""}`
+  );
 }
 
 export function loadEnvKeys(): LoadedWallet[] {

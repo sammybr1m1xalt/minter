@@ -47,6 +47,7 @@ import { recordInvocationEnd, recordInvocationStart } from "./invocation-log";
 import { enableSwallowLogging, formatSwallowed } from "./swallow";
 import { runDoctor } from "./doctor";
 import { runUpdateCli } from "./update-cli";
+import { walletStopCode } from "./wallet-gate";
 import { runRevealScanCli } from "./reveal-scan-cli";
 import { runSnipeCli } from "./snipe-cli";
 import { runScanCli } from "./scan-cli";
@@ -349,7 +350,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ update failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -429,7 +431,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ gui failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -469,7 +472,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ wallets failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -487,7 +491,8 @@ async function main(): Promise<void> {
       // throw was an unhandled rejection with a raw stack.
       console.error(chalk.red(`\n❌ confirm failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -515,7 +520,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ logger failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -530,7 +536,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ auth-scan failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -543,7 +550,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ scan failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -559,7 +567,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ selectors failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -573,7 +582,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ site-plan failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -587,7 +597,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ hot failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -600,7 +611,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ tokens-hot failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
   if (args.includes("--token-buy")) {
@@ -611,7 +623,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ token-buy failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -624,7 +637,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ lp-inspect failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -637,7 +651,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ classify failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -650,7 +665,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ tokens-ape failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -663,7 +679,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ volume-sweep failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -676,7 +693,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ lp-supply failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -689,7 +707,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ lp-create failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -703,7 +722,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ mints failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -716,7 +736,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ drop-uri failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -730,7 +751,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ snipe failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -743,7 +765,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ reveal-scan failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -758,7 +781,8 @@ async function main(): Promise<void> {
     } catch (e: any) {
       console.error(chalk.red(`\n❌ doctor failed: ${e?.message ?? e}\n`));
       closePrompts();
-      process.exit(1);
+      // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -767,7 +791,7 @@ async function main(): Promise<void> {
     flags = parseFlags(args);
   } catch (e: any) {
     console.error(chalk.red(`\n❌ ${e.message}\n`));
-    process.exit(1);
+    process.exit(walletStopCode(1));
   }
 
   const err = validateFlags(flags);
@@ -828,7 +852,7 @@ async function main(): Promise<void> {
       log.end();
       closePrompts();
       console.error(chalk.red(`\n❌ ${e.message}\n`));
-      process.exit(1);
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -859,7 +883,7 @@ async function main(): Promise<void> {
       log.end();
       closePrompts();
       console.error(chalk.red(`\n❌ ${e.message}\n`));
-      process.exit(1);
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -882,7 +906,7 @@ async function main(): Promise<void> {
       log.end();
       closePrompts();
       console.error(chalk.red(`\n❌ ${e.message}\n`));
-      process.exit(1);
+      process.exit(walletStopCode(1));
     }
   }
 
@@ -924,7 +948,10 @@ async function main(): Promise<void> {
     log.end();
     closePrompts();
     console.error(chalk.red(`\n❌ ${e.message}\n`));
-    process.exit(1);
+    // A throw is still allowed to be the wallet gate: the key loaders mark the
+    // latch when the file is encrypted and this process holds no passphrase, so
+    // the window offers the passphrase rather than reporting a bare failure.
+    process.exit(walletStopCode(1));
   }
 }
 

@@ -41,7 +41,7 @@ import { resolveContractToSlug } from "./slug-resolver";
 import { parseTarget, resolveTarget } from "./target-resolver";
 import { parsePriceSpec } from "./price-protection";
 import { parseWhen } from "./schedule";
-import { loadEnvKeys, selectFromLoaded, promptKeys, walletFileLocked, walletFilePath } from "./wizard";
+import { loadEnvKeys, selectFromLoaded, promptKeys, noKeysError } from "./wizard";
 import {
   promptGasGwei,
   promptTiming,
@@ -1230,13 +1230,7 @@ export async function runFcfsBranchCli(
   } else {
     // Pasting keys needs a terminal. Without one this loop asked, got an empty
     // answer off a closed stdin and died mid-sentence; say what is missing instead.
-    if (!promptsAvailable()) {
-      throw new Error(
-        walletFileLocked()
-          ? `${walletFilePath()} is encrypted and no passphrase is available — set WALLETS_PASSPHRASE (or unlock the wallet in the window) and run again. Nothing was sent.`
-          : "No wallet keys available and no terminal to paste them on: set PRIVATE_KEY/PRIVATE_KEYS, or WALLETS_FILE with WALLETS_PASSPHRASE. Nothing was sent."
-      );
-    }
+    if (!promptsAvailable()) throw noKeysError("Nothing was sent.");
     console.log(chalk.bold.white("\nPrivate keys"));
     console.log(chalk.gray("  Paste one key per line — typing is hidden. Blank line when done."));
     log.info("FCFS CLI: prompting for wallet keys");
