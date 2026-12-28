@@ -38,10 +38,15 @@ describe("window doctor", () => {
 });
 
 describe("app assets", () => {
-  it("points the window at the renderer sources", () => {
-    // main.ts lives in dist/gui/app at runtime; from src/ the same relative walk
-    // lands on the repo root.
-    expect(path.resolve(RENDERER_DIR)).toBe(path.join(repo, "src", "gui", "app", "renderer"));
+  it("points the window at a renderer that exists", () => {
+    // Either the copy `build:app` puts next to main.js (what a packaged app has)
+    // or the sources (a checkout that has not built the window yet).
+    const candidates = [
+      path.join(repo, "dist", "gui", "app", "renderer"),
+      path.join(repo, "src", "gui", "app", "renderer"),
+    ];
+    expect(candidates).toContain(path.resolve(RENDERER_DIR));
+    expect(fs.existsSync(path.join(RENDERER_DIR, "index.html"))).toBe(true);
     for (const file of ["index.html", "app.css", "app.js", "view-model.js"]) {
       expect(fs.existsSync(path.join(RENDERER_DIR, file)), `${file} is missing`).toBe(true);
     }
@@ -77,7 +82,11 @@ describe("ipc contract", () => {
     const preload = read("src/gui/app/preload.ts");
     const main = read("src/gui/app/main.ts");
     const invoked = new Set([...preload.matchAll(/ipcRenderer\.invoke\("([^"]+)"/g)].map((m) => m[1]));
-    const handled = new Set([...main.matchAll(/ipcMain\.handle\("([^"]+)"/g)].map((m) => m[1]));
+    // main.ts registers through a local `ipcHandle` wrapper (it checks the frame
+    // before running anything), so both shapes count as a registration.
+    const handled = new Set(
+      [...main.matchAll(/(?:ipcMain\.handle|ipcHandle)\("([^"]+)"/g)].map((m) => m[1])
+    );
     // A typo on either side is a dead button with no build error, which is the
     // worst kind of bug in a UI whose whole job is to run commands.
     expect([...invoked].sort()).toEqual([...handled].sort());

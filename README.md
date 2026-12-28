@@ -64,6 +64,12 @@ npm start -- --help     # the CLI
 npm start -- --gui      # the window (npm run setup:window first)
 ```
 
+Want the window as one self-contained executable instead of `npm` + Electron?
+`npm run package:linux` (or `package:mac` / `package:win`) writes
+`release/minter-<platform>-<arch>/minter` — node, Chromium and the CLI included, no
+Node install needed on the target machine. See
+[building a single binary](docs/gui.md#building-a-single-binary).
+
 <details>
 <summary>Install errors</summary>
 
@@ -75,11 +81,14 @@ Install [Node.js 18+](https://nodejs.org) and [Git](https://git-scm.com/download
 then reopen your terminal.
 
 **The window will not open**
-Run `npm run window:doctor` first: it opens a plain window with no minter code in it,
-so you learn whether the machine can show a window at all. Then
+Run `npm run window:selftest` — it boots the real app, waits, and prints either
+`window is up` or the exact link that broke, then exits 0 or 1. `npm run window:doctor`
+is the other half: a plain window with no minter code in it, which tells you whether
+the machine can show a window at all. For the full picture run
 `MINTER_GUI_DEBUG=1 npm run app` — since v1.2.1 the window reports load failures,
 dead renderers and a second instance holding the lock instead of staying silent.
-See [if the window does not appear](docs/gui.md#if-the-window-does-not-appear).
+See [if the window does not appear](docs/gui.md#if-the-window-does-not-appear), and
+[the audit of the window's code](docs/gui-audit.md).
 
 **`libgtk-3.so.0: cannot open shared object file`**
 Electron needs GTK/NSS libraries that a bare Linux desktop image often lacks.

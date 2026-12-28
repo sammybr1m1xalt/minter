@@ -28,8 +28,15 @@ session, not the app.
 Then get the app's own words:
 
 ```bash
+npm run window:selftest             # boot the real app, print ✓ or the reason, exit 0/1
 MINTER_GUI_DEBUG=1 npm run app      # paths, renderer console, devtools
 ```
+
+`window:selftest` is the fast one: it starts `dist/gui/app/main.js` exactly as the
+app does, waits up to eight seconds, and then either says `window is up` or names
+the link that broke — `ready-to-show` never fired, `did-fail-load` with the
+failing URL, the preload's error, or the process exiting first. Its exit code is
+0 or 1, so it also works in a script.
 
 Since v1.2.1 the window never fails silently: a failure to load, a dead renderer,
 a preload that throws, an unhandled rejection in the boot path and a second
@@ -101,6 +108,62 @@ argv with the same `buildArgv` the tests already pin and spawns the same
 - `unknown ≠ zero`: an unreadable price, balance or gas estimate is still a refusal.
 - The third-party auth-gate scan still runs first on `--mints`.
 - A blank required field is refused before a child process exists.
+
+## Building a single binary
+
+The window is normally started as *two* processes: `npm run app` builds, then
+spawns `electron dist/gui/app/main.js`. Packaging collapses that into one
+executable:
+
+```bash
+npm run package:linux     # or package:mac / package:win / package:current
+```
+
+That runs `build` + `build:app` and then
+[`@electron/packager`](https://github.com/electron/packager), producing a
+self-contained folder:
+
+```
+release/minter-linux-x64/
+  minter          # the app:  ./minter --gui
+  minter-cli      # the CLI:  ./minter-cli mint --chain base …
+  resources/app/  # dist/ + the runtime node_modules only
+```
+
+What packaging actually buys you:
+
+| | `npm run app` | packaged `./minter --gui` |
+|---|---|---|
+| processes to reach the window | shell → npm → node → Electron → window | `./minter` → window |
+| needs Node installed | yes | no — node and Chromium are inside |
+| needs `npm install` / `dist/` | yes | no |
+| cold start | ~1–2 s | ~1 s |
+
+What it does not buy you: Electron still initialises Chromium, so the window
+takes about a second no matter how it is started. Packaging deletes the
+`CLI → spawn electron` hop and the double boot, not the engine. If a
+sub-second start is the goal, the honest options are to leave the app running
+(the window is cheap once it exists) or to skip Electron entirely — see the note at
+the end of this section.
+
+Two entry points are written into the folder on purpose:
+
+- `minter` is the app. It needs a display, for *every* invocation, including
+  `--help`, because it is an Electron binary.
+- `minter-cli` runs the same binary in node mode (`ELECTRON_RUN_AS_NODE=1`) with
+  the bundled CLI, so a machine with the app installed gets the command line
+  without installing Node. It still needs the Electron runtime's shared libraries
+  (GTK and friends) present — on a bare server use `npx minter` under Node
+  instead.
+
+`release/` is gitignored; it is a build artifact, roughly 330 MB (Chromium is
+most of it). `MINTER_PACKAGE_PLATFORM` / `MINTER_PACKAGE_ARCH` override the
+target, and the first run for a platform downloads that platform's Electron.
+
+If you are on a desktop that already has Chrome and you want a window with no
+Electron in the loop at all, `google-chrome --app=file://…/src/gui/app/renderer/index.html`
+draws the same HTML — but that path has no `minter` bridge behind it, so it is a
+preview of the UI, not the product.
 
 ## What is on screen
 

@@ -35,6 +35,11 @@
 
   let timer = null;
 
+  // A long mint can print tens of thousands of lines. The main process already
+  // keeps a bounded buffer; the window must too, or the DOM (one element per
+  // line) becomes the thing that makes the app feel slow.
+  const MAX_LINES = 6000;
+
   // ── helpers ────────────────────────────────────────────────────────────────
 
   function el(tag, cls, text) {
@@ -784,6 +789,11 @@
     api.onLine(({ stream, line }) => {
       state.lines.push({ stream, line });
       appendLine(stream, line);
+      if (state.lines.length > MAX_LINES) {
+        state.lines.splice(0, state.lines.length - MAX_LINES);
+        const out = $("out");
+        while (out.childElementCount > MAX_LINES) out.removeChild(out.firstElementChild);
+      }
       $("stat-lines").textContent = `${state.lines.length} lines`;
     });
     api.onEnd(({ exitCode }) => finishRun(exitCode));
@@ -830,5 +840,18 @@
     if (state.wallet.wallet && state.wallet.wallet.note) $("wallet-note").textContent = state.wallet.wallet.note;
   }
 
-  boot();
+  // If the bridge itself is broken (a preload that did not load, an IPC handler
+  // that threw) the window would otherwise render its empty state forever with no
+  // hint that anything is wrong — the same silent failure the main process now
+  // refuses to have.
+  boot().catch((err) => {
+    const host = $("empty-examples");
+    if (host) {
+      host.textContent = "";
+      host.appendChild(el("p", "dim", "This window could not talk to minter."));
+      host.appendChild(el("p", "dim", String((err && err.message) || err)));
+      host.appendChild(el("p", "dim", "Run `npm run window:selftest` in the terminal for the reason."));
+    }
+    console.error("boot failed", err);
+  });
 })();

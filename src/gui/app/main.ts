@@ -16,7 +16,7 @@
 // and is kept in this process's memory. It is never written to disk, never put in
 // argv, and never sent back to the renderer.
 
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, ipcMain, session, shell } from "electron";
 import * as path from "node:path";
 import { GuiDriver } from "./driver";
 import { CLI_ENTRY, PRELOAD_PATH, RENDERER_DIR } from "./paths";
@@ -28,6 +28,8 @@ let driver: GuiDriver | null = null;
 let mainWindow: BrowserWindow | null = null;
 
 const DEBUG = process.env.MINTER_GUI_DEBUG === "1";
+/** `MINTER_GUI_SELFTEST=1`: boot for real, say whether the window rendered, exit. */
+const SELFTEST = process.env.MINTER_GUI_SELFTEST === "1";
 
 /** The three paths a failure is usually about, in one line for the terminal. */
 function whereToLook(): string {
@@ -87,11 +89,32 @@ export function createWindow(opts: { show?: boolean } = {}): BrowserWindow {
   return win;
 }
 
+/**
+ * Only the window's own page may call IPC.
+ *
+ * `will-navigate` already stops the view from leaving index.html, so this is the
+ * second lock on the same door: a channel that runs a CLI command should not be
+ * reachable from a frame that is not ours.
+ */
+function isAppFrame(event: Electron.IpcMainInvokeEvent): boolean {
+  const url = event.senderFrame?.url ?? "";
+  return url.startsWith("file://") && url.includes("/renderer/index.html");
+}
+
 function registerIpc(): void {
   const d = getDriver();
 
-  ipcMain.handle("actions:list", () => d.listActions());
-  ipcMain.handle("actions:preview", (_e, actionId: string, values: Record<string, unknown>) => {
+  // Every channel goes through this one wrapper, so "is the caller our page?"
+  // cannot be forgotten on one handler out of eight.
+  const ipcHandle = (channel: string, fn: (...args: any[]) => any): void => {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!isAppFrame(event)) return { ok: false, error: "refused: not the minter window" };
+      return fn(...args);
+    });
+  };
+
+  ipcHandle("actions:list", () => d.listActions());
+  ipcHandle("actions:preview", (actionId: string, values: Record<string, unknown>) => {
     try {
       return { ok: true, ...d.preview(actionId, values) };
     } catch (e: any) {
@@ -99,14 +122,14 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle("wallet:unlock", (_e, passphrase: string) => d.unlock(passphrase));
-  ipcMain.handle("wallet:forget", () => {
+  ipcHandle("wallet:unlock", (passphrase: string) => d.unlock(passphrase));
+  ipcHandle("wallet:forget", () => {
     d.forget();
     return { held: false };
   });
-  ipcMain.handle("wallet:state", () => d.walletState());
+  ipcHandle("wallet:state", () => d.walletState());
 
-  ipcMain.handle("run:start", (_e, actionId: string, values: Record<string, unknown>) => {
+  ipcHandle("run:start", (actionId: string, values: Record<string, unknown>) => {
     try {
       const { job, warnings } = d.start(actionId, values);
       return { ok: true, jobId: job.id, argv: job.argv, warnings };
@@ -116,9 +139,9 @@ function registerIpc(): void {
       return { ok: false, error: e?.message ?? String(e) };
     }
   });
-  ipcMain.handle("run:stop", (_e, jobId: string) => d.stop(jobId));
-  ipcMain.handle("jobs:list", () => d.listJobs());
-  ipcMain.handle("jobs:replay", (_e, jobId: string) => {
+  ipcHandle("run:stop", (jobId: string) => d.stop(jobId));
+  ipcHandle("jobs:list", () => d.listJobs());
+  ipcHandle("jobs:replay", (jobId: string) => {
     const job = d.job(jobId);
     return job ? { lines: job.lines, exitCode: job.exitCode } : null;
   });
@@ -175,18 +198,62 @@ function watchRenderer(win: BrowserWindow): void {
 }
 
 function start(): void {
+  if (DEBUG || SELFTEST) console.error(`  minter window: booting (electron ${process.versions.electron ?? "?"})`);
   try {
     registerIpc();
   } catch (e) {
     report("IPC registration failed — the window will open but cannot run anything", e);
   }
+  // The app needs no camera, microphone, location, clipboard or notifications.
+  // Denying by default means a renderer bug cannot start asking.
+  const ses = session.defaultSession;
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  ses.setPermissionCheckHandler(() => false);
+
   const win = createWindow({ show: false });
   watchRenderer(win);
+  if (SELFTEST) runSelfTest(win);
+}
+
+/**
+ * `MINTER_GUI_SELFTEST=1` — the question "does *this* app open a window, on this
+ * machine, right now?" answered with an exit code instead of a shrug.
+ */
+function runSelfTest(win: BrowserWindow): void {
+  let finished = false;
+  const done = (ok: boolean, why: string) => {
+    if (finished) return;
+    finished = true;
+    console.error(ok ? `  ✓ window self-test: ${why}` : `  ❌ window self-test: ${why}`);
+    setTimeout(() => app.exit(ok ? 0 : 1), 300);
+  };
+  win.once("ready-to-show", () => done(true, "index.html loaded and the window signalled ready-to-show"));
+  win.webContents.on("did-fail-load", (_e, code, desc, url) => done(false, `did-fail-load ${code} ${desc} ${url}`));
+  win.webContents.on("preload-error", (_e, p, err) => done(false, `preload-error ${p}: ${err?.message ?? err}`));
+  setTimeout(() => done(win.isVisible(), win.isVisible() ? "shown, but ready-to-show never fired" : "never became visible"), 8000);
 }
 
 // Only boot the app when this file is the entry point: the screenshot harness
 // requires createWindow() without dragging the whole lifecycle along.
-if (require.main === module) {
+//
+// Boot when this file is what was started (`require.main === module`), or
+// when whoever started it says so explicitly.
+//
+// That escape hatch exists because the guard is the one thing that can fail in
+// total silence: if `require.main` is not this module — which depends on how the
+// runtime loaded it, not on the code — the entire boot block is skipped and you
+// get a live process with no window and no error. `MINTER_GUI_ENTRY=1` is set by
+// the `--gui` launcher and the self-test, so the app can be told to boot rather
+// than infer it.
+const isEntryPoint =
+  process.env.MINTER_GUI_NO_BOOT !== "1" &&
+  (require.main === module || process.env.MINTER_GUI_ENTRY === "1");
+
+if (!isEntryPoint && DEBUG) {
+  console.error("  minter window: loaded as a module (not the entry point), so not booting");
+}
+
+if (isEntryPoint) {
   process.on("uncaughtException", (e) => report("uncaught exception", e));
   process.on("unhandledRejection", (e) => report("unhandled rejection", e));
 
@@ -203,7 +270,8 @@ if (require.main === module) {
       "  minter window: another copy is already running (single-instance lock).\n" +
         "     close it, or: pkill -f 'electron .*gui/app/main.js'"
     );
-    app.quit();
+    if (SELFTEST) app.exit(1);
+    else app.quit();
   } else {
     app.on("second-instance", () => {
       if (mainWindow) {

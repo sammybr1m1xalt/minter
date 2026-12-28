@@ -1,8 +1,8 @@
 {
   "name": "minter",
-  "version": "1.2.1",
-  "description": "CLI sniper for public SeaDrop NFT mints AND FCFS/allowlist stages — builds calldata on-chain, no OpenSea token required for public path",
-  "main": "dist/index.js",
+  "version": "1.2.2",
+  "description": "CLI sniper for public SeaDrop NFT mints AND FCFS/allowlist stages \u2014 builds calldata on-chain, no OpenSea token required for public path",
+  "main": "dist/gui/app/main.js",
   "bin": {
     "minter": "dist/index.js"
   },
@@ -21,8 +21,13 @@
     "gui:shot:headless": "npm run build && node scripts/shot-headless.cjs",
     "window:doctor": "electron scripts/window-doctor.cjs",
     "gui:shot": "npm run build:app && electron scripts/screenshot.cjs",
-    "build:app": "node scripts/preflight-electron.cjs && tsc -p tsconfig.gui.json",
-    "typecheck:app": "node scripts/preflight-electron.cjs --soft && tsc -p tsconfig.gui.json --noEmit"
+    "build:app": "node scripts/preflight-electron.cjs && tsc -p tsconfig.gui.json && node scripts/copy-renderer.cjs",
+    "typecheck:app": "node scripts/preflight-electron.cjs --soft && tsc -p tsconfig.gui.json --noEmit",
+    "package:linux": "MINTER_PACKAGE_PLATFORM=linux npm run package:current",
+    "window:selftest": "npm run build:app && node scripts/window-selftest.cjs",
+    "package:current": "npm run build && npm run build:app && node scripts/package-app.cjs",
+    "package:mac": "MINTER_PACKAGE_PLATFORM=darwin npm run package:current",
+    "package:win": "MINTER_PACKAGE_PLATFORM=win32 npm run package:current"
   },
   "keywords": [
     "nft",
@@ -47,6 +52,7 @@
     "ws": "^8.23.2"
   },
   "devDependencies": {
+    "@electron/packager": "^18.4.4",
     "@sparticuz/chromium": "^147.0.0",
     "@types/node": "^20.10.0",
     "electron": "^41.7.1",

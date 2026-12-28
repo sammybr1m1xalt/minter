@@ -209,4 +209,25 @@ describe("display helpers", () => {
     expect(shellQuote("in 5 minutes")).toBe("'in 5 minutes'");
     expect(displayCommand(["--mints", "0xabc", "--at", "in 5 m"])).toBe("minter --mints 0xabc --at 'in 5 m'");
   });
+  it("runs jobs as plain node, so a job never spawns a second Electron", () => {
+    const { spawned, spawnImpl } = stubSpawn();
+    const driver = new GuiDriver({
+      spawnImpl: spawnImpl as any,
+      runAsNode: true,
+      verifyPassphrase: () => ok,
+    });
+    driver.start("auth-scan", { target: "https://example.test/" });
+    expect(spawned[0].env.ELECTRON_RUN_AS_NODE).toBe("1");
+  });
+
+  it("does not claim node mode when the driver is not inside Electron", () => {
+    const { spawned, spawnImpl } = stubSpawn();
+    const driver = new GuiDriver({
+      spawnImpl: spawnImpl as any,
+      runAsNode: false,
+      verifyPassphrase: () => ok,
+    });
+    driver.start("auth-scan", { target: "https://example.test/" });
+    expect(spawned[0].env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+  });
 });

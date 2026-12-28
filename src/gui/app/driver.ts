@@ -48,6 +48,12 @@ export type SpawnFn = (
 
 export interface DriverOptions {
   execPath?: string;
+  /**
+   * Set ELECTRON_RUN_AS_NODE=1 on the child. Inside the app, `process.execPath` is
+   * the Electron binary, so without this every run would boot a second copy of
+   * Electron with the CLI as its "app" — slower, and it never exits cleanly.
+   */
+  runAsNode?: boolean;
   scriptPath?: string;
   spawnImpl?: SpawnFn;
   maxLines?: number;
@@ -107,6 +113,7 @@ export function shellQuote(token: string): string {
 
 export class GuiDriver {
   private readonly execPath: string;
+  private readonly runAsNode: boolean;
   private readonly scriptPath: string;
   private readonly spawnImpl: SpawnFn;
   private readonly maxLines: number;
@@ -124,6 +131,7 @@ export class GuiDriver {
 
   constructor(opts: DriverOptions = {}) {
     this.execPath = opts.execPath ?? process.execPath;
+    this.runAsNode = opts.runAsNode ?? Boolean((process.versions as Record<string, string | undefined>).electron);
     this.scriptPath = opts.scriptPath ?? process.argv[1] ?? "";
     this.spawnImpl = opts.spawnImpl ?? defaultSpawn;
     this.maxLines = opts.maxLines ?? 6000;
@@ -232,6 +240,8 @@ export class GuiDriver {
     // The app's console parses ANSI, but chalk turns colour off when stdout is a
     // pipe. Ask for it explicitly so the log looks like the terminal's.
     env.FORCE_COLOR = "1";
+    if (this.runAsNode) env.ELECTRON_RUN_AS_NODE = "1";
+    else delete env.ELECTRON_RUN_AS_NODE;
 
     const handle = this.spawnImpl(
       [this.execPath, this.scriptPath, ...argv],
