@@ -209,13 +209,21 @@ preview of the UI, not the product.
 | Region | What it does |
 |---|---|
 | **Left** | Every action, grouped with a count per group. `⌘K` / `Ctrl K` opens a command palette over the same list. A ⚡ marks the actions that can send. |
-| **Middle** | The form for the selected action — labels, help text, required markers, conditional fields, select options and validation, all generated from the action registry. Fields are grouped into **Details / Limits / Timing**, with the rare ones folded under **More options**. Under it the **total line**: how many tokens, across how many wallets, against what ceiling, and how long until it fires. Then the exact command line, then **Run**. Nothing runs on its own. |
+| **Top** | A strip of seven readouts: `action · chain · wallet · mode · clock · run · build`. What the machine is set to and what it is doing, label over value, without reading a sentence. Two of them are also handles — click **wallet** to open the passphrase, and **stop** appears in the **run** cell while a child is live. |
+| **Middle** | The form for the selected action — labels, help text, `required`, conditional fields, select options and validation, all generated from the action registry. One field per ruled row: `Contract or site  required  --target` in the margin, the control on the value side. Fields are grouped into **Details / Limits / Timing**, with the rare ones folded under **More options**. Under it the **total line**: how many tokens, across how many wallets, against what ceiling, and how long until it fires. Then the exact command line, then the **press**. Nothing runs on its own. |
 | **Right** | The run, live: the child's real output with its colours, a `filter` box that reports how many lines matched, `follow`, `copy`, and a **Table** view that turns `--selectors` / `--lp-inspect` output into columns (and widens itself to make room). Every finished run is **stamped** where it ended (`exit 0, 12.4s`). Addresses and hashes are click-to-copy, and scrolling up out of the newest lines offers a way back rather than moving the view for you. **Runs** lists past jobs; click one to replay it. |
 
 ![A run in progress](img/gui-run.png)
 
-Keyboard: `⌘K` search, `⌘↵` run, `↑↓↵` inside the palette, `Esc` closes the palette
-and the wallet popover.
+Keyboard: `⌘K` search, `⌘↵` hold-to-run, `↑↓↵` inside the palette, `Esc` closes the
+palette and the wallet popover.
+
+**The press is held, not clicked.** An action that can send a transaction is
+actuated by holding the bar for 400 ms — it fills from the left, the label changes
+from `hold to run` to `keep holding`, and letting go early sends nothing. The bar
+only offers the hold when the action can actually spend; read-only actions keep the
+ordinary click, and while a job is live the bar reads `running` and the `stop` control
+sits in the `run` readout. The line under the bar always says which case you are in.
 
 **The total line is the point of the window.** Quantity × wallets × the
 `--max-price` ceiling gives the run's worst case before you press anything:
@@ -239,12 +247,12 @@ never a dead grey button: pressing it is always how you find out what is missing
 
 ## The wallet passphrase
 
-Click the wallet chip. The passphrase is **checked against the wallet file before it
-is kept** — the file the CLI would actually read (`WALLETS_FILE` or `wallets.json`):
+Click the **wallet** readout in the strip (the panel opens under it). The passphrase
+is **checked against the wallet file before it is kept** — the file the CLI would actually read (`WALLETS_FILE` or `wallets.json`):
 
-| What is on disk | What the chip says |
+| What is on disk | What the readout says |
 |---|---|
-| encrypted, and the passphrase opens it | `wallet: unlocked · 2` |
+| encrypted, and the passphrase opens it | `2 unlocked` (seal green) |
 | encrypted, wrong passphrase | refused, with the reason — nothing is stored |
 | no wallet file | says so: keys would have to come from the environment |
 | unencrypted | says no passphrase is needed |
@@ -326,7 +334,17 @@ not a dashboard. Paper, hairlines, one ink, one stamp, and the machine's own out
 printed on the same sheet. The full reasoning, tokens and rejected directions are
 in [the design note](design.md); the rules it is built on:
 
-- **One black object.** The Run bar is the only solid ink in the window — the press
+- **The readouts are the panel.** Seven cells, always visible, one fact each. Two of
+  them are controls as well as readouts, because a gauge you can turn is a switch —
+  and the wallet popover opens under its cell rather than in a corner of the window.
+- **The press is a hold.** Irreversible work takes continuous pressure: 400 ms, a
+  stamp fill from the left, `keep holding` while you keep it. Let go early and
+  nothing leaves. Lookups keep the click, because ceremony on a read is friction;
+  and the bar says which it is (`hold to run` vs `Run`) before you touch it.
+- **Hazard tape only where money can move.** A 45° stamp stripe marks the top of the
+  commit panel only for actions that can send, and `mode` says `▲ can spend` in the
+  strip. Colour never travels alone: there is always a glyph or a word with it.
+- **One black object.** The press is the only solid ink in the window — the actuating
   handle. Everything else is paper, ink and a 1px rule. Buttons are hairline boxes;
   nothing has a shadow, a gradient or a glow.
 - **Rules are structure.** A line on the page is a real boundary (masthead, section,

@@ -10,38 +10,56 @@
 <body>
 
 <header class="topbar">
-  <div class="brand">
-    <span class="mark" aria-hidden="true">
-      <span class="mark-glow"></span>
-      <svg viewBox="0 0 24 24" width="15" height="15"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z" fill="currentColor"/></svg>
-    </span>
-    <span class="brand-text">
-      <span class="brand-name">minter</span>
-      <span class="brand-tag">on-chain, headless</span>
-    </span>
+  <div class="plate">
+    <span class="plate-name">minter</span>
+    <span class="plate-kind">mint console</span>
   </div>
 
   <button id="palette-open" class="palette-btn" aria-haspopup="dialog">
-    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     <span>Search actions</span>
-    <kbd id="search-kbd">⌘K</kbd>
+    <kbd id="search-kbd">Ctrl K</kbd>
   </button>
 
-  <div class="topbar-right">
-    <button id="wallet-chip" class="wallet-chip" aria-haspopup="dialog">
-      <svg class="key-glyph" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="12" r="3.4"/><path d="M11.4 12H21M18 12v3M15 12v2.2"/></svg>
-      <span class="dot" id="wallet-dot"></span>
-      <span class="wallet-label">wallet</span>
-      <span id="wallet-text">locked</span>
-    </button>
-    <div class="run-chip" id="run-chip" hidden>
-      <span class="spin" aria-hidden="true"></span>
-      <span id="run-chip-text">running</span>
-      <span id="run-chip-time" class="run-time">0.0s</span>
-      <button id="stop" class="btn tiny danger">stop</button>
-    </div>
-  </div>
 </header>
+
+<!-- The instrument's readout strip: what the machine is set to, and what it is
+     doing. This is the panel a person glances at, so it sits above the work and
+     every cell is the same width of information: label over value. -->
+<div class="strip" role="group" aria-label="Machine state">
+  <div class="readout">
+    <span class="k">action</span>
+    <span class="v" id="st-action">—</span>
+  </div>
+  <div class="readout">
+    <span class="k">chain</span>
+    <span class="v" id="st-chain">—</span>
+  </div>
+  <button class="readout handle" id="wallet-chip" aria-haspopup="dialog"
+          title="Wallet passphrase — checked against the wallet file before it is kept">
+    <span class="k">wallet</span>
+    <span class="v" id="st-wallet">locked</span>
+  </button>
+  <div class="readout">
+    <span class="k">mode</span>
+    <span class="v" id="st-mode">—</span>
+  </div>
+  <div class="readout">
+    <span class="k">clock</span>
+    <span class="v" id="st-clock">—</span>
+  </div>
+  <div class="readout">
+    <span class="k">run</span>
+    <span class="vrow">
+      <span class="v" id="st-run">idle</span>
+      <button id="stop" class="cell-stop" hidden>stop</button>
+    </span>
+  </div>
+  <div class="readout end">
+    <span class="k">build</span>
+    <span class="v" id="st-version">v1.6.0</span>
+  </div>
+</div>
 
 <div class="wallet-pop" id="wallet-pop" role="dialog" aria-label="Wallet passphrase" hidden>
   <div class="pop-head">
@@ -110,6 +128,7 @@
       <form id="form" class="fields" autocomplete="off"></form>
 
       <div class="action-bar">
+        <div class="hazard-tape" id="hazard" hidden aria-hidden="true"></div>
         <div class="total" id="plan" hidden>
           <div class="cell" id="cell-tokens">
             <span class="k">tokens</span>
@@ -137,7 +156,12 @@
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6.5A3.5 3.5 0 0 0 3 6.5v6A2.5 2.5 0 0 0 5.5 15"/></svg>
           </button>
         </div>
-        <button id="run" class="btn run" type="button">Run <kbd>⌘↵</kbd></button>
+        <button id="run" class="btn run" type="button">
+          <span class="run-fill" aria-hidden="true"></span>
+          <span class="run-label" id="run-label">Run</span>
+          <kbd>⌘↵</kbd>
+        </button>
+        <p class="run-note" id="run-note">read-only, nothing is signed</p>
       </div>
       <div class="warnings" id="warnings"></div>
     </div>
@@ -179,7 +203,7 @@
         </svg>
         <p>Nothing has run yet</p>
         <p class="dim">The command's own output is printed here, colours and all.</p>
-        <p class="dim">Nothing leaves this window until you press Run.</p>
+        <p class="dim">Nothing leaves this window until you hold Run.</p>
         <div class="empty-keys">
           <span><kbd id="o-k">⌘K</kbd> search</span>
           <span><kbd id="o-r">⌘↵</kbd> run</span>
@@ -187,24 +211,12 @@
       </div>
     </div>
     <div class="console-foot">
-      <span id="stat-state">idle</span>
       <span id="stat-lines">0 lines</span>
-      <span id="stat-exit"></span>
     </div>
   </section>
 </main>
 
-<footer class="statusbar">
-  <span class="sb-item"><span class="dot" id="sb-dot"></span><span id="sb-wallet">wallet locked</span></span>
-  <span class="sb-sep"></span>
-  <span class="sb-item" id="sb-actions">— actions</span>
-  <span class="sb-spacer"></span>
-  <span class="sb-item dim" id="sb-hint">nothing is sent until you press Run</span>
-  <span class="sb-sep"></span>
-  <span class="sb-item"><kbd id="sb-kbd">⌘K</kbd></span>
-  <!-- keep in step with package.json; there is no bridge call for the version -->
-  <span class="sb-item ver">v1.5.0</span>
-</footer>
+
 
 <div class="toasts" id="toasts"></div>
 

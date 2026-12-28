@@ -100,14 +100,25 @@ describe("app assets", () => {
     expect(runTag).not.toContain("primary");
 
     const css = fs.readFileSync(path.join(RENDERER_DIR, "app.css"), "utf8");
-    // Every rule that paints the Run bar must also state its text colour.
-    const blocks = [...css.matchAll(/\.btn\.run[^{]*\{([^}]*)\}/g)].map((m) => m[1]);
-    expect(blocks.length).toBeGreaterThan(0);
-    for (const body of blocks) {
+    // Every rule that paints the Run bar must also state its text colour. The one
+    // exception is the hold-fill: it is an empty, aria-hidden span that grows behind
+    // the label and carries no text, so it is exempt by name rather than by accident.
+    const rules = [...css.matchAll(/(\.btn\.run[^{]*)\{([^}]*)\}/g)];
+    expect(rules.length).toBeGreaterThan(0);
+    let exempt = 0;
+    for (const [, selector, body] of rules) {
+      if (/\.run-fill/.test(selector)) {
+        exempt += 1;
+        continue;
+      }
       if (/background:/.test(body) && !/color:/.test(body) && !/transform|border-color/.test(body)) {
         throw new Error(`a .btn.run rule sets a background without a colour: ${body.trim()}`);
       }
     }
+    // Exactly one rule may take the exemption, and the markup it paints has to be
+    // the fill — otherwise an invisible label could creep back in under its name.
+    expect(exempt).toBe(1);
+    expect(html).toContain('class="run-fill" aria-hidden="true"');
   });
 
   it("ships the typefaces it sets type in", () => {
@@ -125,6 +136,65 @@ describe("app assets", () => {
     // And a packaged copy has them too, since dist/ has no src/ to fall back to.
     const copy = fs.readFileSync(path.join(repo, "scripts", "copy-renderer.cjs"), "utf8");
     expect(copy).toContain("fonts");
+  });
+
+  it("holds the press, and only where money can move", () => {
+    // The press is a hold: 400 ms of pressure actuates, letting go cancels. This is
+    // a behaviour, so what is asserted here is the wiring that produces it — the
+    // one thing a purely visual test would never catch is the hold silently
+    // degrading back into a click.
+    const js = fs.readFileSync(path.join(RENDERER_DIR, "app.js"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    expect(js).toMatch(/const HOLD_MS = 400;/);
+    // Hold starts on press, and every way of letting go cancels it.
+    for (const ev of ["pointerdown", "pointerup", "pointerleave", "pointercancel", "blur"]) {
+      expect(js.includes(`addEventListener("${ev}"`), `the press ignores ${ev}`).toBe(true);
+    }
+    expect(js).toMatch(/function onPress\(event\)[\s\S]{0,220}?if \(!action\.canSend\) \{[\s\S]{0,60}?void run\(\);/);
+    expect(js).toMatch(/function beginHold\(event\)[\s\S]{0,160}?!action\.canSend/);
+    // Complete, not merely close: the fill is a real fraction of HOLD_MS.
+    expect(js).toMatch(/fraction = Math\.min\(1, \(Date\.now\(\) - holdStart\) \/ HOLD_MS\)/);
+    // The bar says what it is doing, and the state it reads is the action's own.
+    expect(js).toMatch(/dataset\.canSend = action\.canSend \? "1" : "0"/);
+    expect(js).toMatch(/hold to run/);
+
+    // And the markup it drives has to exist for any of that to be visible.
+    const html = fs.readFileSync(path.join(RENDERER_DIR, "index.html"), "utf8");
+    const run = /<button[^>]*id="run"[^>]*>([\s\S]*?)<\/button>/.exec(html)?.[1] ?? "";
+    expect(run).toContain('class="run-fill"');
+    expect(run).toContain('id="run-label"');
+  });
+
+  it("never reaches for an element the markup does not have", () => {
+    // This was a real bug: boot() rewrote the whole Run bar with innerHTML, which
+    // deleted the label span that refresh() writes to — six "Cannot set properties
+    // of null" errors and a press with no state copy. Nothing caught it, because a
+    // missing node only fails at runtime. So: every id app.js names must exist.
+    const html = fs.readFileSync(path.join(RENDERER_DIR, "index.html"), "utf8");
+    const declared = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+    const js = fs.readFileSync(path.join(RENDERER_DIR, "app.js"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    const wanted = new Set([...js.matchAll(/\$\("([^"]+)"\)/g)].map((m) => m[1]));
+    const missing = [...wanted].filter((id) => !declared.has(id));
+    expect(missing, `app.js looks up ids index.html does not declare: ${missing.join(", ")}`).toEqual([]);
+  });
+
+  it("keeps the readout strip a strip, not a place for orphans", () => {
+    // The strip replaced the prose statusbar: seven permanent cells saying what the
+    // machine is set to. Each one has to exist, be inside .strip, and be painted —
+    // a readout that is styled but never written would sit there lying "—".
+    const html = fs.readFileSync(path.join(RENDERER_DIR, "index.html"), "utf8");
+    // The strip is a flat row of .readout cells; each one holds one id, and the row
+    // ends at the first blank line in the markup.
+    const strip = /<div class="strip"[^>]*>([\s\S]*?)\n\n/.exec(html)?.[1] ?? "";
+    const cells = [...strip.matchAll(/id="(st-[a-z]+)"/g)].map((m) => m[1]);
+    expect(cells.sort()).toEqual(["st-action", "st-chain", "st-clock", "st-mode", "st-run", "st-version", "st-wallet"]);
+    const js = fs.readFileSync(path.join(RENDERER_DIR, "app.js"), "utf8");
+    for (const id of cells.filter((c) => c !== "st-version")) {
+      expect(js.includes(`$("${id}")`), `no cell paints ${id}`).toBe(true);
+    }
   });
 
   it("keeps inline script forbidden in the window", () => {

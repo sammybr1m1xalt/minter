@@ -51,15 +51,25 @@ const LINES = [
 
   await page.addInitScript(({ actions, lines, scenario }) => {
     const lineSubs = [], endSubs = [];
-    const held = scenario === "run" || scenario === "table";
+    // `held` is what the bridge would report: a run scenario starts unlocked, the
+    // wallet scenario starts locked and the stub remembers the unlock it accepted.
+    let held = scenario === "run" || scenario === "table";
     window.minter = {
       listActions: async () => actions,
       preview: async () => ({ ok: true, argv: [], warnings: [] }),
       walletState: async () => held
         ? { held: true, wallet: { state: "encrypted", path: "wallets.json", verified: true, usable: true, walletCount: 2, note: "unlocked wallets.json (2 wallets)" } }
         : { held: false, wallet: null },
-      unlock: async () => ({ held: false, note: "wrong passphrase, or the encrypted wallet file is damaged.", wallet: null }),
-      forget: async () => ({ held: false }),
+      // Succeeds, so the screenshot shows the outcome: the readout flips to
+      // "2 unlocked" in the strip and the passphrase panel closes.
+      unlock: async () => {
+        held = true;
+        return { held: true, note: "unlocked wallets.json (2 wallets)", wallet: { state: "encrypted", path: "wallets.json", verified: true, usable: true, walletCount: 2 } };
+      },
+      forget: async () => {
+        held = false;
+        return { held: false };
+      },
       run: async (id) => {
         setTimeout(() => lines.forEach(([stream, line], i) => setTimeout(() => lineSubs.forEach((fn) => fn({ stream, line })), i * 70)), 120);
         return { ok: true, jobId: "abc123", argv: ["--mints", "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D", "--chain", "ink-sepolia", "--max-price", "0.001"], warnings: ["This run can send transactions. Without --yes the CLI will ask on stdin."] };
@@ -81,6 +91,17 @@ const LINES = [
 
   await page.goto("file://" + path.join(ROOT, "src/gui/app/renderer/index.html"));
   await page.waitForTimeout(450);
+
+  // The press is a hold, so a screenshot has to hold it: a bare .click() fires
+  // pointerdown and pointerup in the same tick and the bar correctly cancels.
+  const press = async () => {
+    const box = await page.locator("#run").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(560);
+    await page.mouse.up();
+    await page.waitForTimeout(320);
+  };
 
   const fillMints = async () => {
     await page.fill("#f-target", "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D");
@@ -106,7 +127,7 @@ const LINES = [
   if (scenario === "invalid") {
     await page.fill("#f-target", "");
     await page.selectOption("#f-chain", "ink-sepolia");
-    await page.click("#run");
+    await press();
     await page.waitForTimeout(400);
   }
   if (scenario === "advanced") {
@@ -114,7 +135,7 @@ const LINES = [
     await page.waitForTimeout(250);
   }
   if (scenario === "run" || scenario === "table") {
-    await page.click("#run");
+    await press();
     await page.waitForTimeout(2400); // let the stubbed stream finish
   }
   if (process.env.SHOT_END) {

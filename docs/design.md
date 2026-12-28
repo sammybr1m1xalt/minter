@@ -89,42 +89,42 @@ characters by the column widths, not by measurement at runtime.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ minter   on-chain, headless        ⌕ search actions              wallet  ⏻  │ masthead
-├════════════════════════════════════════════════════════════════════════════┤ double rule
-│ Actions                                                                    │
-│ 24        Mints                                        can send            │ title + summary
-│           Inspect selectors, then fire.                                    │
-│  Mint     ──────────────────────────────────────────────────────────────   │
-│   Mints   Terms                                                            │
-│   FCFS      Contract or site  --target   [0x2291…]                          │  label left,
-│   Scatter   Chain             --chain    [Ink Sepolia ▾]                    │  flag in mono,
-│  Discover ──────────────────────────────────────────────────────────────   │  field right
-│   Hot     Limits                                                           │
-│             Max price  --max-price  [0.001]                                 │
-│  Health   ──────────────────────────────────────────────────────────────   │
-│   Doctor  Timing                                                           │
-│             Fire at  --at  [in 30s]                                         │
-│                                                                            │
-│ ┌────────────────────────────────────────────────────────────────────────┐ │
-│ │ minter --mints 0x2291… --chain ink-sepolia --max-price 0.001  Copy     │ │ argv, mono
-│ ├────────────────────────────────────────────────────────────────────────┤ │
-│ │  █ Run                                                             ⌘↵  │ │ the one solid block
-│ └────────────────────────────────────────────────────────────────────────┘ │
-├──────────────────────────────────────────┬─────────────────────────────────┤
-│ (sidebar continues)                      │ Output   Table   Runs   ⌕ ⏎     │ tape head
-│                                          │ ─────────────────────────────   │
-│                                          │ mint --mints …                  │ ink, mono,
-│                                          │ selectors: 3 found              │ transcript
-│                                          │ ⚠ no route: --max-price …       │ err: stamp rule
-│                                          │ 0x9f… submitted  gas 24 118     │
-├──────────────────────────────────────────┴─────────────────────────────────┤
-│ wallet locked                                    24 actions      one run at a time  v1.3 │
-└────────────────────────────────────────────────────────────────────────────┘
+│ minter  mint console                         ⌕ Search actions        Ctrl K │ nameplate
+├──────────┬───────────┬─────────────┬────────────┬─────────┬────────┬────────┤
+│ action   │ chain     │ wallet ▾    │ mode       │ clock   │ run    │ build  │ readouts
+│ mints    │ ink-sepol│ 2 unlocked  │ ▲ can spend│ in 4m 3s│ idle   │ v1.6.0 │ (7 cells)
+├──────────┼───────────┴─────────────┴────────────┴─────────┴────────┴────────┤
+│ Actions  │  Mint                                                      can send │
+│ 24       │  Mints                                                          │
+│          │  Full selector report for a contract or site, then send.         │
+│  Mint  5 │  Details ──────────────────────────────────────────────────────  │
+│   Mints  │  Contract or site  required  [0x2291D8128b1A5A4a4F0A9b1…]        │ label · flag ·
+│   FCFS   │  Chain   required  --chain   [Ink Sepolia (763373) ▾]            │ value, one
+│   …      │  Limits ───────────────────────────────────────────────────────  │ ruled row each
+│  Discov 1│  Max price  --max-price  [0.001]                                 │
+│   Hot    │                Hard ceiling on what one transaction may spend.    │
+│  Health 2│  Timing ───────────────────────────────────────────────────────  │
+│   Doctor │  Fire at  --at  [in 30s | 6:00 | 2026-12-24T15:00:00Z]           │
+│          │▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚ hazard, only where money can move ▚▚▚▚▚▚▚▚▚▚▚ │
+│          │  wallets 2   ceiling 0.002 ETH   fires in 4m 03s                │ totals, mono
+│          │  $ minter --mints 0x2291… --chain ink-sepolia --max-price 0.001  │ argv + copy
+│          │  [      hold to run      ⌘↵ ]                                   │ the press
+│          │  this run can send a transaction; hold the bar to actuate        │ says the stakes
+├──────────┼──────────────────────────────────────────┬──────────────────────┤
+│ (rail    │ Output  Table  Runs    ⌕ filter  follow  │  tape head           │
+│  contin- │ ────────────────────────────────────────  │  ink, mono,          │
+│  ues)    │ mint --mints …                            │  columns never       │
+│          │ selectors: 3 found                        │  wrapped             │
+│          │ ! no route: --max-price 0.001             │                      │
+│          │ 12 lines                                  │  count only          │
+└──────────┴──────────────────────────────────────────┴──────────────────────┘
 ```
 
 Left-aligned everywhere. Rules do the dividing, not cards. A field's row reads
 label → flag → value, so the window teaches the CLI as it is used; that is
-information, not ornament.
+information, not ornament. The seven readouts at the top are the panel a person
+glances at — what the machine is set to, and what it is doing — and two of them are
+also handles, because on a real panel the gauge and the switch are the same object.
 
 ### Principles
 
@@ -136,6 +136,12 @@ information, not ornament.
    rounded-card kit, no eyebrow labels, no `·` strings.
 5. **Quiet where it is boring.** The index and the tape are dense and repetitive on
    purpose; that density is the interface.
+6. **A readout that can be turned is a switch.** Where the state is also something
+   you change, the cell is the control — the wallet readout opens the passphrase,
+   the run readout carries stop.
+7. **Irreversible gets a hold.** Anything that spends is actuated by 400 ms of
+   continuous pressure, mouse or keyboard; letting go aborts. Lookups keep the
+   click, because ceremony on a read is friction.
 
 ## After the first build — self critique
 
@@ -160,9 +166,10 @@ Judged from rendered screenshots at 1440 and 1100 px wide, against the brief:
   more columns of a table fit before the scroll, and long runs read more calmly.
 
 Chanel's rule, applied on the last pass: the action icon tile, the send mark and the
-status bar were the accessories. The status bar stayed (it is the only place the
-wallet state is always visible), the tile stayed (it is the only place the group icon
-appears), the third was already gone.
+status bar were the accessories. The status bar stayed at the time (it was then the
+only place the wallet state was always visible — the third pass replaced it with the
+readout strip, which says more in less), the tile stayed (it is the only place the
+group icon appears), the third was already gone.
 
 ## Second pass: the docket commits itself
 
@@ -188,3 +195,59 @@ that happens to be printed on paper.
   The bar is its own control now (`.btn.run`), and a test asserts no `.btn.run` rule
   sets a background without stating its colour, because a blank label on the one
   control that spends money is the worst possible CSS bug to ship quietly.
+
+## Third pass: the instrument
+
+The docket read as a document about a machine. The third pass makes it *be* the
+machine's face: nothing on the sheet that a careful operator would not want engraved
+on the panel.
+
+- **A nameplate, not a masthead.** `minter` in Archivo 700 with `mint console`
+  beside it in mono, a rule, then the search field pushed to the far edge. The old
+  masthead was a page header; this is the plate riveted to the casing.
+- **Seven readouts replace the status bar.** `action · chain · wallet · mode · clock
+  · run · build`, label over value, hairline between, permanently visible: what the
+  machine is set to, in one line, without reading a sentence. The footer status bar
+  is gone — it was a paragraph with a version number in it, and it could disagree
+  with the state above it. There is now exactly one place each fact may live.
+- **Two of the readouts are handles.** The wallet cell opens the passphrase panel —
+  and the panel opens *under the cell*, not in a corner — because a gauge you can
+  turn is a switch. The run cell carries `stop` while a child is live. Facts you
+  cannot act on are labels; facts you can act on are controls.
+- **The spec sheet.** One field per ruled row: `name  required  --flag` in the
+  margin, the control on the value side, help text under it, error text in its
+  place. No two-up cards, no rounded inputs floating in whitespace. `required` is
+  the word, not an asterisk with no legend.
+- **Machine switches, not checkboxes.** The track is 30 × 16 px with a knob that
+  travels 14 px; black when on, paper with an ink-3 knob when off. Position, not
+  colour, is the state — the switch is legible in greyscale.
+- **Hazard tape only where money can move.** A 45° stamp stripe sits at the top of
+  the commit panel *only* for actions that can send, and the `mode` readout says
+  `▲ can spend` in the same place. The glyph and the words travel with the colour,
+  always.
+- **The press is held, not clicked.** Irreversible work takes 400 ms of continuous
+  pressure: the bar fills from the left in stamp while you hold, the label changes
+  from `hold to run` to `keep holding`, and releasing early cancels with nothing
+  sent. Read-only actions keep the ordinary click. The line under it says which
+  case you are in (`this run can send a transaction; hold the bar to actuate` /
+  `read-only, nothing is signed` / `a child process is live; stop it from the run
+  readout`), so the mechanics are never a surprise.
+- **The press panel is fixed to the bottom of the sheet.** The terms scroll under
+  it and the readout strip stays put; a paper apron covers the sheet edge so no
+  half-cut row shows above the rule.
+
+### Bugs this pass found, by looking
+
+- **Boot deleted the press's label.** `boot()` still rewrote the whole Run button
+  with `innerHTML` to localise its keycap, which threw away the `.run-fill` and
+  `#run-label` nodes that `refresh()` writes to: six `Cannot set properties of null`
+  errors and a press with no state copy. The keycap is now set on the keycap, and
+  a test asserts every id `app.js` names exists in the markup — the class of bug a
+  missing-node runtime error is, and nothing was catching it.
+- **`.hazard` was two things.** The tape and the readout state shared a class name,
+  so `▲ can spend` painted itself as diagonal stripes. The tape is `.hazard-tape`
+  now; the state class is free to mean state.
+- **The window's contrast guard caught its own gap.** The hold-fill paints a
+  background and carries no text, so the guard now exempts exactly one rule — by
+  selector and by the markup it paints — instead of being loosened; and the two
+  hover states that repaint the bar had to state their colour like every other.

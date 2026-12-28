@@ -27,6 +27,8 @@
     view: "console",
     wallet: { held: false, wallet: null },
     running: false,
+    lastExit: null,
+    lastExitWord: null,
     startedAt: 0,
     isMac: navigator.platform.toUpperCase().includes("MAC"),
     advancedOpen: false,
@@ -126,7 +128,6 @@
         host.appendChild(b);
       }
     }
-    $("sb-actions").textContent = `${state.actions.length} actions`;
     $("side-count").textContent = `${state.actions.length}`;
   }
 
@@ -228,6 +229,8 @@
     wrap.dataset.key = field.key;
 
     if (field.type === "bool") {
+      // A machine switch: the label is the row, the switch is the control.
+      wrap.classList.add("field-switch");
       const input = fieldControl(field);
       input.checked = state.values[field.key] === true;
       input.addEventListener("change", () => {
@@ -235,16 +238,23 @@
         state.touched.add(field.key);
         refresh();
       });
-      wrap.appendChild(input);
-      const label = el("label", null, field.label);
+      const label = el("label", null, "");
       label.htmlFor = input.id;
+      label.appendChild(el("span", "sw-text", field.label));
+      if (field.flag) label.appendChild(el("span", "flag", field.flag));
+      const knob = el("span", "sw");
+      knob.setAttribute("aria-hidden", "true");
+      knob.appendChild(el("i"));
+      label.appendChild(knob);
+      wrap.appendChild(input);
       wrap.appendChild(label);
       return wrap;
     }
 
     const label = el("label", null, field.label);
     label.htmlFor = `f-${field.key}`;
-    if (field.required) label.appendChild(el("span", "req", "*"));
+    // Says the word rather than a mark: an asterisk with no legend is a puzzle.
+    if (field.required) label.appendChild(el("span", "req", "required"));
     // The window is a driver over the CLI; saying which flag a field becomes is
     // the honest label for it, and it teaches the command line as you go.
     if (field.flag) label.appendChild(el("span", "flag", field.flag));
@@ -385,6 +395,12 @@
     paintPlan();
     $("run").disabled = state.running;
     $("run").classList.toggle("needs", !VM.isReady(action, state.values));
+    // The press says what it is: a hold when it can spend, a click when it cannot.
+    $("run").dataset.canSend = action.canSend ? "1" : "0";
+    $("run").classList.toggle("spends", !!action.canSend);
+    paintRunLabel();
+    $("hazard").hidden = !action.canSend;
+    paintRunNote();
     paintArgv(previewArgv(action));
   }
 
@@ -443,6 +459,32 @@
   // where they are knowable: an unparseable spec leaves the cell blank rather than
   // printing a number nobody can stand behind.
 
+  /** The instrument's readouts. Cheap to repaint, so they are always current. */
+  function paintStrip() {
+    const action = state.selected;
+    const plan = state.plan;
+    const walletCount = state.wallet && state.wallet.wallet ? state.wallet.wallet.walletCount : null;
+
+    $("st-action").textContent = action ? action.id : "—";
+    $("st-chain").textContent = (state.values.chain && String(state.values.chain)) || "—";
+
+    const held = state.wallet.held;
+    $("st-wallet").textContent = held ? (walletCount ? `${walletCount} unlocked` : "unlocked") : "locked";
+    $("st-wallet").className = "v" + (held ? " ok" : "");
+
+    const mode = action ? (action.canSend ? "can spend" : "read-only") : "—";
+    $("st-mode").textContent = mode;
+    $("st-mode").className = "v" + (action && action.canSend ? " hazard" : "");
+
+    $("st-clock").textContent = clockText(plan);
+    $("st-clock").className = "v" + (clockDue(plan) ? " hazard" : "");
+    $("st-run").textContent = state.running
+      ? `running ${VM.fmtDuration(Date.now() - state.startedAt)}`
+      : state.lastExitWord || "idle";
+    $("st-run").className =
+      "v" + (state.running ? " busy" : state.lastExit === 0 ? " ok" : state.lastExit ? " hazard" : "");
+  }
+
   function paintPlan() {
     const action = state.selected;
     const host = $("plan");
@@ -472,16 +514,37 @@
     $("plan-cap-unit").textContent = plan.capUnitText || "";
     $("cell-fires").hidden = !plan.firesText;
     paintClock();
+    paintStrip();
   }
 
   /** The countdown, and the hairline that shows how much of the wait is spent. */
+  /**
+   * The one number in the window that has to stay true second by second. Both the
+   * totals cell and the strip readout come from here, so they cannot disagree.
+   */
+  function clockText(plan) {
+    if (!plan || !plan.firesText) return "—";
+    if (state.fired && plan.fireAt) return "fired";
+    if (plan.whenOpen) return "when it opens";
+    const span = plan.fireAt ? plan.fireAt.getTime() - Date.now() : null;
+    return span == null ? "—" : VM.fmtCountdown(span);
+  }
+
+  function clockDue(plan) {
+    if (!plan || !plan.fireAt || state.fired) return false;
+    return plan.fireAt.getTime() - Date.now() <= 0;
+  }
+
   function paintClock() {
     const plan = state.plan;
     if (!plan) return;
     const cell = $("plan-fires");
     const bar = $("plan-bar");
-    if (!plan.firesText) {
-      cell.textContent = "—";
+    $("st-clock").textContent = clockText(plan);
+    $("st-clock").className = "v" + (clockDue(plan) ? " hazard" : "");
+    if (!plan.firesText || state.fired) {
+      cell.textContent = clockText(plan);
+      cell.classList.remove("due");
       bar.hidden = true;
       return;
     }
@@ -495,8 +558,8 @@
       bar.hidden = true;
       return;
     }
-    cell.textContent = plan.whenOpen ? "when it opens" : span == null ? "—" : VM.fmtCountdown(span);
-    cell.classList.toggle("due", span != null && span <= 0);
+    cell.textContent = clockText(plan);
+    cell.classList.toggle("due", clockDue(plan));
 
     const armed = state.armedAt;
     if (plan.fireAt && Number.isFinite(span) && armed && plan.fireAt.getTime() > armed) {
@@ -706,13 +769,10 @@
   // ── wallet ─────────────────────────────────────────────────────────────────
 
   function paintWallet() {
-    const held = state.wallet.held;
-    const count = state.wallet.wallet && state.wallet.wallet.walletCount;
-    const label = held ? (count == null ? "unlocked" : `unlocked (${count})`) : "locked";
-    $("wallet-dot").classList.toggle("on", held);
-    $("sb-dot").classList.toggle("on", held);
-    $("wallet-text").textContent = label;
-    $("sb-wallet").textContent = `wallet ${label}`;
+    // The strip cell is the readout and the handle at once, so there is no second
+    // place for the wallet's state to disagree with itself.
+    paintStrip();
+    $("wallet-chip").classList.toggle("is-held", !!state.wallet.held);
     $("wallet-path").textContent = state.wallet.wallet ? state.wallet.wallet.path : "";
   }
 
@@ -736,9 +796,6 @@
     renderSidebar();
     renderForm();
     refresh();
-    $("sb-hint").textContent = action.canSend
-      ? "this run can send a transaction"
-      : "read-only, nothing is signed";
     const first = $("form").querySelector("input:not([type=checkbox]), select, textarea");
     if (first && first.focus) first.focus();
   }
@@ -748,7 +805,7 @@
     state.startedAt = Date.now();
     timer = setInterval(() => {
       const ms = Date.now() - state.startedAt;
-      $("run-chip-time").textContent = VM.fmtDuration(ms);
+      if (state.running) paintStrip();
       $("job-time").textContent = VM.fmtDuration(ms);
     }, 200);
   }
@@ -756,6 +813,88 @@
   function stopTimer() {
     if (timer) clearInterval(timer);
     timer = null;
+  }
+
+  /**
+   * A press that spends money is a physical control, so it behaves like one: hold
+   * it. 400 ms of continuous pressure — mouse or keyboard — and it actuates; let go
+   * early and nothing happens. Read-only actions keep the plain click, because
+   * ceremony on a lookup is just friction.
+   */
+  const HOLD_MS = 400;
+  let holdTimer = null;
+  let holdStart = 0;
+
+  function beginHold(event) {
+    const action = state.selected;
+    if (!action || !action.canSend || state.running) return;
+    if (event && event.type === "keydown" && event.repeat) return;
+    holdStart = Date.now();
+    const fill = $("run").querySelector(".run-fill");
+    $("run").classList.add("holding");
+    $("run-label").textContent = "keep holding";
+    const step = () => {
+      const fraction = Math.min(1, (Date.now() - holdStart) / HOLD_MS);
+      if (fill) fill.style.width = `${fraction * 100}%`;
+      if (fraction < 1) holdTimer = requestAnimationFrame(step);
+      else {
+        cancelHold(true);
+        void run();
+      }
+    };
+    holdTimer = requestAnimationFrame(step);
+  }
+
+  /**
+   * What the press calls itself: it is a hold when it can spend, a plain word when
+   * it only reads, and no instruction at all while a job is already live.
+   */
+  /**
+   * The line under the press. Four states, said plainly: this spends, this spends
+   * once the form is whole, this cannot spend at all, and this is already live.
+   */
+  function paintRunNote() {
+    const action = state.selected;
+    $("run-note").textContent = !action
+      ? ""
+      : state.running
+        ? "a child process is live; stop it from the run readout"
+        : !action.canSend
+          ? "read-only, nothing is signed"
+          : VM.isReady(action, state.values)
+            ? "this run can send a transaction; hold the bar to actuate"
+            : "can spend — fill the marked fields and the hold will actuate it";
+  }
+
+  function paintRunLabel() {
+    if (holdTimer) return;
+    const run = $("run");
+    $("run-label").textContent = state.running
+      ? "running"
+      : run.dataset.canSend === "1"
+        ? "hold to run"
+        : "Run";
+  }
+
+  function cancelHold(completed) {
+    if (holdTimer) cancelAnimationFrame(holdTimer);
+    holdTimer = null;
+    const fill = $("run").querySelector(".run-fill");
+    if (fill) fill.style.width = "0%";
+    $("run").classList.remove("holding");
+    paintRunLabel();
+    if (!completed) $("run").classList.remove("holding");
+  }
+
+  function onPress(event) {
+    const action = state.selected;
+    if (!action) return;
+    if (!action.canSend) {
+      void run();
+      return;
+    }
+    event.preventDefault();
+    beginHold(event);
   }
 
   async function run() {
@@ -787,18 +926,18 @@
     state.jobId = res.jobId;
     state.lines = [];
     state.running = true;
+    state.lastExit = null;
+    state.lastExitWord = null;
     $("out").textContent = "";
     $("out-empty").hidden = true;
     $("run").disabled = true;
-    $("run-chip").hidden = false;
-    $("run-chip-text").textContent = action.id;
-    $("run-chip-time").textContent = "0.0s";
+    paintRunLabel();
+    paintRunNote();
+    $("stop").hidden = false;
     $("job-head").hidden = false;
     $("job-cmd").textContent = VM.formatArgv(res.argv);
     $("job-time").textContent = "0.0s";
     setJobState(null);
-    $("stat-state").textContent = "running";
-    $("stat-exit").textContent = "";
     startTimer();
     $("run-progress").hidden = false;
     setView("console");
@@ -816,10 +955,13 @@
     $("run-progress").hidden = true;
     stopTimer();
     if (state.startedAt) $("job-time").textContent = VM.fmtDuration(Date.now() - state.startedAt);
-    $("run-chip").hidden = true;
-    $("stat-state").textContent = "idle";
-    $("stat-exit").textContent = exitCode === null ? "stopped" : `exit ${exitCode}`;
-    $("stat-exit").className = exitCode === 0 ? "state-ok" : "state-bad";
+    $("stop").hidden = true;
+    $("run").disabled = false;
+    paintRunLabel();
+    paintRunNote();
+    state.lastExit = exitCode;
+    state.lastExitWord = exitCode === null ? "stopped" : `exit ${exitCode}`;
+    paintStrip();
     setJobState(exitCode);
     if (state.plan && state.plan.fireAt) state.fired = true;
     if (state.lines.length) {
@@ -862,7 +1004,24 @@
       }
     });
 
-    $("run").addEventListener("click", run);
+    $("run").addEventListener("pointerdown", onPress);
+    $("run").addEventListener("pointerup", () => cancelHold(false));
+    $("run").addEventListener("pointerleave", () => cancelHold(false));
+    $("run").addEventListener("pointercancel", () => cancelHold(false));
+    // Keyboard: the same hold, on the same key the hint names. Enter on a focused
+    // button fires `click`; hold-to-actuate needs keydown/keyup instead.
+    $("run").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        if (state.selected && state.selected.canSend) {
+          e.preventDefault();
+          onPress(e);
+        }
+      }
+    });
+    $("run").addEventListener("keyup", (e) => {
+      if (e.key === "Enter" || e.key === " ") cancelHold(false);
+    });
+    $("run").addEventListener("blur", () => cancelHold(false));
     $("stop").addEventListener("click", async () => {
       if (state.jobId) await api.stop(state.jobId);
       toast("SIGTERM sent. The child decides when to stop.", "warn");
@@ -880,8 +1039,16 @@
     });
 
     $("wallet-chip").addEventListener("click", () => {
-      $("wallet-pop").hidden = !$("wallet-pop").hidden;
-      if (!$("wallet-pop").hidden) $("pass").focus();
+      const pop = $("wallet-pop");
+      pop.hidden = !pop.hidden;
+      if (pop.hidden) return;
+      // The popover opens under the cell that owns it, not in a corner of the window:
+      // a panel that appears away from its handle makes you hunt for the connection.
+      const cell = $("wallet-chip").getBoundingClientRect();
+      const left = Math.min(Math.max(8, cell.left), window.innerWidth - 340);
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(cell.bottom + 6)}px`;
+      $("pass").focus();
     });
     $("pop-close").addEventListener("click", () => ($("wallet-pop").hidden = true));
     $("unlock").addEventListener("click", async () => {
@@ -948,7 +1115,10 @@
       }
       if (mod && e.key === "Enter" && !$("action").hidden && !state.running) {
         e.preventDefault();
-        void run();
+        // Same rule as the button: a run that can spend is held, not clicked. The
+        // keyboard hold starts here and completes on its own if the key stays down.
+        if (state.selected && state.selected.canSend) beginHold(e);
+        else void run();
       }
       if (e.key === "Escape") {
         if (state.palette.open) closePalette();
@@ -1020,14 +1190,16 @@
     $("e-r").textContent = `${mod}enter`;
     $("o-k").textContent = `${mod}K`;
     $("o-r").textContent = `${mod}enter`;
-    $("sb-kbd").textContent = `${mod}K`;
-    $("run").innerHTML = `Run <kbd>${mod === "⌘" ? "⌘" : "Ctrl "}enter</kbd>`;
+    // Only the keycap is rewritten here: the press keeps its own label span,
+    // because the label is state ("hold to run") and this is a hint.
+    $("run").querySelector("kbd").textContent = `${mod}enter`;
     state.actions = await api.listActions();
     renderSidebar();
     renderExamples();
     await refreshWallet();
     wire();
     if (state.wallet.wallet && state.wallet.wallet.note) $("wallet-note").textContent = state.wallet.wallet.note;
+    paintStrip();
   }
 
   // If the bridge itself is broken (a preload that did not load, an IPC handler
