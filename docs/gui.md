@@ -10,6 +10,45 @@ npm run setup:window     # dependencies, Electron, and what the window still nee
 npm start -- --gui       # open the window (same thing as `npm run app`)
 ```
 
+## If the window does not appear
+
+Start here — it is five seconds and it separates "this machine cannot draw a
+window" from "minter's window is broken":
+
+```bash
+npm run window:doctor
+```
+
+It prints the Electron/Chromium version, the session type, `DISPLAY`/Wayland, the
+screen size and the GPU, then opens one plain window (no preload, no IPC, no
+minter code). If that window appears, Electron and the display are fine and
+minter's own output will say what failed; if it does not, the problem is the
+session, not the app.
+
+Then get the app's own words:
+
+```bash
+MINTER_GUI_DEBUG=1 npm run app      # paths, renderer console, devtools
+```
+
+Since v1.2.1 the window never fails silently: a failure to load, a dead renderer,
+a preload that throws, an unhandled rejection in the boot path and a second
+instance holding the single-instance lock each print a line saying which, with the
+renderer/preload/CLI paths attached.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `another copy is already running (single-instance lock)` | a previous window is still alive | close it, or `pkill -f 'electron .*gui/app/main.js'` |
+| nothing at all, and the doctor's window also does not appear | no usable display/compositor (WSL without WSLg, SSH without `-X`, bare container) | `ssh -X`, `xvfb-run -a npm start -- --gui`, or `--menu` |
+| window appears but is blank | the renderer failed to load — the terminal now says why | the message names the path |
+| `libgtk-3.so.0: cannot open shared object file` | system libraries | `npm run setup:window` prints the command |
+| runs as root, or in a container | Chromium's sandbox needs a setuid helper | `MINTER_NO_SANDBOX=1 npm run app` |
+| Wayland session that refuses X11 clients | Ozone backend | `MINTER_ELECTRON_ARGS="--ozone-platform=wayland" npm run app` |
+
+`MINTER_ELECTRON_ARGS` is a plain passthrough of extra Electron flags, and
+`MINTER_NO_SANDBOX=1` is the only sandbox opt-out — both are explicit, never
+guessed.
+
 ## What you need installed
 
 | What | Who needs it | How |

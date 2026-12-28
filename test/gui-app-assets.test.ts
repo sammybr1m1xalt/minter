@@ -4,6 +4,7 @@
 // left out of dist/ by tsc, and the app then starts with no bridge at all — every
 // button dead, no error in the build. The paths below are the ones main.ts uses.
 
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -21,6 +22,20 @@ const hasElectron = (() => {
 })();
 
 const repo = path.join(__dirname, "..");
+
+describe("window doctor", () => {
+  // The doctor is the thing a stuck operator is told to run, so it has to exist
+  // and stay wired to a script — a broken instruction is worse than none.
+  it("exists, parses, and is reachable as npm run window:doctor", () => {
+    const doctor = path.join(repo, "scripts", "window-doctor.cjs");
+    expect(fs.existsSync(doctor)).toBe(true);
+    // Parse it without running it: the file calls into Electron, which is not what
+    // this suite is testing.
+    expect(() => execFileSync(process.execPath, ["--check", doctor], { stdio: "pipe" })).not.toThrow();
+    const pkg = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8"));
+    expect(pkg.scripts["window:doctor"]).toContain("scripts/window-doctor.cjs");
+  });
+});
 
 describe("app assets", () => {
   it("points the window at the renderer sources", () => {

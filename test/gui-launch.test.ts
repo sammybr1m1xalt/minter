@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { planWindowLaunch, windowEntry, type LaunchInputs } from "../src/gui/launch";
+import { extraElectronArgs, planWindowLaunch, windowEntry, type LaunchInputs } from "../src/gui/launch";
 
 const base: LaunchInputs = {
   binary: "/opt/electron/electron",
@@ -19,6 +19,7 @@ const base: LaunchInputs = {
 
 afterEach(() => {
   delete process.env.MINTER_NO_SANDBOX;
+  delete process.env.MINTER_ELECTRON_ARGS;
 });
 
 describe("planWindowLaunch", () => {
@@ -64,6 +65,27 @@ describe("planWindowLaunch", () => {
     const optOut = planWindowLaunch(base);
     expect(optOut.kind).toBe("window");
     if (optOut.kind === "window") expect(optOut.args).toEqual(["--no-sandbox", base.mainPath]);
+  });
+});
+
+describe("extraElectronArgs", () => {
+  it("splits a passthrough string and ignores blank ones", () => {
+    expect(extraElectronArgs("")).toEqual([]);
+    expect(extraElectronArgs(undefined)).toEqual([]);
+    expect(extraElectronArgs("  --disable-gpu   --ozone-platform=x11 ")).toEqual([
+      "--disable-gpu",
+      "--ozone-platform=x11",
+    ]);
+  });
+
+  it("appends them before the entry point, so the app still receives it", () => {
+    process.env.MINTER_ELECTRON_ARGS = "--ozone-platform=x11";
+    const plan = planWindowLaunch(base);
+    expect(plan).toEqual({
+      kind: "window",
+      binary: base.binary,
+      args: ["--ozone-platform=x11", base.mainPath],
+    });
   });
 });
 

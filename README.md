@@ -74,7 +74,14 @@ You're in the wrong folder. Run `cd minter` first.
 Install [Node.js 18+](https://nodejs.org) and [Git](https://git-scm.com/downloads),
 then reopen your terminal.
 
-**The window will not open** (`libgtk-3.so.0: cannot open shared object file`)
+**The window will not open**
+Run `npm run window:doctor` first: it opens a plain window with no minter code in it,
+so you learn whether the machine can show a window at all. Then
+`MINTER_GUI_DEBUG=1 npm run app` — since v1.2.1 the window reports load failures,
+dead renderers and a second instance holding the lock instead of staying silent.
+See [if the window does not appear](docs/gui.md#if-the-window-does-not-appear).
+
+**`libgtk-3.so.0: cannot open shared object file`**
 Electron needs GTK/NSS libraries that a bare Linux desktop image often lacks.
 `npm run setup:window` prints the exact install command for your distro (and runs it
 when you already have root or passwordless sudo). The CLI never needs them.

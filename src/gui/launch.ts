@@ -56,11 +56,18 @@ export function planWindowLaunch(input: LaunchInputs): LaunchPlan {
       hint: "ssh -X, or: xvfb-run -a npm start -- --gui",
     };
   }
-  const args = [input.mainPath];
-  // Electron's setuid sandbox helper is not usable in many containers; opt out
-  // only when asked, and say so rather than silently weakening the sandbox.
-  if (process.env.MINTER_NO_SANDBOX === "1") args.unshift("--no-sandbox");
-  return { kind: "window", binary: input.binary, args };
+  // Flags are opt-in, never guessed: a window that needs `--no-sandbox` (root, or
+  // a container without a setuid helper) or an Ozone backend (a Wayland session
+  // that will not take X11 clients) has to be asked for, not silently switched.
+  const flags: string[] = [];
+  if (process.env.MINTER_NO_SANDBOX === "1") flags.push("--no-sandbox");
+  flags.push(...extraElectronArgs());
+  return { kind: "window", binary: input.binary, args: [...flags, input.mainPath] };
+}
+
+/** `MINTER_ELECTRON_ARGS="--disable-gpu --ozone-platform=x11"` passthrough. */
+export function extraElectronArgs(raw = process.env.MINTER_ELECTRON_ARGS): string[] {
+  return (raw ?? "").split(/\s+/).filter(Boolean);
 }
 
 /**

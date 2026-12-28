@@ -27,6 +27,29 @@ export { RENDERER_DIR, PRELOAD_PATH };
 let driver: GuiDriver | null = null;
 let mainWindow: BrowserWindow | null = null;
 
+const DEBUG = process.env.MINTER_GUI_DEBUG === "1";
+
+/** The three paths a failure is usually about, in one line for the terminal. */
+function whereToLook(): string {
+  return `renderer ${RENDERER_DIR}\n   preload  ${PRELOAD_PATH}\n   cli      ${CLI_ENTRY}`;
+}
+
+/**
+ * Say what broke, in the terminal, with the paths.
+ *
+ * The first version of this file let a rejected promise in the boot path vanish:
+ * the process stayed alive with no window and no message, which is the worst
+ * possible failure for something a person is waiting on.
+ */
+function report(what: string, detail?: unknown): void {
+  console.error(`\n  ❌ minter window: ${what}`);
+  if (detail !== undefined) {
+    const text = detail instanceof Error ? detail.stack ?? detail.message : String(detail);
+    console.error(`     ${text.split("\n").join("\n     ")}`);
+  }
+  console.error(`     ${whereToLook()}\n`);
+}
+
 function getDriver(): GuiDriver {
   if (!driver) driver = new GuiDriver({ scriptPath: CLI_ENTRY });
   return driver;
@@ -108,11 +131,78 @@ function registerIpc(): void {
   });
 }
 
+/**
+ * Everything after the window object exists: load failures, a dead renderer, a
+ * preload that throws, and the case where nothing ever signals `ready-to-show`
+ * (which would otherwise leave an invisible window and a live process — exactly
+ * the "nothing happens" symptom).
+ */
+function watchRenderer(win: BrowserWindow): void {
+  const wc = win.webContents;
+
+  wc.on("did-fail-load", (_e, code, desc, url) => {
+    report(`the interface failed to load (${code} ${desc})`, url);
+  });
+  wc.on("preload-error", (_e, preloadPath, error) => {
+    report(`the preload script failed — the window will open but stay inert`, `${preloadPath}\n${error?.stack ?? error}`);
+  });
+  wc.on("render-process-gone", (_e, details) => {
+    report("the renderer process died", JSON.stringify(details));
+  });
+  // Renderer errors are otherwise invisible from the terminal; a console error is
+  // usually the reason a half-drawn window is half-drawn.
+  wc.on("console-message", (...args: any[]) => {
+    const first = args[1];
+    if (first && typeof first === "object") {
+      if (first.level === "error" || first.level === "warning") console.error(`  [renderer] ${first.message}`);
+      return;
+    }
+    if (typeof first === "number" && first >= 2) console.error(`  [renderer] ${args[2]}`);
+  });
+
+  win.once("ready-to-show", () => {
+    win.show();
+    if (DEBUG) wc.openDevTools({ mode: "detach" });
+  });
+
+  const fallback = setTimeout(() => {
+    if (!win.isVisible()) {
+      console.error("  minter window: nothing signalled ready-to-show — showing it anyway (the page may be blank)");
+      win.show();
+    }
+  }, 2500);
+  win.on("closed", () => clearTimeout(fallback));
+}
+
+function start(): void {
+  try {
+    registerIpc();
+  } catch (e) {
+    report("IPC registration failed — the window will open but cannot run anything", e);
+  }
+  const win = createWindow({ show: false });
+  watchRenderer(win);
+}
+
 // Only boot the app when this file is the entry point: the screenshot harness
 // requires createWindow() without dragging the whole lifecycle along.
 if (require.main === module) {
+  process.on("uncaughtException", (e) => report("uncaught exception", e));
+  process.on("unhandledRejection", (e) => report("unhandled rejection", e));
+
+  if (DEBUG) {
+    app.commandLine.appendSwitch("enable-logging");
+    console.error(`  minter window [debug]\n     ${whereToLook()}\n`);
+  }
+
   const single = app.requestSingleInstanceLock();
   if (!single) {
+    // A previous run is still holding the lock: say so, or this looks like
+    // "the window never opens" when in fact it is already open somewhere.
+    console.error(
+      "  minter window: another copy is already running (single-instance lock).\n" +
+        "     close it, or: pkill -f 'electron .*gui/app/main.js'"
+    );
     app.quit();
   } else {
     app.on("second-instance", () => {
@@ -121,13 +211,18 @@ if (require.main === module) {
         mainWindow.focus();
       }
     });
-    app.whenReady().then(() => {
-      registerIpc();
-      createWindow();
-      app.on("activate", () => {
-        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    app
+      .whenReady()
+      .then(() => {
+        start();
+        app.on("activate", () => {
+          if (BrowserWindow.getAllWindows().length === 0) createWindow();
+        });
+      })
+      .catch((e) => {
+        report("the window could not start", e);
+        app.exit(1);
       });
-    });
     app.on("window-all-closed", () => {
       if (process.platform !== "darwin") app.quit();
     });
