@@ -214,7 +214,17 @@ describe("gui server runs", () => {
 
 describe("gui server passphrase handling", () => {
   it("hands the passphrase to the child env, never to argv or a response body", async () => {
-    const { gui, calls } = await launch();
+    const { gui, calls } = await launch({
+      // Stand in for a real encrypted wallet file; the check itself has its own suite.
+      verifyPassphrase: () => ({
+        state: "encrypted",
+        path: "wallets.json",
+        verified: true,
+        usable: true,
+        walletCount: 1,
+        note: "unlocked wallets.json (1 wallet)",
+      }),
+    });
     const secret = "correct horse battery staple";
 
     const put = await fetch(`${base(gui)}/api/wallet`, {
@@ -222,7 +232,9 @@ describe("gui server passphrase handling", () => {
       headers: { "x-minter-token": "test-token-0123456789", "content-type": "application/json" },
       body: JSON.stringify({ passphrase: secret }),
     });
-    expect(await put.json()).toEqual({ held: true });
+    const putBody = await put.json();
+    expect(putBody.held).toBe(true);
+    expect(putBody.wallet.verified).toBe(true);
 
     const res = await fetch(`${base(gui)}/api/run`, {
       method: "POST",
@@ -258,6 +270,75 @@ describe("gui server passphrase handling", () => {
     expect(calls[0].env.WALLETS_PASSPHRASE).toBeUndefined();
   });
 
+  it("refuses to hold a passphrase that does not open the wallet file", async () => {
+    // The bug this replaces: any string lit the "unlocked" badge, and the failure
+    // only surfaced later inside a child, which reads exactly like a broken UI.
+    const { gui } = await launch({
+      verifyPassphrase: (pass: string) => ({
+        state: "encrypted",
+        path: "wallets.json",
+        verified: pass === "the right one",
+        usable: pass === "the right one",
+        walletCount: pass === "the right one" ? 2 : null,
+        note: pass === "the right one" ? "unlocked wallets.json (2 wallets)" : "wrong passphrase, or the encrypted wallet file is damaged.",
+      }),
+    });
+    const bad = await fetch(`${base(gui)}/api/wallet`, {
+      method: "POST",
+      headers: { "x-minter-token": "test-token-0123456789", "content-type": "application/json" },
+      body: JSON.stringify({ passphrase: "a typo" }),
+    });
+    expect(bad.status).toBe(400);
+    const badBody = await bad.json();
+    expect(badBody.held).toBe(false);
+    expect(badBody.note).toMatch(/wrong passphrase/i);
+    expect(gui.hasWalletPassphrase()).toBe(false);
+
+    const good = await fetch(`${base(gui)}/api/wallet`, {
+      method: "POST",
+      headers: { "x-minter-token": "test-token-0123456789", "content-type": "application/json" },
+      body: JSON.stringify({ passphrase: "the right one" }),
+    });
+    expect(good.status).toBe(200);
+    const goodBody = await good.json();
+    expect(goodBody.held).toBe(true);
+    expect(goodBody.wallet.verified).toBe(true);
+    expect(goodBody.wallet.walletCount).toBe(2);
+    expect(gui.hasWalletPassphrase()).toBe(true);
+    // The note is a report about the file, never a copy of the secret.
+    expect(JSON.stringify(goodBody)).not.toContain("the right one");
+  });
+
+  it("does not hold a passphrase when there is no wallet file to unlock", async () => {
+    const { gui } = await launch({
+      verifyPassphrase: () => ({
+        state: "absent",
+        path: "wallets.json",
+        verified: false,
+        usable: false,
+        walletCount: null,
+        note: "no wallet file at wallets.json — keys would have to come from the environment, so nothing was unlocked",
+      }),
+    });
+    const res = await fetch(`${base(gui)}/api/wallet`, {
+      method: "POST",
+      headers: { "x-minter-token": "test-token-0123456789", "content-type": "application/json" },
+      body: JSON.stringify({ passphrase: "anything" }),
+    });
+    // 200: nothing was wrong with the request, there is simply nothing to unlock.
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.held).toBe(false);
+    expect(body.note).toMatch(/no wallet file/);
+    expect(gui.hasWalletPassphrase()).toBe(false);
+
+    // …and /api/actions keeps showing the reason, so a reload cannot hide it.
+    const actions = await fetch(`${base(gui)}/api/actions?token=test-token-0123456789`);
+    const a = await actions.json();
+    expect(a.walletPassphraseHeld).toBe(false);
+    expect(a.wallet.note).toMatch(/no wallet file/);
+  });
+
   it("forgets the passphrase on request, and rejects an empty one", async () => {
     const { gui } = await launch();
     const empty = await fetch(`${base(gui)}/api/wallet`, {
@@ -274,7 +355,7 @@ describe("gui server passphrase handling", () => {
       headers: { "x-minter-token": "test-token-0123456789", "content-type": "application/json" },
       body: JSON.stringify({ passphrase: null }),
     });
-    expect(await forget.json()).toEqual({ held: false });
+    expect((await forget.json()).held).toBe(false);
     expect(gui.hasWalletPassphrase()).toBe(false);
   });
 });

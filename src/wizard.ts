@@ -2494,6 +2494,12 @@ export async function promptWalletPassphrase(): Promise<void> {
     return; // A malformed file is reported by the loader, not here.
   }
   if (sessionWalletPassphrase) return;
+  // An env-provided passphrase IS an available passphrase — this function's own
+  // contract. Prompting anyway meant every headless child (the GUI, docker, CI,
+  // any `stdio: ignore` spawn) printed "Passphrase for …:" and then read an empty
+  // answer off a closed stdin: noise at best, and a false "locked" impression at
+  // worst, since the loader uses the env value a moment later regardless.
+  if ((process.env.WALLETS_PASSPHRASE ?? "").trim()) return;
   if (walletPassphrasePrompted) return;
   walletPassphrasePrompted = true;
   const typed = await askHidden(`Passphrase for ${file}: `);

@@ -33,6 +33,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { ACTIONS, actionById, buildArgv, type GuiAction } from "./actions";
 import { renderAppCss, renderAppJs, renderHtml, renderTokenPage } from "./ui";
 import { swallow } from "../swallow";
+import { checkWalletPassphrase, type WalletPassCheck } from "./wallet-check";
 
 export interface Job {
   id: string;
@@ -77,6 +78,8 @@ export interface GuiServerOptions {
   /** Called when a job finishes (the CLI's own logger already writes a log). */
   onJobEnd?: (job: Job) => void;
   maxLines?: number;
+  /** Injected in tests; defaults to the real wallet-file check. */
+  verifyPassphrase?: (pass: string) => WalletPassCheck;
 }
 
 export interface GuiServer {
@@ -89,6 +92,8 @@ export interface GuiServer {
   /** Secrets are held here for the life of the process only. */
   setWalletPassphrase: (pass: string | null) => void;
   hasWalletPassphrase: () => boolean;
+  /** What the wallet file looked like the last time an unlock was attempted. */
+  walletReport: () => WalletPassCheck | null;
 }
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -204,7 +209,9 @@ export function createGuiServer(opts: GuiServerOptions = {}): GuiServer {
   const children = new Map<string, ChildHandle>();
   const subscribers = new Map<string, Set<http.ServerResponse>>();
   let walletPassphrase: string | null = null;
+  let walletReport: WalletPassCheck | null = null;
   let boundPort = opts.port ?? 0;
+  const verifyPassphrase = opts.verifyPassphrase ?? ((pass: string) => checkWalletPassphrase(pass));
 
   const spawnImpl: SpawnFn = opts.spawnImpl ?? defaultSpawn;
   const execPath = opts.execPath ?? process.execPath;
@@ -332,6 +339,7 @@ export function createGuiServer(opts: GuiServerOptions = {}): GuiServer {
           actions: ACTIONS,
           chainCount: ACTIONS.length,
           walletPassphraseHeld: !!walletPassphrase,
+          wallet: walletReport,
         });
       }
 
@@ -355,14 +363,33 @@ export function createGuiServer(opts: GuiServerOptions = {}): GuiServer {
         const body = await readBody(req);
         if (body?.passphrase === null) {
           walletPassphrase = null;
-          return json(res, 200, { held: false });
+          walletReport = null;
+          return json(res, 200, { held: false, note: "forgotten" });
         }
         const pass = typeof body?.passphrase === "string" ? body.passphrase : "";
         if (!pass) return json(res, 400, { error: "passphrase must be a non-empty string" });
+
         // A headless GUI is the only place a passphrase is typed outside the
-        // terminal's masked prompt. Hold it in memory, say so, and never log it.
+        // terminal's masked prompt, so storing it is not enough: check that it
+        // opens the wallet file this CLI would actually read, and refuse to hold
+        // a secret that cannot work. "Held" without "verified" was the bug.
+        let check: WalletPassCheck;
+        try {
+          check = verifyPassphrase(pass);
+        } catch (e: any) {
+          walletReport = null;
+          return json(res, 500, { held: false, error: e?.message ?? "could not check the wallet file" });
+        }
+        walletReport = check;
+        if (!check.usable) {
+          walletPassphrase = null;
+          const status = check.state === "encrypted" ? 400 : 200;
+          return json(res, status, { held: false, note: check.note, wallet: check });
+        }
+        // Held in memory for the life of this process only; never argv, never a
+        // log line, never in a response.
         walletPassphrase = pass;
-        return json(res, 200, { held: true });
+        return json(res, 200, { held: true, note: check.note, wallet: check });
       }
 
       if (req.method === "POST" && url.pathname === "/api/run") {
@@ -436,6 +463,7 @@ export function createGuiServer(opts: GuiServerOptions = {}): GuiServer {
       walletPassphrase = pass;
     },
     hasWalletPassphrase: () => !!walletPassphrase,
+    walletReport: () => walletReport,
   } as GuiServer;
 }
 

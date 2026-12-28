@@ -58,7 +58,19 @@ its buffered output. *Stop* sends `SIGTERM`, then `SIGKILL` after 3 s.
 ## The wallet passphrase
 
 This is the one place a passphrase is typed outside the terminal's masked prompt.
-The GUI holds it **in memory for the life of the server process only**:
+**Unlocking is verified, not assumed.** The passphrase is checked against the wallet
+file this CLI would actually read (`WALLETS_FILE` or `wallets.json`) before it is
+held at all, and the badge says which of these happened:
+
+| What the file is | What happens |
+|---|---|
+| encrypted, passphrase opens it | held; the badge reads `unlocked wallets.json (2 wallets)` |
+| encrypted, passphrase does not open it | **not** held; `wrong passphrase, or the encrypted wallet file is damaged` |
+| no file at that path | **not** held; says so — keys must come from the environment, so there is nothing to unlock |
+| unencrypted | **not** held; says no passphrase is needed |
+| unreadable / unsupported version | **not** held; reports the reason |
+
+A held passphrase is kept **in memory for the life of the server process only**:
 
 - it goes to the child as the environment variable `WALLETS_PASSPHRASE`, the same
   channel `getpass` feeds in a terminal;
@@ -68,8 +80,12 @@ The GUI holds it **in memory for the life of the server process only**:
 - *Forget* drops it immediately; Ctrl+C and process exit do too.
 
 If you do not enter one, signing commands will try to prompt on stdin. A child of
-the GUI has no stdin, so such a run stalls instead of minting. The registry warns
-about this rather than guessing `--yes` for you.
+the GUI has no stdin, so such a run aborts ("Input closed") instead of minting. The
+registry warns about this rather than guessing `--yes` for you.
+
+Once held, the passphrase is never a prompt in the child either: the loader prefers
+`WALLETS_PASSPHRASE` and `promptWalletPassphrase` no longer asks when that variable is
+set, so a GUI-spawned run prints no "Passphrase for …:" line at all.
 
 ## What protects the port
 

@@ -140,6 +140,7 @@ main{display:grid;grid-template-columns:260px 1fr;height:calc(100% - 53px)}
 .note{color:var(--dim);font-size:11px}
 .warnings{margin-top:8px;display:flex;flex-direction:column;gap:4px}
 .warn-line{color:var(--warn);font-size:11px}
+.ok-line{color:var(--ok)}
 .out{flex:1;overflow:auto;margin:0;white-space:pre-wrap;word-break:break-word;
   background:#0a0e13;border:1px solid var(--line);border-radius:6px;padding:8px;min-height:180px}
 .out .err{color:var(--bad)}
@@ -380,6 +381,10 @@ async function loadActions() {
   allActions = res.actions || [];
   setChip("chip-actions", "actions " + allActions.length);
   setChip("chip-wallet", res.walletPassphraseHeld ? "wallet: unlocked" : "wallet: locked", res.walletPassphraseHeld ? "on" : "");
+  if (!res.walletPassphraseHeld && res.wallet && res.wallet.note) {
+    $("warnings").textContent = "";
+    $("warnings").appendChild(el("div", "warn-line", res.wallet.note));
+  }
   renderActions();
 }
 
@@ -397,17 +402,27 @@ $("view-toggle").addEventListener("click", () => {
   $("table").classList.toggle("hidden", view === "console");
   if (view === "table") renderTable();
 });
+function walletNote(res) {
+  const text = res.error || res.note || "";
+  $("warnings").textContent = "";
+  if (!text) return;
+  $("warnings").appendChild(el("div", res.held ? "warn-line ok-line" : "warn-line", text));
+}
+
 $("unlock").addEventListener("click", async () => {
   const pass = $("pass").value;
-  if (!pass) return;
+  if (!pass) {
+    walletNote({ note: "type the passphrase first" });
+    return;
+  }
   const res = await api("/api/wallet", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ passphrase: pass }),
   });
   $("pass").value = "";
-  setChip("chip-wallet", res.held ? "wallet: unlocked" : "wallet: locked", res.held ? "on" : "");
-  if (!res.held && res.error) alert(res.error);
+  setChip("chip-wallet", res.held ? "wallet: unlocked" : "wallet: locked", res.held ? "on" : "warn");
+  walletNote(res);
 });
 $("forget").addEventListener("click", async () => {
   await api("/api/wallet", {
