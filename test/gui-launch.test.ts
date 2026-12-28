@@ -6,8 +6,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { extraElectronArgs, planWindowLaunch, windowEntry, type LaunchInputs } from "../src/gui/launch";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  MIN_ELECTRON_MAJOR,
+  extraElectronArgs,
+  findElectron,
+  majorOf,
+  planWindowLaunch,
+  windowEntry,
+  type LaunchInputs,
+} from "../src/gui/launch";
 
 const base: LaunchInputs = {
   binary: "/opt/electron/electron",
@@ -103,5 +111,93 @@ describe("windowEntry", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+/** A fake Electron package: <dir>/path.txt + <dir>/dist/<rel> + package.json. */
+function fakeElectron(root: string, version: string, rel = "electron") {
+  const dir = path.join(root, "electron");
+  fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "path.txt"), rel);
+  fs.writeFileSync(path.join(dir, "dist", rel), "#!/bin/sh\n");
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "electron", version }));
+  return dir;
+}
+
+describe("finding an Electron anywhere on the machine", () => {
+  let tmp: string;
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "minter-electron-"));
+  });
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("reads the version out of the package it found", () => {
+    const dir = fakeElectron(tmp, "45.8.2");
+    const found = findElectron({ packageDirs: [dir], pathDirs: [], platform: "linux" });
+    expect(found).toMatchObject({ version: "45.8.2", source: "given" });
+    expect(found!.binary).toBe(path.join(dir, "dist", "electron"));
+  });
+
+  it("accepts a global npm prefix when this project has none", () => {
+    const prefix = path.join(tmp, "prefix");
+    const dir = path.join(prefix, "lib", "node_modules");
+    fs.mkdirSync(path.join(dir, "electron", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "electron", "path.txt"), "electron");
+    fs.writeFileSync(path.join(dir, "electron", "dist", "electron"), "");
+    fs.writeFileSync(path.join(dir, "electron", "package.json"), JSON.stringify({ version: "41.7.1" }));
+
+    const found = findElectron({
+      env: { npm_config_prefix: prefix },
+      packageDirs: undefined,
+      pathDirs: [],
+      platform: "linux",
+    });
+    // npm_config_prefix is one of the places looked at; finding it there is what
+    // makes `npm i -g electron` usable.
+    expect(found?.version).toBe("41.7.1");
+  });
+
+  it("falls back to a bare electron on PATH", () => {
+    const bin = path.join(tmp, "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, "electron"), "");
+    const found = findElectron({ packageDirs: [path.join(tmp, "nothing-here")], pathDirs: [bin], platform: "linux" });
+    expect(found).toMatchObject({ source: "PATH", version: null });
+  });
+
+  it("returns null rather than guessing", () => {
+    expect(findElectron({ packageDirs: [], pathDirs: [], platform: "linux" })).toBeNull();
+  });
+
+  it("launches an old Electron with a warning instead of refusing", () => {
+    const plan = planWindowLaunch({ ...base, electronVersion: "11.4.0" });
+    expect(plan.kind).toBe("window");
+    if (plan.kind !== "window") throw new Error("unreachable");
+    expect(plan.warn).toContain("11.4.0");
+    expect(plan.warn).toContain(String(MIN_ELECTRON_MAJOR));
+  });
+
+  it("says nothing extra for a version it knows", () => {
+    for (const v of ["22.0.0", "41.7.1", "45.8.2", null, undefined]) {
+      const plan = planWindowLaunch({ ...base, electronVersion: v });
+      expect(plan.kind).toBe("window");
+      if (plan.kind === "window") expect(plan.warn).toBeUndefined();
+    }
+  });
+
+  it("reports the version it is about to run", () => {
+    const plan = planWindowLaunch({ ...base, electronVersion: "45.8.2", electronSource: "global npm" });
+    if (plan.kind !== "window") throw new Error("expected the window");
+    expect(plan.version).toBe("45.8.2");
+    expect(plan.source).toBe("global npm");
+  });
+
+  it("parses majors out of prereleases and rubbish", () => {
+    expect(majorOf("45.8.2")).toBe(45);
+    expect(majorOf("46.0.0-beta.3")).toBe(46);
+    expect(majorOf("")).toBeNull();
+    expect(majorOf(null)).toBeNull();
   });
 });

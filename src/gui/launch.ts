@@ -16,6 +16,10 @@ import * as path from "node:path";
 export interface LaunchInputs {
   /** Absolute path to the Electron binary, or null when it is not installed. */
   binary: string | null;
+  /** Version of that Electron, when it could be read without spawning it. */
+  electronVersion?: string | null;
+  /** Where it was found: "this project", "global npm", "PATH"… */
+  electronSource?: string;
   /** Does the compiled window exist? */
   mainBuilt: boolean;
   platform: NodeJS.Platform;
@@ -26,8 +30,31 @@ export interface LaunchInputs {
 }
 
 export type LaunchPlan =
-  | { kind: "window"; binary: string; args: string[] }
+  | {
+      kind: "window";
+      binary: string;
+      args: string[];
+      version?: string | null;
+      source?: string;
+      warn?: string;
+    }
   | { kind: "menu"; reason: string; hint: string };
+
+/**
+ * The oldest Electron the window's code is written for.
+ *
+ * Not a gate. Anything older is still launched — with a warning — because refusing
+ * to open a window that would have worked is worse than opening one that might
+ * not. What needs this floor: `senderFrame` on IPC events, `preload-error`,
+ * `render-process-gone` and `setPermissionCheckHandler`.
+ */
+export const MIN_ELECTRON_MAJOR = 22;
+
+/** Major version of a semver-ish string, or null. */
+export function majorOf(version: string | null | undefined): number | null {
+  const m = /^(\d+)/.exec((version ?? "").trim());
+  return m ? Number(m[1]) : null;
+}
 
 /**
  * Decide between opening the window and falling back to the shell menu.
@@ -62,7 +89,22 @@ export function planWindowLaunch(input: LaunchInputs): LaunchPlan {
   const flags: string[] = [];
   if (process.env.MINTER_NO_SANDBOX === "1") flags.push("--no-sandbox");
   flags.push(...extraElectronArgs());
-  return { kind: "window", binary: input.binary, args: [...flags, input.mainPath] };
+  const major = majorOf(input.electronVersion);
+  const warn =
+    major !== null && major < MIN_ELECTRON_MAJOR
+      ? `Electron ${input.electronVersion} is older than the ${MIN_ELECTRON_MAJOR} this window's code expects — trying anyway.`
+      : undefined;
+  // Fields are only set when they are known: a plan for a plain local install
+  // should compare equal to what it always was.
+  const plan: Extract<LaunchPlan, { kind: "window" }> = {
+    kind: "window",
+    binary: input.binary,
+    args: [...flags, input.mainPath],
+  };
+  if (input.electronVersion) plan.version = input.electronVersion;
+  if (input.electronSource) plan.source = input.electronSource;
+  if (warn) plan.warn = warn;
+  return plan;
 }
 
 /** `MINTER_ELECTRON_ARGS="--disable-gpu --ozone-platform=x11"` passthrough. */
@@ -70,34 +112,132 @@ export function extraElectronArgs(raw = process.env.MINTER_ELECTRON_ARGS): strin
   return (raw ?? "").split(/\s+/).filter(Boolean);
 }
 
-/**
- * Locate the Electron binary without importing electron (importing it from the
- * CLI would pull a devDependency into the default program and break `tsc` on a
- * checkout that only wants the CLI).
- */
-export function findElectronBinary(): string | null {
-  const candidates: string[] = [];
-  try {
-    const pkg = require.resolve("electron/package.json", { paths: [process.cwd(), __dirname] });
-    candidates.push(path.dirname(pkg));
-  } catch (e) {
-    /* not resolvable from here; fall through to the filesystem guesses */
-  }
-  candidates.push(
-    path.join(__dirname, "..", "..", "node_modules", "electron"),
-    path.join(process.cwd(), "node_modules", "electron")
-  );
+export interface ElectronInstall {
+  /** Absolute path to the executable. */
+  binary: string;
+  /** Version read from the package next to it, when there is one. */
+  version: string | null;
+  /** Human description of where it came from, for the debug line. */
+  source: string;
+}
 
-  for (const dir of candidates) {
-    try {
-      const rel = fs.readFileSync(path.join(dir, "path.txt"), "utf8").trim();
-      const binary = path.join(dir, "dist", rel);
-      if (fs.existsSync(binary)) return binary;
-    } catch (e) {
-      /* try the next candidate */
+export interface FindElectronOptions {
+  env?: NodeJS.ProcessEnv;
+  /** Electron package directories to try, in order (overrides the defaults). */
+  packageDirs?: string[];
+  /** Directories to scan for a bare `electron` executable (overrides PATH). */
+  pathDirs?: string[];
+  platform?: NodeJS.Platform;
+  exists?: (file: string) => boolean;
+}
+
+/** The `electron` package directory as it would sit in a global npm prefix. */
+function globalPackageDirs(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, execPath: string): string[] {
+  const dirs: string[] = [];
+  const prefixLib = (prefix: string) =>
+    platform === "win32" ? path.join(prefix, "node_modules") : path.join(prefix, "lib", "node_modules");
+
+  if (env.npm_config_prefix) dirs.push(path.join(prefixLib(env.npm_config_prefix), "electron"));
+  if (env.NPM_CONFIG_PREFIX) dirs.push(path.join(prefixLib(env.NPM_CONFIG_PREFIX), "electron"));
+  // Where the running node lives is the best guess for the prefix it came with.
+  dirs.push(path.join(prefixLib(path.dirname(execPath)), "electron"));
+  // A node from a distro package: /usr/bin/node → /usr/lib/node_modules.
+  dirs.push(path.join(prefixLib(path.dirname(execPath)), "electron"));
+  dirs.push(
+    path.join(prefixLib("/usr/local"), "electron"),
+    path.join(prefixLib("/usr"), "electron"),
+    ...(env.HOME ? [path.join(env.HOME, ".npm-global", "lib", "node_modules", "electron")] : [])
+  );
+  return dirs;
+}
+
+/**
+ * Find an Electron to run the window with, wherever it is on this machine.
+ *
+ * The order is "most specific first": this project's devDependency, then a global
+ * install, then a bare `electron` on PATH (a distro package or a system-wide
+ * install). Any version is accepted; see MIN_ELECTRON_MAJOR for what is warned
+ * about rather than refused.
+ *
+ * Nothing here imports electron: on a checkout that only wants the CLI, importing
+ * a devDependency would break `tsc`.
+ */
+export function findElectron(opts: FindElectronOptions = {}): ElectronInstall | null {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const exists = opts.exists ?? fs.existsSync;
+
+  const packageDirs = opts.packageDirs ?? defaultPackageDirs(env, platform);
+  for (let i = 0; i < packageDirs.length; i++) {
+    const dir = packageDirs[i];
+    const found = binaryInPackage(dir, platform, exists);
+    if (!found) continue;
+    const version = readPackageVersion(dir);
+    const source = opts.packageDirs ? "given" : i === 0 ? "this project" : "global npm";
+    return { binary: found, version, source };
+  }
+
+  // A bare executable: a distro package, or `electron` put on PATH by hand. There
+  // is no package.json beside it to read a version from, so the boot line reports
+  // whatever the binary says.
+  const pathDirs = opts.pathDirs ?? (env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  const names = platform === "win32" ? ["electron.exe", "electron.cmd", "electron"] : ["electron"];
+  for (const dir of pathDirs) {
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      if (exists(candidate)) return { binary: candidate, version: null, source: "PATH" };
     }
   }
   return null;
+}
+
+/** This project's copy first, then the global ones. */
+function defaultPackageDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
+  const dirs: string[] = [];
+  try {
+    dirs.push(path.dirname(require.resolve("electron/package.json", { paths: [process.cwd(), __dirname] })));
+  } catch (e) {
+    /* not resolvable from here; fall through to the filesystem guesses */
+  }
+  dirs.push(path.join(__dirname, "..", "..", "node_modules", "electron"));
+  dirs.push(path.join(process.cwd(), "node_modules", "electron"));
+  dirs.push(...globalPackageDirs(platform, env, process.execPath));
+  return dirs;
+}
+
+/** `<pkg>/path.txt` names the executable inside `<pkg>/dist`. */
+function binaryInPackage(dir: string, platform: NodeJS.Platform, exists: (f: string) => boolean): string | null {
+  const guesses = () => [
+    path.join(dir, "dist", platform === "win32" ? "electron.exe" : "electron"),
+    path.join(dir, "dist", platform === "darwin" ? "Electron.app/Contents/MacOS/Electron" : "electron"),
+  ];
+  try {
+    const rel = fs.readFileSync(path.join(dir, "path.txt"), "utf8").trim();
+    if (rel) {
+      const binary = path.join(dir, "dist", rel);
+      if (exists(binary)) return binary;
+    }
+  } catch (e) {
+    /* no path.txt: fall back to the conventional names below */
+  }
+  return guesses().find(exists) ?? null;
+}
+
+function readPackageVersion(dir: string): string | null {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    return typeof pkg.version === "string" ? pkg.version : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Locate the Electron binary without importing electron.
+ * Kept for callers that only want the path; `findElectron` carries the version too.
+ */
+export function findElectronBinary(): string | null {
+  return findElectron()?.binary ?? null;
 }
 
 /**
@@ -112,8 +252,11 @@ export function windowEntry(distRoot = path.join(__dirname, "..")): { mainPath: 
 /** Everything planWindowLaunch needs, gathered from the machine. */
 export function launchInputs(): LaunchInputs {
   const entry = windowEntry();
+  const electron = findElectron();
   return {
-    binary: findElectronBinary(),
+    binary: electron?.binary ?? null,
+    electronVersion: electron?.version ?? null,
+    electronSource: electron?.source,
     mainBuilt: entry.mainBuilt,
     mainPath: entry.mainPath,
     platform: process.platform,

@@ -77,7 +77,7 @@ guessed.
 | **Node 18+** | everyone | [nodejs.org](https://nodejs.org), or `nvm install 20` |
 | npm packages | everyone | `npm run setup` (or `npm install`) |
 | a built `dist/` | everyone | `npm run setup` (or `npm run build`) |
-| **Electron** — ~100 MB, a devDependency | the window | `npm start -- --gui` installs it on the first window run (or `npm run setup:window` to do just that) |
+| **Electron** — ~100 MB, a devDependency | the window | `npm start -- --gui` installs it on the first window run (or `npm run setup:window` to do just that). Any copy already on the machine is used instead: see below |
 | GTK / NSS / GBM libraries (Linux) | the window | the command `npm run setup:window` prints |
 | a display (`DISPLAY`, Wayland, or Xvfb) | the window | `ssh -X`, or `xvfb-run -a npm run app` |
 | Chrome/Chromium, via `CHROME_PATH` | `--site-plan --browser` only | install Chrome, or `npx playwright install chromium` |
@@ -122,6 +122,31 @@ argv with the same `buildArgv` the tests already pin and spawns the same
 - `unknown ≠ zero`: an unreadable price, balance or gas estimate is still a refusal.
 - The third-party auth-gate scan still runs first on `--mints`.
 - A blank required field is refused before a child process exists.
+
+## Which Electron it uses
+
+The window runs on whatever Electron the machine already has. In order:
+
+1. **this project's** `node_modules/electron` (the devDependency),
+2. a **global** install (`npm i -g electron`, or whatever `npm prefix` points at),
+3. a bare **`electron` on `PATH`** — a distro package or a system-wide install.
+
+The first one found wins, and `--gui` says which it used:
+
+```
+opening the minter window… (Electron 45.8.2)
+opening the minter window… (Electron 41.7.1 from global npm)
+```
+
+Versions are not gated. The window's code targets Electron **22 or newer** (that is
+where `senderFrame`, `preload-error`, `render-process-gone` and
+`setPermissionCheckHandler` all exist); anything older still starts, with a warning
+line, because refusing to open a window that might work is worse than opening one
+that might not. Newer is fine — 41 and 45 are both tested, and
+`MINTER_GUI_DEBUG=1` reports the exact version and paths at boot.
+
+That is also why `package.json` asks for `electron >= 41` rather than one major: a
+machine that already has a newer Electron should not be forced into a downgrade.
 
 ## Building a single binary
 

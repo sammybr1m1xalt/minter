@@ -366,7 +366,12 @@ async function main(): Promise<void> {
     const plan = planWindowLaunch(launchInputs());
     if (plan.kind === "window") {
       const { spawn } = await import("node:child_process");
-      console.log(chalk.gray("  opening the minter window…"));
+      if (plan.warn) console.log(chalk.yellow(`  ${plan.warn}`));
+      // Which Electron, and where it came from: the first question anyone asks when
+      // a window misbehaves on a machine someone else set up.
+      const where = plan.source && plan.source !== "this project" ? ` from ${plan.source}` : "";
+      const version = plan.version ? ` (Electron ${plan.version}${where})` : "";
+      console.log(chalk.gray(`  opening the minter window…${version}`));
       // The window owns the terminal until it closes; its exit code is ours.
       const code = await new Promise<number>((resolve) => {
         const child = spawn(plan.binary, plan.args, { stdio: "inherit" });

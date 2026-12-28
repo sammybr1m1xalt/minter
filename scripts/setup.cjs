@@ -237,9 +237,48 @@ function stepBuild() {
   return false;
 }
 
+/**
+ * An Electron that is not this project's devDependency still runs the window: a
+ * global npm install or a distro package is fine. Only when there is none anywhere
+ * is installing one the answer.
+ */
+function systemElectron() {
+  const names = process.platform === "win32" ? ["electron.exe", "electron.cmd"] : ["electron"];
+  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
+    if (!dir) continue;
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      try {
+        if (fs.existsSync(candidate)) return candidate;
+      } catch (e) {
+        /* ignore an unreadable PATH entry */
+      }
+    }
+  }
+  const prefixes = [process.env.npm_config_prefix, path.dirname(path.dirname(process.execPath)), "/usr/local", "/usr"]
+    .filter(Boolean);
+  for (const prefix of prefixes) {
+    const dir =
+      process.platform === "win32"
+        ? path.join(prefix, "node_modules", "electron")
+        : path.join(prefix, "lib", "node_modules", "electron");
+    try {
+      if (fs.existsSync(path.join(dir, "package.json"))) return dir;
+    } catch (e) {
+      /* keep looking */
+    }
+  }
+  return null;
+}
+
 function stepElectron() {
   if (missingModules(["electron"]).length === 0) {
     ok("Electron present (the window)");
+    return true;
+  }
+  const elsewhere = systemElectron();
+  if (elsewhere) {
+    ok(`Electron present (the window): ${elsewhere}`);
     return true;
   }
   warn("Electron is not installed — only the window needs it");

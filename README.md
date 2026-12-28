@@ -101,6 +101,12 @@ Electron needs GTK/NSS libraries that a bare Linux desktop image often lacks.
 `npm run setup:window` prints the exact install command for your distro (and runs it
 when you already have root or passwordless sudo). The CLI never needs them.
 
+**Electron version**
+The window uses whichever Electron is on the machine — this project's, a global
+one, or `electron` on `PATH` — and `--gui` prints which. Anything from v22 up runs;
+older starts with a warning. See [which Electron it
+uses](docs/gui.md#which-electron-it-uses).
+
 </details>
 
 ---
