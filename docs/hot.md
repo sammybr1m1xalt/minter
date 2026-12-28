@@ -14,9 +14,36 @@ that ranks contracts by activity. Two log shapes are scanned: ERC-721
 `Transfer` with `from = 0`, and ERC-1155 `TransferSingle`/`TransferBatch` with
 `from = 0`. Logs are grouped by contract and ranked by **distinct minters**,
 not event count: a batch minter or an airdrop claim can produce hundreds of
-events from one address. Definite ERC-20 mints are excluded from the target
-list (most ERC-20s do not implement ERC-165, so detection is by `decimals()` +
-`balanceOf()`, not an interface query).
+events from one address.
+
+### Every kind of mint is reported, and every row is targetable
+
+The table is what the scan found — all of it. A contract whose mint events are
+token mints (an ERC-20 `Transfer` from the zero address looks exactly like an NFT
+mint in raw logs) is **ranked, listed and numbered like any other row**, and its
+type column says so: `erc20`, `erc721`, `erc1155`, `721/1155`, `unknown-nft`, or
+`erc20-like` for the common case where most ERC-20s do not implement ERC-165 and
+detection has to be `decimals()` + `balanceOf()` rather than an interface query.
+Those rows also carry `info:erc20-mint` in their flags, and one line above the
+table says how many there are.
+
+Nothing is filtered out of the ranking, because a ranking that hides rows is not
+a ranking: you cannot see what was found, cannot see the type that explained the
+hidden row, and cannot aim at it. Aiming works — `--target 3` will target an
+`erc20-like` row exactly as it targets an `erc721` one — and whether a mint can
+actually be **built** there is decided later, by the pre-mint contract screen,
+which answers from the chain and prints its findings:
+
+```
+❌ Pre-mint screen blocked 0x1928…8476: nothing was sent.
+   refuse: not-an-nft-standard — The contract implements ERC165 but claims
+   neither ERC721 nor ERC1155 — by its own declaration it is not an NFT, so
+   minting here would buy a different kind of token.
+```
+
+So a token row is reported, targetable, and refused on the evidence if a mint
+cannot exist there — not pre-emptively dropped from a table. If tokens are what
+you actually want to rank, `--tokens-hot` ranks ERC-20s as tokens.
 
 `--chain` takes **several keys**, not just one: `--chain bnb,ethereum`,
 `--chain bnb ethereum`, or repeated `--chain bnb --chain ethereum` all work,

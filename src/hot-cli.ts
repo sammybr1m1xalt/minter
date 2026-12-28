@@ -682,8 +682,14 @@ export interface Enriched {
   /** SeaDrop's authoritative cap, reused for the target-time re-check. */
   seadropCap: number | null;
   flags: string[];
-  /** Definite non-NFT (an ERC-20 mint) — never offer it as a mint target. */
-  exclude: boolean;
+  /**
+   * Definite non-NFT (an ERC-20 mint). A *label*, not a filter: the row is
+   * reported and it can be targeted like any other, because the ranking is the
+   * scan's answer and the operator asked for all of it. Whether anything can be
+   * minted there is decided later, by the pre-mint contract screen — an answer
+   * from the chain, not a judgement made while printing a table.
+   */
+  tokenLike: boolean;
   candidate: HotCandidate;
 }
 
@@ -770,7 +776,7 @@ export async function enrich(
       limit: UNKNOWN_HOT_LIMIT,
       seadropCap: null,
       flags: ["enrich-unknown:no RPC served this chain"],
-      exclude: false,
+      tokenLike: false,
       candidate,
     };
   }
@@ -781,7 +787,7 @@ export async function enrich(
   let seadropCap: number | null = batch.ok ? batch.seadropCap : null;
   let limit: HotLimit = batch.ok ? batch.limit : UNKNOWN_HOT_LIMIT;
   let flags: string[] = [];
-  let exclude = false;
+  let tokenLike = false;
   try {
     if (!batch.ok) name = (await encodeName(provider, candidate.address)) ?? "unknown";
     const screen = await screenMintContract(candidate.address, provider, { timeoutMs: 8000 });
@@ -796,15 +802,20 @@ export async function enrich(
       flags.push(`rpc:${batch.coverage}`);
       if (batch.disagreement) flags.push("rpc-disagreement");
     }
-    // An ERC-20 mint is a token mint, not an NFT drop. Exclude it from the
-    // targeting list rather than offering the user a contract that cannot mint
-    // an NFT — this is the "shared address" failure mode (a stablecoin's
-    // Transfer-from-zero events look exactly like an NFT mint in raw logs).
-    const tokenLike = !screen.erc721 && !screen.erc1155 && (screen.erc20 || (await looksErc20(provider, candidate.address)));
-    exclude = tokenLike;
-    if (tokenLike && type === "unknown") {
+    // An ERC-20 mint is a token mint, not an NFT drop — the "shared address"
+    // failure mode, where a stablecoin's Transfer-from-zero events look exactly
+    // like an NFT mint in raw logs. It is named (type + flag) and left in the
+    // table: every row the scan found is reported and targetable. If a target is
+    // not mintable, that is the pre-mint screen's call, with findings, later.
+    const isToken = !screen.erc721 && !screen.erc1155 && (screen.erc20 || (await looksErc20(provider, candidate.address)));
+    tokenLike = isToken;
+    if (isToken) {
+      // The type column is how a row says what it is, so it says this: a contract
+      // that merely supports ERC-165 and answers decimals() is a token, and
+      // "unknown-nft" next to info:erc20-mint was the table contradicting itself
+      // (seen live on Ink Sepolia: "Equinur USD Vault").
       type = "erc20-like";
-      flags.push("info:erc20-mint-excluded");
+      flags.push("info:erc20-mint");
     }
 
     // SeaDrop is the ONLY authoritative cost source. A name-matched getter is
@@ -857,7 +868,7 @@ export async function enrich(
     limit,
     seadropCap,
     flags,
-    exclude,
+    tokenLike,
     candidate,
   };
 }
@@ -890,6 +901,31 @@ function printTable(
     );
     if (r.flags.length) console.log(chalk.yellow(`     flags: ${r.flags.join(", ")}`));
   });
+}
+
+/**
+ * The one-line note that says some rows are token mints — printed above a table,
+ * never in place of a row.
+ *
+ * It exists because the table cannot carry the whole story by itself: `erc20-like`
+ * in the type column is accurate but easy to skim past, and the operator is about
+ * to read a numbered list they may target by rank.
+ */
+export function describeTokenMints(rows: Array<{ tokenLike: boolean; type: string }>): string | null {
+  const tokens = rows.filter((r) => r.tokenLike);
+  if (!tokens.length) return null;
+  const kinds = [...new Set(tokens.map((r) => r.type))].join("/");
+  const one = tokens.length === 1;
+  return one
+    ? `1 row here is ${kindArticle(kinds)} mint — a token mint, not an NFT drop. It is ranked and targetable like ` +
+        `any other row; the pre-mint screen decides whether a mint can be built there. --tokens-hot ranks tokens as tokens.`
+    : `${tokens.length} rows here are ${kinds} mints — token mints, not NFT drops. They are ranked and targetable ` +
+        `like any other row; the pre-mint screen decides whether a mint can be built there. --tokens-hot ranks tokens as tokens.`;
+}
+
+/** "an erc20-like" / "an unknown" / "a erc721". Small, but the sentence reads it. */
+function kindArticle(kind: string): string {
+  return /^[aeiou]/i.test(kind) ? `an ${kind}` : `a ${kind}`;
 }
 
 // ── Targeting ───────────────────────────────────────────────────────────────
@@ -1230,7 +1266,8 @@ async function askTargetRanks(
   targets.forEach((x, i) => {
     console.log(
       `    ${chalk.bold.cyan(`${i + 1})`)} ${x.row.address} ${x.row.name} — ` +
-        `${x.row.minters} minters, ${x.row.cost}`
+        `${x.row.minters} minters, ${x.row.cost}` +
+        (x.row.tokenLike ? chalk.gray(`  (${x.row.type} mint)`) : "")
     );
   });
   for (;;) {
@@ -1325,11 +1362,12 @@ export async function runHotCli(args: string[]): Promise<number> {
       let rows = await Promise.all(
         result.candidates.slice(0, opts.top).map((c) => enrich(c, chain, urls, probeFrom))
       );
-      const excluded = rows.filter((r) => r.exclude);
-      if (excluded.length) {
-        console.log(chalk.gray(`  excluded ${excluded.length} definite ERC-20 mint(s) from the NFT target list`));
-        rows = rows.filter((r) => !r.exclude);
-      }
+      // Every kind of mint is reported. A row that is an ERC-20 mint says so in
+      // its type column and is refused at targeting time with the same words —
+      // dropping it here hid real activity and made the ranking depend on a
+      // judgement the operator never saw.
+      const tokenNote = describeTokenMints(rows);
+      if (tokenNote) console.log(chalk.gray(`  ${tokenNote}`));
       if (!rows.length) continue;
       if (opts.newHours !== null) {
         let times: Map<string, number | null>;
@@ -1420,6 +1458,16 @@ export async function runHotCli(args: string[]): Promise<number> {
   for (let i = 0; i < ranks.length; i++) {
     const rank = ranks[i];
     const t = flat[rank - 1];
+    if (t.row.tokenLike) {
+      // Reported means targetable: the row is sent to like any other. It is a token
+      // mint, so the pre-mint screen is what decides — and it says so, with
+      // findings, rather than this loop guessing on the table's behalf.
+      console.log(
+        chalk.gray(
+          `  note: rank ${rank} (${t.row.address}) is ${kindArticle(t.row.type)} mint — the pre-mint screen decides whether a mint can be built.`
+        )
+      );
+    }
     if (ranks.length > 1) {
       console.log(
         chalk.bold.white(`\n── target ${i + 1}/${ranks.length}: rank ${rank} · ${t.row.address} (${t.chain.key}) ──`)
