@@ -725,3 +725,57 @@ export async function scanSiteAuthGates(
 
   return { ...result, probes, routeCandidates: [...routeCandidates], scriptPaths };
 }
+
+// ── `--auth-scan <url>` ─────────────────────────────────────────────────────
+
+/**
+ * Standalone entrypoint for the gate scan.
+ *
+ * Exists because the GUI exposes every action as a command, and because a
+ * read-only "can a headless run even finish here?" check is useful on its own —
+ * before attaching a site to a mint, or when a site keeps refusing a permit for
+ * reasons no error message explains.
+ */
+export async function runAuthScanCli(args: string[]): Promise<number> {
+  let target: string | null = null;
+  let probe = true;
+  let json = false;
+  for (const a of args) {
+    if (a === "--no-probe") probe = false;
+    else if (a === "--json") json = true;
+    else if (!a.startsWith("-") && !target) target = a;
+  }
+  if (!target) {
+    console.error("\n❌ --auth-scan needs a site URL.\n");
+    return 2;
+  }
+  let result: Awaited<ReturnType<typeof scanSiteAuthGates>>;
+  try {
+    result = await scanSiteAuthGates(target, { probeRoutes: probe, timeoutMs: 9000 });
+  } catch (e: any) {
+    console.log(`\nUNKNOWN — the site could not be scanned: ${e?.message ?? e}`);
+    console.log("  An unread site is not an ungated site.\n");
+    return 2;
+  }
+
+  if (json) {
+    console.log(JSON.stringify({ verdict: result.verdict, gates: result.gates, probes: result.probes, notes: result.notes }, null, 2));
+    return 0;
+  }
+
+  console.log("");
+  for (const line of formatAuthGates(result).split("\n")) console.log(`  ${line}`);
+  if (result.probes.length) {
+    console.log("\n  route probes (POST {}):");
+    for (const p of result.probes) {
+      const state = p.gated ? "GATED" : p.status === null ? "unknown" : "-";
+      console.log(`    ${state.padEnd(7)} ${p.route} → ${p.status ?? "transport"}${p.hint ? ` "${p.hint}"` : ""}`);
+    }
+  }
+  const refusal = authGateRefusal(result);
+  if (refusal) console.log(`\n${refusal}\n`);
+  else if (result.verdict === "third-party" || result.verdict === "human-challenge") {
+    console.log("\n  (not tied to the mint path by the evidence found — a warning, not a refusal)\n");
+  } else console.log("");
+  return 0;
+}

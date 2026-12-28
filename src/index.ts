@@ -99,6 +99,8 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   npm start -- --volume-sweep [--chain ethereum]   rank high-volume ERC-20s with thin liquidity vs mcap
   npm start -- --classify <ca> --chain <key>        report ERC-20/BEP-20 vs NFT ERC tags and routing
   npm start -- --mints <contract>   report all mint selectors; target several serially (--quantity, --at, --when-open, --watch-phase; gated selectors schedule inline)\n  npm start -- --snipe [target]      rarity + listing prices, then ask which to buy\n  npm start -- --drop-uri [--blocks n]  read SeaDrop DropURIUpdated event history\n  npm start -- --logger [file]      read a run log as a digest (newest, or - for stdin)
+  npm start -- --gui                 local GUI: every command as a form, streamed output (--port, --no-open)
+  npm start -- --auth-scan <url>     can a headless run finish on this site? (third-party auth gates)
   npm start -- --confirm <tx…>      ask the chain whether a transaction landed
   npm start -- --confirm --last     … using the newest run log's transactions\n  npm start -- wallet <cmd>        status | encrypt | decrypt the wallet file
   npm start -- --wallet <cmd>      same, dashed\n  npm start -- --help                show this message\n\nTarget\n  An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a contract\n  address. Chain aliases work: "0xabc… on base", "slug on arc", "slug eth".\n\nOptions\n  --at <time>           ISO 8601, unix seconds/ms, "in 5m", "30s", or "HH:MM"\n                        (HH:MM is read in this machine's local timezone)\n  --when-open           poll the chain and fire the moment the stage opens
@@ -327,6 +329,21 @@ async function main(): Promise<void> {
   recordInvocationStart(args);
   process.on("exit", (code) => recordInvocationEnd(code));
 
+  // `--gui` runs a local driver for every command below. Opt-in only: it starts a
+  // loopback server and dispatches nothing else, so the CLI paths are untouched.
+  if (args.includes("--gui")) {
+    try {
+      const { runGuiCli } = await import("./gui/server");
+      const code = await runGuiCli(args.filter((a) => a !== "--gui"));
+      closePrompts();
+      process.exit(code);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ gui failed: ${e?.message ?? e}\n`));
+      closePrompts();
+      process.exit(1);
+    }
+  }
+
   // Wallet-file management runs alone, like --doctor: it is a file operation,
   // not a mint mode, and combining it with a mint would either be ignored or
   // rewrite the keys a run is about to use. Dispatched before the generic
@@ -376,6 +393,21 @@ async function main(): Promise<void> {
       process.exit(code);
     } catch (e: any) {
       console.error(chalk.red(`\n❌ logger failed: ${e?.message ?? e}\n`));
+      closePrompts();
+      process.exit(1);
+    }
+  }
+
+  // Third-party auth gate scan runs alone: read-only, answers "can a headless
+  // run finish here at all". Useful before attaching a site to --mints.
+  if (args.includes("--auth-scan")) {
+    try {
+      const { runAuthScanCli } = await import("./auth-scan");
+      const code = await runAuthScanCli(args.filter((a) => a !== "--auth-scan"));
+      closePrompts();
+      process.exit(code);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ auth-scan failed: ${e?.message ?? e}\n`));
       closePrompts();
       process.exit(1);
     }

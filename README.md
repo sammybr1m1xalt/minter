@@ -290,6 +290,8 @@ target. Aliases are in parentheses; `npm start -- --help` prints the short list.
 | `--confirm <tx…>` | Receipt audit by hash: SUCCESS / REVERTED / PENDING / NOT_FOUND / TIMEOUT. Alternatives: `--last`, `--log <file>` (`--file` alias), `--all`; optional `--chain <key>` (default `$CHAIN` or ethereum) and `--budget <ms>` (default `60000`). |
 | `--logger [file]` | Digest a run log — newest, a specific file, or `-` for stdin. |
 | `--doctor` | Read-only health check of config, wallets, key pool, sessions and RPC per chain. Exits 1 on a blocker. |
+| `--auth-scan <url>` | Read-only: can a headless run finish on this site? Reports third-party sign-in (X, Discord, Google, …), wallet gates and human challenges with the evidence for each, plus same-origin route probes. `--no-probe`, `--json`. Exits 2 when the answer is "no". |
+| `--gui` | Optional local console that drives every command above as a form with streamed output. `--port <n>` (default: ephemeral), `--host <h>` (default `127.0.0.1`), `--no-open`. Token-gated, loopback-only by default. See [GUI](docs/gui.md). |
 
 **Buying (`--snipe` / `--buy`).** `--token-id` is repeatable or comma-separated
 for batch mode; a trailing numeric positional after `--snipe` is also a token
@@ -325,6 +327,12 @@ npm start -- --hot --window 15m --chain bnb,ethereum --target 1,3 \
 # Reveal -> rarity -> position trigger, then buy that exact token
 npm start -- --reveal-scan 0xabc… --chain base --rarity --limit 100 --pick 3
 npm start -- --snipe 0xabc… --token-id 3255 --chain base --wallets 1 --yes
+
+# Ask before scheduling: is this site even mintable headlessly?
+npm start -- --auth-scan https://example.com/#/mint
+
+# Optional local console over the same commands
+npm start -- --gui --port 7788
 
 # Ask the chain about a tx from this or an earlier run
 npm start -- --confirm 0xabc… --chain ethereum --budget 60000
@@ -465,6 +473,7 @@ The README covers setup, the wizard and the CLI. Detailed behaviour lives in `do
 - [Liquidity provision, explained](docs/lp-explained.txt) — plain-text primer on AMMs, impermanent loss, break-even turnover, concentrated liquidity and the risk tiers.
 - [Marketplace and reveal tools](docs/marketplace.md) — `--drop-uri`, `--reveal-scan`, `--rarity`, `--listings` / `--snipe` / `--buy`, and late-mint confirmation.
 - [Sell-after-mint](docs/sell-after-mint.md) — how the sell plan is made before the mint and why offers are re-read after it.
+- [GUI (`--gui`)](docs/gui.md) — the optional local console: why it drives the CLI instead of reimplementing it, how the wallet passphrase is handled, and what protects the port.
 - [Wallet files and encryption](docs/wallets.md) — formats, passphrases and what encryption does and does not protect.
 - [Verification scripts](docs/verification.md) — the `test` branch, CI and the latency/fire harnesses.
 - [Known issues and troubleshooting](docs/troubleshooting.md) — non-blocking quirks and common error messages.
