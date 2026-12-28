@@ -1,6 +1,6 @@
 {
   "name": "minter",
-  "version": "1.7.11",
+  "version": "1.7.12",
   "description": "CLI sniper for public SeaDrop NFT mints AND FCFS/allowlist stages \u2014 builds calldata on-chain, no OpenSea token required for public path",
   "main": "dist/gui/app/main.js",
   "bin": {

@@ -48,6 +48,7 @@ import { enableSwallowLogging, formatSwallowed } from "./swallow";
 import { runDoctor } from "./doctor";
 import { runUpdateCli } from "./update-cli";
 import { walletStopCode } from "./wallet-gate";
+import { createNoiseFilter, noiseNote } from "./gui/noise";
 import { runRevealScanCli } from "./reveal-scan-cli";
 import { runSnipeCli } from "./snipe-cli";
 import { runScanCli } from "./scan-cli";
@@ -398,13 +399,30 @@ async function main(): Promise<void> {
       const version = plan.version ? ` (Electron ${plan.version}${where})` : "";
       console.log(chalk.gray(`  opening the minter window…${version}`));
       // The window owns the terminal until it closes; its exit code is ours.
+      //
+      // stderr is piped, not inherited, for one reason: Chromium logs every X11
+      // atom it interns at ERROR level (`atom_cache.cc` — the drag-and-drop MIME
+      // types it takes from xdg-desktop-portal), and inheriting stdio drops that
+      // into the operator's shell as if it were ours. It is filtered by exact
+      // shape on the way past; everything else — a missing library, a GPU
+      // refusal, a crash — still prints. stdout is untouched.
+      const noise = createNoiseFilter({ show: process.env.MINTER_GUI_STDERR === "all" });
       const code = await new Promise<number>((resolve) => {
-        const child = spawn(plan.binary, plan.args, { stdio: "inherit" });
+        const child = spawn(plan.binary, plan.args, { stdio: ["inherit", "inherit", "pipe"] });
+        child.stderr?.setEncoding("utf8");
+        child.stderr?.on("data", (chunk: string) => {
+          for (const line of noise.push(chunk)) process.stderr.write(`${line}\n`);
+        });
         child.on("error", (e: Error) => {
           console.error(chalk.red(`\n❌ the window failed to start: ${e.message}\n`));
           resolve(1);
         });
-        child.on("exit", (c) => resolve(c ?? 0));
+        child.on("exit", (c) => {
+          for (const line of noise.flush()) process.stderr.write(`${line}\n`);
+          const note = noiseNote(noise.dropped, process.env.MINTER_GUI_STDERR === "all");
+          if (note) console.log(chalk.gray(note));
+          resolve(c ?? 0);
+        });
       });
       if (code !== 0) {
         console.log(

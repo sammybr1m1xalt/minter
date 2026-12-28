@@ -131,6 +131,33 @@ renderer/preload/CLI paths attached.
 `MINTER_NO_SANDBOX=1` is the only sandbox opt-out — both are explicit, never
 guessed.
 
+### Chromium's X11 chatter, and why the terminal stays quiet
+
+On Linux, Electron's X11 backend interns the MIME atoms it needs for
+drag-and-drop through `xdg-desktop-portal`, and Chromium logs every one of them at
+ERROR level:
+
+```
+[67311:1228/223845.688815:ERROR:ui/gfx/x/atom_cache.cc:236] Add application/vnd.portal.filetransfer to kAtomsToCache
+[67311:1228/223845.689133:ERROR:ui/gfx/x/atom_cache.cc:236] Add application/vnd.portal.files to kAtomsToCache
+```
+
+Nothing is wrong when you see them, and nothing in this repo can stop Chromium
+doing it: the atom table is Chromium's, and an app cannot decline to register
+atoms it does not own. They reached your shell only because `--gui` hands the
+window its own stdio.
+
+So the window's **stderr is piped and filtered by exact shape** on its way past:
+those `atom_cache.cc … to kAtomsToCache` lines are dropped, and one line at exit
+says how many were set aside. Everything else still prints — a missing library, a
+GPU refusal, a renderer crash — because silencing a whole severity level to quiet
+two lines is how a real failure ends up invisible. `MINTER_GUI_STDERR=all` turns
+the filter off:
+
+```bash
+MINTER_GUI_STDERR=all npm start -- --gui
+```
+
 ## What you need installed
 
 | What | Who needs it | How |
