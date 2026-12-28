@@ -38,6 +38,11 @@ the link that broke — `ready-to-show` never fired, `did-fail-load` with the
 failing URL, the preload's error, or the process exiting first. Its exit code is
 0 or 1, so it also works in a script.
 
+Since 1.2.3 the main process boots whenever it is the process — it no longer guesses
+whether it was "the entry point", which on Electron 45 could be false and skipped
+the entire startup in silence. `MINTER_GUI_NO_BOOT=1` is the only thing that stops
+it, and it says so when it does.
+
 Since v1.2.1 the window never fails silently: a failure to load, a dead renderer,
 a preload that throws, an unhandled rejection in the boot path and a second
 instance holding the single-instance lock each print a line saying which, with the
@@ -45,6 +50,7 @@ renderer/preload/CLI paths attached.
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| `npm run window:selftest` says ✓ but `npm run app` shows nothing | the app decided it was not the entry point (fixed in 1.2.3 — it no longer decides) | `npm run app` again; `MINTER_GUI_DEBUG=1` prints the boot decision |
 | `another copy is already running (single-instance lock)` | a previous window is still alive | close it, or `pkill -f 'electron .*gui/app/main.js'` |
 | nothing at all, and the doctor's window also does not appear | no usable display/compositor (WSL without WSLg, SSH without `-X`, bare container) | `ssh -X`, `xvfb-run -a npm start -- --gui`, or `--menu` |
 | window appears but is blank | the renderer failed to load — the terminal now says why | the message names the path |

@@ -1,7 +1,7 @@
 # The window: an audit
 
 A read-through of every file that makes the desktop window work, what was wrong,
-what changed, and what is still a deliberate trade-off. Version 1.2.2.
+what changed, and what is still a deliberate trade-off. Version 1.2.3.
 
 Files in scope — 3,095 lines:
 
@@ -32,24 +32,25 @@ if (require.main === module) { /* …create the window… */ }
 
 so that the screenshot harness could `require()` `createWindow()` without dragging
 the app lifecycle in. `require.main === module` is true *only* if the runtime
-chose to mark this module as the main one. Electron does not always do that,
-depending on how it resolves and loads the file — and when it does not, the block
-is skipped: no window, no error, a process that stays alive because Electron's
-event loop is still running. From the outside that is indistinguishable from a
-hang.
+chose to mark this module as the main one — and on Electron 45 it is false even
+when Electron was handed that exact file to run. The block was then skipped: no
+window, no error, a process that stayed alive because Electron's event loop was
+still running. From the outside that is indistinguishable from a hang.
 
-The guard now has an explicit door and a witness:
+The first fix added an escape hatch (`MINTER_GUI_ENTRY=1`, set by `--gui` and the
+self-test). That was half a fix, and it hid the cause: `npm run app` starts
+Electron directly and never set the variable, so the self-test went green while
+`npm run app` stayed black. Both are now the same path:
 
 ```ts
-const isEntryPoint =
-  process.env.MINTER_GUI_NO_BOOT !== "1" &&
-  (require.main === module || process.env.MINTER_GUI_ENTRY === "1");
+// The file is the app: it boots. Only an explicit opt-out stops it.
+const isEntryPoint = process.env.MINTER_GUI_NO_BOOT !== "1";
 ```
 
-`--gui` and `npm run window:selftest` set `MINTER_GUI_ENTRY=1`, so the app is
-*told* to boot instead of inferring it; `MINTER_GUI_NO_BOOT=1` is the harness's
-explicit opt-out; and if the guard declines while `MINTER_GUI_DEBUG=1`, it says so
-on stderr instead of exiting stage-left.
+No inference, so there is nothing left to get wrong — `MINTER_GUI_NO_BOOT=1` is
+used only by `scripts/screenshot.cjs`, which wants `createWindow()` without the
+lifecycle around it, and it prints a line when it honours it. A test asserts the
+source contains no `require.main`/`module.parent` at all.
 
 **b. Renderer path assumed a git checkout.** `RENDERER_DIR` walked
 `__dirname/../../../src/gui/app/renderer`, which is right in a checkout and wrong

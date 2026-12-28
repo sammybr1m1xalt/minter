@@ -61,9 +61,25 @@ describe("app assets", () => {
   });
 
   it.skipIf(!hasElectron)("loads the renderer without booting Electron in this process", async () => {
-    // Importing main.ts must not start an app: it only boots when it is the entry.
+    // Importing main.ts must not start an app: the harnesses turn booting off, and
+    // that opt-out is the only thing that stops it.
+    process.env.MINTER_GUI_NO_BOOT = "1";
     const main = await import("../src/gui/app/main");
     expect(typeof main.createWindow).toBe("function");
+  });
+
+  it("decides to boot without inferring it", () => {
+    // Regression, and the reason this test exists at all: the guard used to be
+    // `require.main === module`, which is false on some Electron versions even when
+    // Electron was handed this file to run. The app then skipped its own boot:
+    // no window, no error, a live process. "Are we the app?" must never depend on
+    // how the runtime loaded the file.
+    const source = fs.readFileSync(path.join(repo, "src/gui/app/main.ts"), "utf8");
+    // Comments are allowed to explain the bug; the code is not allowed to have it.
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+    expect(code).not.toContain("require.main");
+    expect(code).not.toContain("module.parent");
+    expect(code).toContain('process.env.MINTER_GUI_NO_BOOT !== "1"');
   });
 
   it("keeps inline script forbidden in the window", () => {

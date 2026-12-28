@@ -233,24 +233,22 @@ function runSelfTest(win: BrowserWindow): void {
   setTimeout(() => done(win.isVisible(), win.isVisible() ? "shown, but ready-to-show never fired" : "never became visible"), 8000);
 }
 
-// Only boot the app when this file is the entry point: the screenshot harness
-// requires createWindow() without dragging the whole lifecycle along.
+// ── Boot decision ───────────────────────────────────────────────────────────
 //
-// Boot when this file is what was started (`require.main === module`), or
-// when whoever started it says so explicitly.
+// This used to read `require.main === module`. On Electron 45 that is false even
+// when Electron was handed this exact file to run, so the whole boot block was
+// skipped: no window, no error, a process that stays alive — the "nothing
+// happens" symptom, and it survived one round of guessing because two different
+// ways of starting the app (with and without an env var) disagreed.
 //
-// That escape hatch exists because the guard is the one thing that can fail in
-// total silence: if `require.main` is not this module — which depends on how the
-// runtime loaded it, not on the code — the entire boot block is skipped and you
-// get a live process with no window and no error. `MINTER_GUI_ENTRY=1` is set by
-// the `--gui` launcher and the self-test, so the app can be told to boot rather
-// than infer it.
-const isEntryPoint =
-  process.env.MINTER_GUI_NO_BOOT !== "1" &&
-  (require.main === module || process.env.MINTER_GUI_ENTRY === "1");
+// Inferring it is the bug. The file is the app: it boots. The only way it does
+// not is an explicit MINTER_GUI_NO_BOOT=1, which is what the screenshot harness
+// sets so it can call createWindow() without the app lifecycle around it.
+const isEntryPoint = process.env.MINTER_GUI_NO_BOOT !== "1";
 
-if (!isEntryPoint && DEBUG) {
-  console.error("  minter window: loaded as a module (not the entry point), so not booting");
+if (!isEntryPoint) {
+  // Never silent: if something asks for no boot, it says so.
+  console.error("  minter window: MINTER_GUI_NO_BOOT=1 is set, so this process will not open a window");
 }
 
 if (isEntryPoint) {

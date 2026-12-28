@@ -20,6 +20,6 @@ try {
 const main = path.join(__dirname, "..", "dist", "gui", "app", "main.js");
 const r = spawnSync(electron, [main], {
   stdio: "inherit",
-  env: { ...process.env, MINTER_GUI_ENTRY: "1", MINTER_GUI_SELFTEST: "1", MINTER_GUI_DEBUG: "1" },
+  env: { ...process.env, MINTER_GUI_SELFTEST: "1", MINTER_GUI_DEBUG: "1" },
 });
 process.exit(r.status ?? 1);

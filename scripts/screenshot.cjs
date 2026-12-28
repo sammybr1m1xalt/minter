@@ -6,6 +6,9 @@
 // It is not part of the app. It exists so the window can be looked at in CI or on
 // a headless box, where "it compiles" is not the same as "it renders".
 
+// main.js boots the app by default now; this harness only wants createWindow().
+process.env.MINTER_GUI_NO_BOOT = "1";
+
 const { app } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");

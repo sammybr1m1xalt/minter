@@ -343,10 +343,7 @@ async function main(): Promise<void> {
       console.log(chalk.gray("  opening the minter window…"));
       // The window owns the terminal until it closes; its exit code is ours.
       const code = await new Promise<number>((resolve) => {
-        const child = spawn(plan.binary, plan.args, {
-          stdio: "inherit",
-          env: { ...process.env, MINTER_GUI_ENTRY: "1" },
-        });
+        const child = spawn(plan.binary, plan.args, { stdio: "inherit" });
         child.on("error", (e: Error) => {
           console.error(chalk.red(`\n❌ the window failed to start: ${e.message}\n`));
           resolve(1);
