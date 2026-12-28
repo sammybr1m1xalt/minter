@@ -57,12 +57,18 @@ install itself. `npm install && npm run build` does the same thing by hand.
 For the desktop window, `npm run setup:window` also installs Electron and reports the
 GTK libraries it needs — see [what to install](docs/gui.md#what-you-need-installed).
 
-Then confirm the build worked, and open the window:
+Then run it — no separate build step, on any machine, first time or not:
 
 ```bash
 npm start -- --help     # the CLI
-npm start -- --gui      # the window (npm run setup:window first)
+npm start -- --gui      # the window
 ```
+
+`npm start` builds what is missing before it runs anything: `dist/` on a fresh
+clone, the window's own compile for `--gui`, Electron if the window needs it. It
+prints one line saying so, takes about fifteen seconds the first time, and does
+nothing at all afterwards. Nothing is asked interactively, and a plain CLI run
+never touches the window's dependencies.
 
 Want the window as one self-contained executable instead of `npm` + Electron?
 `npm run package:linux` (or `package:mac` / `package:win`) writes

@@ -160,6 +160,8 @@ const hint = (what) => log(`      ${c.dim(what)}`);
 // ── steps ────────────────────────────────────────────────────────────────────
 
 const pkg = readJson(path.join(ROOT, "package.json")) || {};
+const { DIST_ARTIFACTS, distBuilt } = require("./lib/dist-artifacts.cjs");
+
 const FLAGS = new Set(process.argv.slice(2).filter((a) => a.startsWith("--")));
 const WANT_WINDOW = FLAGS.has("--window") || FLAGS.has("--app");
 const AUTO = FLAGS.has("--auto");
@@ -218,13 +220,14 @@ function stepDeps() {
 }
 
 function stepBuild() {
-  if (fs.existsSync(path.join(ROOT, "dist", "index.js"))) {
+  if (distBuilt()) {
     ok("CLI built (dist/index.js)");
     return true;
   }
-  warn("the CLI has not been built yet");
+  const absent = DIST_ARTIFACTS.filter((f) => !fs.existsSync(f)).map((f) => path.relative(ROOT, f));
+  warn(absent.length === DIST_ARTIFACTS.length ? "the CLI has not been built yet" : `the build is incomplete (missing ${absent.join(", ")})`);
   if (AUTO && runNpm(["run", "build"], "building the CLI")) {
-    if (fs.existsSync(path.join(ROOT, "dist", "index.js"))) {
+    if (distBuilt()) {
       ok("CLI built");
       return true;
     }

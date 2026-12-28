@@ -142,8 +142,24 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
                       dry-run then buy (--window, --chain, --top, --max-price-impact,
                       --no-enrich, --no-buy, --target, --wallets, --rbf, --yes)
   --classify <ca> --chain <key>   read-only: ERC-20 / Base B20 / BEP-20 (BNB informal B20) vs ERC-721 /
-<<<<<<< Updated upstream
-                       ERC-1155 / ERC-5679, EOA, proxy, callable scripts + routing\n  --selectors <ca> --chain <key>  read-only: report ALL function selectors on a contract\n                       (dispatch-table scan + ABI names; alias --all-selectors)\n  --abi-file <path> | --abi-url <url>  supply an ABI for an unverified contract\n  --abi-contract <name>  which contract to take from a multi-contract ABI payload\n\n  A target may also be given positionally (npm start -- <target>) when it is not\n  passed to --fcfs.\n\nExamples\n  npm start -- --fcfs de-bots\n  npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01\n  npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179\n  npm start -- --fcfs 0xabc… on base --quantity 3 --wallets all\n\nEverything not passed as a flag is asked interactively: keys, chain, quantity,\nNFT link, RPC, gas, timing and replace-by-fee. Optional defaults can be set in .env.\n`
+                       ERC-1155 / ERC-5679, EOA, proxy, callable scripts + routing
+  --selectors <ca> --chain <key>  read-only: report ALL function selectors on a contract
+                       (dispatch-table scan + ABI names; alias --all-selectors)
+  --abi-file <path> | --abi-url <url>  supply an ABI for an unverified contract
+  --abi-contract <name>  which contract to take from a multi-contract ABI payload
+
+  A target may also be given positionally (npm start -- <target>) when it is not
+  passed to --fcfs.
+
+Examples
+  npm start -- --fcfs de-bots
+  npm start -- --fcfs de-bots --at "in 5m" --max-price 0.01
+  npm start -- --eligibility 0x8d80efb61341e4b8459fbb52b213d5c25a1af179
+  npm start -- --fcfs 0xabc… on base --quantity 3 --wallets all
+
+Everything not passed as a flag is asked interactively: keys, chain, quantity,
+NFT link, RPC, gas, timing and replace-by-fee. Optional defaults can be set in .env.
+`;
 
 interface CliFlags {
   fcfs: string | null;
@@ -336,7 +352,17 @@ async function main(): Promise<void> {
   // so every CLI path below is untouched.
   const wantsMenu = args.includes("--menu");
   if (args.includes("--gui") && !wantsMenu) {
-    const { planWindowLaunch, launchInputs } = await import("./gui/launch");
+    // dist/ can be partial (an interrupted build, a `build:app` without `build`).
+    // Saying so beats a MODULE_NOT_FOUND stack from inside a lazy import.
+    let launchModule: typeof import("./gui/launch");
+    try {
+      launchModule = await import("./gui/launch");
+    } catch (e) {
+      console.error(chalk.red("\n❌ the window's code is missing from dist/ — this is a partial build."));
+      console.error(chalk.gray("   run: npm run build   then: npm start -- --gui\n"));
+      process.exit(1);
+    }
+    const { planWindowLaunch, launchInputs } = launchModule;
     const plan = planWindowLaunch(launchInputs());
     if (plan.kind === "window") {
       const { spawn } = await import("node:child_process");

@@ -10,6 +10,14 @@ npm run setup:window     # dependencies, Electron, and what the window still nee
 npm start -- --gui       # open the window (same thing as `npm run app`)
 ```
 
+## One command, first time
+
+`npm start -- --gui` (and `npm run app`, which is the same thing without the flag)
+builds whatever is missing before it runs: `dist/`, the window's compile, Electron
+itself. That is `scripts/start.cjs` — the single entry for both the CLI and the
+window, so the two cannot drift apart. Set `MINTER_SKIP_AUTOBUILD=1` to run the
+CLI exactly as it is on disk.
+
 ## If the window does not appear
 
 Start here — it is five seconds and it separates "this machine cannot draw a
@@ -69,7 +77,7 @@ guessed.
 | **Node 18+** | everyone | [nodejs.org](https://nodejs.org), or `nvm install 20` |
 | npm packages | everyone | `npm run setup` (or `npm install`) |
 | a built `dist/` | everyone | `npm run setup` (or `npm run build`) |
-| **Electron** — ~100 MB, a devDependency | the window | `npm run setup:window` |
+| **Electron** — ~100 MB, a devDependency | the window | `npm start -- --gui` installs it on the first window run (or `npm run setup:window` to do just that) |
 | GTK / NSS / GBM libraries (Linux) | the window | the command `npm run setup:window` prints |
 | a display (`DISPLAY`, Wayland, or Xvfb) | the window | `ssh -X`, or `xvfb-run -a npm run app` |
 | Chrome/Chromium, via `CHROME_PATH` | `--site-plan --browser` only | install Chrome, or `npx playwright install chromium` |
