@@ -82,6 +82,13 @@ describe("app assets", () => {
     expect(code).toContain('process.env.MINTER_GUI_NO_BOOT !== "1"');
   });
 
+  it("advertises the version it actually is", () => {
+    // The footer is hand-maintained; there is no bridge call for it.
+    const html = fs.readFileSync(path.join(RENDERER_DIR, "index.html"), "utf8");
+    const pkg = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8"));
+    expect(html).toContain(`v${pkg.version}`);
+  });
+
   it("ships the typefaces it sets type in", () => {
     // No network in the window, so a font that is referenced but not shipped is a
     // silent fall back to the system stack — the design disappears, nothing errors.
