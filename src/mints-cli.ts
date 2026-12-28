@@ -7,6 +7,7 @@ import { Wallet } from "ethers";
 import { resolveChain } from "./chains";
 import { dispatchedSelectors, inspectAllSelectors, printSelectorReport } from "./selector-inspect";
 import { loadSuppliedAbi, resolveSiteAbi } from "./abi-source";
+import { authGateRefusal, formatAuthGates, scanSiteAuthGates } from "./auth-scan";
 import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
 import { probeInjectedSite, findBrowserExecutable, browserInstallHint } from "./site-browser";
 import { makeSiteProofRetry, type ProofRetry } from "./site-proof-retry";
@@ -163,6 +164,8 @@ interface MintsArgs {
   watchTimeoutMs: number;
   /** --when-open: poll until the selector is live (and the site accepts). */
   whenOpen: boolean;
+  /** --allow-gated: schedule despite a discovered third-party auth gate. */
+  allowGated: boolean;
   openTimeoutMs: number;
   wallets: string | null;
   rpc: string[];
@@ -183,7 +186,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     target: null, chain: null, select: null, quantity: null,
     proof: null, signature: null, site: null, at: null, atGraceMs: 120_000,
     watchPhase: null, watchTimeoutMs: 3_600_000,
-    whenOpen: false, openTimeoutMs: 1_800_000,
+    whenOpen: false, allowGated: false, openTimeoutMs: 1_800_000,
     wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false, siteBrowser: false,
     abiFile: null, abiUrl: null, abiContract: null, abiFromSite: null, explicitArgs: null, maxPrice: null,
   };
@@ -207,6 +210,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
       if (!Number.isFinite(ms) || ms < 0) throw new Error("--at-grace must be a non-negative number of ms.");
       out.atGraceMs = ms;
     } else if (a === "--when-open" || a === "--open") out.whenOpen = true;
+    else if (a === "--allow-gated") out.allowGated = true;
     else if (a === "--open-timeout") {
       const n = Number(value(a));
       if (!Number.isFinite(n) || n <= 0) throw new Error("--open-timeout must be a positive number of milliseconds.");
@@ -300,6 +304,39 @@ export async function runMintsCli(args: string[]): Promise<number> {
   if (!chain) {
     console.error(chalk.red(`\n❌ Unknown chain "${chainKey}".\n`));
     return 2;
+  }
+
+  // ── Third-party auth gates, BEFORE anything is scheduled ──────────────────
+  //
+  // A site can require an identity the chain knows nothing about: ScrapCage needs
+  // a linked X account before /api/packs/permit will issue the permit the
+  // contract demands. A headless run cannot complete that, so scheduling it burns
+  // the window and reports a failure that has nothing to do with the chain.
+  // Scanned here — before --at, --when-open or any wait — so the refusal costs a
+  // second instead of an hour.
+  if (siteUrl) {
+    const gate = await scanSiteAuthGates(siteUrl, { probeRoutes: true, timeoutMs: 8000 }).catch((e: any) => null);
+    if (gate) {
+      console.log("");
+      for (const line of formatAuthGates(gate).split("\n")) console.log(chalk.gray(`  ${line}`));
+      const refusal = authGateRefusal(gate, {
+        allowGated: opts.allowGated,
+        hasExplicitArgs: !!opts.explicitArgs,
+      });
+      if (refusal) {
+        console.error(chalk.red(`\n❌ ${refusal}\n`));
+        return 2;
+      }
+      if (gate.verdict === "third-party" || gate.verdict === "human-challenge") {
+        if (opts.allowGated) console.log(chalk.yellow("  --allow-gated: continuing despite the gate above."));
+        else if (opts.explicitArgs) {
+          console.log(
+            chalk.yellow("  --args-json supplies parameters this tool cannot obtain — continuing.") +
+              chalk.gray(" (the gate itself still applies at the site)")
+          );
+        }
+      }
+    }
   }
 
   const wallets = await loadHotWallets(opts.wallets);

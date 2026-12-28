@@ -110,6 +110,8 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   --dry-run          simulate --token-buy and print the quote without signing
   --debug            at exit, print the errors the run swallowed (reverted
                      getters, refused endpoints) — diagnostics only, no signing
+  --allow-gated      schedule even when the site's own bundle shows a third-party
+                     sign-in (X/Discord/Google) or human challenge on the mint path
   --min-profit-usd <n> / --min-roi <pct> / --max-price-impact <pct>
                      pre-buy profit gate (quote totals + price impact)
   --min-liquidity-usd <n> / --min-volume-usd <n> / --require-verified
