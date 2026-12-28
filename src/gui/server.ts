@@ -31,7 +31,7 @@ import * as http from "node:http";
 import * as crypto from "node:crypto";
 import { spawn as nodeSpawn } from "node:child_process";
 import { ACTIONS, actionById, buildArgv, type GuiAction } from "./actions";
-import { renderAppCss, renderAppJs, renderHtml } from "./ui";
+import { renderAppCss, renderAppJs, renderHtml, renderTokenPage } from "./ui";
 import { swallow } from "../swallow";
 
 export interface Job {
@@ -279,6 +279,21 @@ export function createGuiServer(opts: GuiServerOptions = {}): GuiServer {
     // Token first: nothing below runs for an unauthenticated caller.
     const supplied = url.searchParams.get("token") ?? (req.headers["x-minter-token"] as string | undefined);
     if (!tokenMatches(token, supplied)) {
+      // A browser that lands here without the token gets an explanation instead
+      // of a JSON blob — a preview pane or an old bookmark is the usual cause.
+      // The token is never echoed back, and neither page reveals anything else.
+      const wantsHtml = String(req.headers.accept ?? "").includes("text/html");
+      if (wantsHtml && req.method === "GET") {
+        const body = renderTokenPage();
+        res.writeHead(401, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors *",
+          "content-length": Buffer.byteLength(body),
+        });
+        return res.end(body);
+      }
       return json(res, 401, { error: "missing or wrong token — open the URL the CLI printed" });
     }
     if (!isLoopbackHost(req.headers.host) && host === "127.0.0.1") {

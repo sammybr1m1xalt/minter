@@ -101,6 +101,20 @@ describe("gui server auth", () => {
     expect(post.status).toBe(401);
   });
 
+  it("explains the 401 to a browser instead of returning JSON", async () => {
+    const { gui } = await launch();
+    const res = await fetch(`${base(gui)}/`, { headers: { accept: "text/html,application/xhtml+xml" } });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    const html = await res.text();
+    expect(html).toContain("Token required");
+    // It explains without handing anything back.
+    expect(html).not.toContain("test-token-0123456789");
+    // A non-browser caller still gets JSON it can parse.
+    const api = await fetch(`${base(gui)}/api/actions`);
+    expect((await api.json()).error).toMatch(/token/);
+  });
+
   it("serves the page and assets with the token, and forbids inline script", async () => {
     const { gui } = await launch();
     const res = await fetch(`${base(gui)}/?token=test-token-0123456789`);

@@ -420,3 +420,42 @@ $("forget").addEventListener("click", async () => {
 
 loadActions().then(loadJobs);`;
 }
+
+/**
+ * 401 page for a browser without the token.
+ *
+ * The common cause is a bookmark, a reload of a tab whose URL lost the query
+ * string, or a preview pane opening the bare port. It says what to do and
+ * deliberately does not hint at, echo or accept the token.
+ */
+export function renderTokenPage(): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>minter — token required</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d1117;color:#d7dee8;
+  font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:24px}
+main{max-width:620px;border:1px solid #232b36;border-radius:10px;padding:22px 24px;background:#11161d}
+h1{font-size:16px;margin:0 0 12px;color:#fbbf24}
+code{background:#0a0e13;border:1px solid #232b36;border-radius:5px;padding:1px 6px;color:#5cc8ff}
+p{margin:0 0 10px}
+.dim{color:#7d8896}
+</style>
+</head>
+<body>
+<main>
+  <h1>Token required</h1>
+  <p>This is the minter GUI, and it answers only the URL it printed when it started:
+  <code>http://127.0.0.1:&lt;port&gt;/?token=&lt;hex&gt;</code></p>
+  <p>The token is generated per run and never written to disk, so a bare port number,
+  a bookmark or a stale tab will always land here. Restart <code>--gui</code> and open
+  the link it prints — or paste the token back onto the URL.</p>
+  <p class="dim">Nothing was run, and nothing will run without it: this check comes
+  before every other route, including the page itself.</p>
+</main>
+</body>
+</html>`;
+}
