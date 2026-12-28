@@ -342,6 +342,11 @@ checkout says `ico MISSING — run: npm run icons` instead of showing nothing.
 
 ![A run in progress](img/gui-run.png)
 
+The **Table** view of the same run — parsed from the raw output, columns taken from
+the header line, and it widens itself to make room:
+
+![The Table view of a selector report](img/gui-table.png)
+
 **Every pane resizes.** Drag the hairline strip between the action list and the sheet,
 or between the sheet and the console — or focus it with `Tab` and use `←`/`→`
 (`Shift` for a long step, `Home`/`End` for the extremes). Double-click a strip (or
@@ -446,6 +451,8 @@ is **checked against the wallet file before it is kept** — the file the CLI wo
 | unencrypted | says no passphrase is needed |
 | unreadable / unsupported version | says why |
 
+![The passphrase panel, with the wallet file locked](img/gui-wallet.png)
+
 A held passphrase lives **in the main process's memory** and is handed to the child as
 `WALLETS_PASSPHRASE` for the length of a run — never argv (which `ps` shows), never a
 log line, never a response. `Forget` drops it, and so does quitting.
@@ -522,6 +529,18 @@ a box without GTK:
 npm run gui:shot:headless                      # -> shot-form.png
 SHOT_SCENARIO=run SHOT_OUT=docs/img/gui-run.png npm run gui:shot:headless
 ```
+
+Every image in this document is one of those runs, and this is the list — a
+screenshot is a claim about the build, so `docs/img` is regenerated from the
+current one rather than kept from whenever it was drawn:
+
+| Image | How it is made |
+|---|---|
+| `gui-window.png` | `SHOT_SCENARIO=window SHOT_HEIGHT=1000` — the window at rest |
+| `gui-run.png` | `SHOT_SCENARIO=run SHOT_HEIGHT=1000 SHOT_END=0` — a finished Mints run |
+| `gui-table.png` | `SHOT_SCENARIO=table SHOT_HEIGHT=1000 SHOT_END=0` — the same run, Table view |
+| `gui-wallet.png` | `SHOT_SCENARIO=wallet-locked SHOT_HEIGHT=940` — the passphrase panel, wallet locked |
+| `gui-reveal.png` | `--reveal-scan` with **Score rarity** ticked and **More options** open |
 
 `npm run gui:shot` captures the window to `shot.png` — useful on a headless box
 (`xvfb-run -a npm run gui:shot`) where "it compiles" is not the same as "it renders".

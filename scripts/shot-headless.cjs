@@ -54,12 +54,17 @@ const LINES = [
     // `held` is what the bridge would report: a run scenario starts unlocked, the
     // wallet scenario starts locked and the stub remembers the unlock it accepted.
     let held = scenario === "run" || scenario === "table";
+    const locked = scenario === "wallet-locked";
     window.minter = {
       listActions: async () => actions,
       preview: async () => ({ ok: true, argv: [], warnings: [] }),
       walletState: async () => held
         ? { held: true, wallet: { state: "encrypted", path: "wallets.json", verified: true, usable: true, walletCount: 2, note: "unlocked wallets.json (2 wallets)" } }
-        : { held: false, wallet: null },
+        : locked
+          // What the popover says before anyone types: the file is there, it is
+          // encrypted, and this process holds no passphrase for it.
+          ? { held: false, wallet: { state: "encrypted", path: "wallets.json", verified: false, usable: false, walletCount: 0, note: "wallets.json is encrypted — a passphrase opens it" } }
+          : { held: false, wallet: null },
       // Succeeds, so the screenshot shows the outcome: the readout flips to
       // "2 unlocked" in the strip and the passphrase panel closes.
       unlock: async () => {
@@ -154,6 +159,11 @@ const LINES = [
     await page.locator("button.act").filter({ hasText: /^Mints/ }).first().click();
     await page.click('.tab[data-view="runs"]');
     await page.waitForTimeout(400);
+  }
+  if (scenario === "wallet-locked") {
+    await page.locator("button.act").filter({ hasText: /^Mints/ }).first().click();
+    await page.click("#wallet-chip");
+    await page.waitForTimeout(350);
   }
   if (scenario === "wallet") {
     await page.locator("button.act").filter({ hasText: /^Mints/ }).first().click();
