@@ -46,6 +46,7 @@ import { runWalletCli } from "./wallet-cli";
 import { recordInvocationEnd, recordInvocationStart } from "./invocation-log";
 import { enableSwallowLogging, formatSwallowed } from "./swallow";
 import { runDoctor } from "./doctor";
+import { runUpdateCli } from "./update-cli";
 import { runRevealScanCli } from "./reveal-scan-cli";
 import { runSnipeCli } from "./snipe-cli";
 import { runScanCli } from "./scan-cli";
@@ -73,7 +74,7 @@ import { WALLET_FILE_COMMANDS, WALLET_FILE_VERBS, isWalletFileCommand, isWalletF
 const SUPPORTED_CHAINS = CHAINS.map((c) => c.key).join(" | ");
 
 
-const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowlist/OVR stages, plus any\n  contract with a discoverable mint function (ERC721/ERC1155, Manifold,\n  Zora, Scatter, or a bespoke mint).\n  Public mints need no OpenSea account; FCFS stages fetch a signed\n  payload from OpenSea (free API key, auto-managed).\n\nUsage\n  npm start                          run the interactive wizard\n  npm start -- --fcfs <target>       run the FCFS/allowlist/OVR branch directly\n  npm start -- --scatter <target>    mint a Scatter.art collection directly\n  npm start -- --eligibility <ca>   poll eligibility + gas for a contract (no mint)\n  npm start -- --doctor             health report: keys, wallets, sessions, RPC per chain\n  npm start -- --hot --window 15m  rank contracts by distinct minters, then target one or several (--target 1,3 or all)
+const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowlist/OVR stages, plus any\n  contract with a discoverable mint function (ERC721/ERC1155, Manifold,\n  Zora, Scatter, or a bespoke mint).\n  Public mints need no OpenSea account; FCFS stages fetch a signed\n  payload from OpenSea (free API key, auto-managed).\n\nUsage\n  npm start                          run the interactive wizard\n  npm start -- --fcfs <target>       run the FCFS/allowlist/OVR branch directly\n  npm start -- --scatter <target>    mint a Scatter.art collection directly\n  npm start -- --eligibility <ca>   poll eligibility + gas for a contract (no mint)\n  npm start -- --doctor             health report: keys, wallets, sessions, RPC per chain\n  npm start -- --update             pull the newest code and rebuild the CLI and the window\n                                     (--check reports whether you are behind; nothing is pulled)\n  npm start -- --hot --window 15m  rank contracts by distinct minters, then target one or several (--target 1,3 or all)
                                 --chain bnb,ethereum scans several chains (or repeat --chain)
                                 --wallets 1,2 --rbf picks senders and bumps a stalled mint
   npm start -- --tokens-hot [--window 15m]   rank ERC-20s, load wallet, pick target(s), show dossier, then buy
@@ -335,6 +336,21 @@ async function main(): Promise<void> {
   // never reach the run logger, and without this they leave no trace at all.
   recordInvocationStart(args);
   process.on("exit", (code) => recordInvocationEnd(code));
+
+  // Update runs alone, and first: it is about the code on this machine, not a
+  // mint. Pulling and rebuilding in the middle of a run would replace the program
+  // that is executing, so it takes the whole invocation for itself.
+  if (args.includes("--update")) {
+    try {
+      const code = await runUpdateCli(args.filter((a) => a !== "--update"));
+      closePrompts();
+      process.exit(code);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ update failed: ${e?.message ?? e}\n`));
+      closePrompts();
+      process.exit(1);
+    }
+  }
 
   // `--gui` opens the desktop window; `--menu` is the shell menu that does the
   // same thing without a display. Opt-in only, and they dispatch nothing else,

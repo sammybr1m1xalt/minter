@@ -206,6 +206,25 @@ export const ACTIONS: GuiAction[] = [
     fields: [f.debug()],
   },
   {
+    id: "update",
+    label: "Update — pull the newest code and rebuild",
+    group: "Health",
+    summary:
+      "Fast-forwards this checkout, then rebuilds the CLI and the window if the new code needs it. Reopen the window afterwards to run the new build.",
+    // Read-only in the sense that matters (nothing is signed and no chain is
+    // touched); it does move the code under you, which the summary says.
+    fields: [
+      {
+        key: "check",
+        label: "Check only — say whether this copy is behind",
+        flag: "--check",
+        type: "bool",
+        help: "Fetches, reports, and changes nothing.",
+      },
+      f.debug(),
+    ],
+  },
+  {
     id: "classify",
     label: "Classify — ERC-20 vs NFT, and routing",
     group: "Inspect",
@@ -593,6 +612,7 @@ export const COMMAND_FLAG: Record<string, string> = {
   mints: "--mints",
   hot: "--hot",
   doctor: "--doctor",
+  update: "--update",
   classify: "--classify",
   "auth-scan": "--auth-scan",
   selectors: "--selectors",

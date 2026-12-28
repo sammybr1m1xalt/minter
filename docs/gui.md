@@ -46,6 +46,26 @@ missing, compile what is missing — and the two agree: by the time the CLI runs
 there is usually nothing left for it to do. `MINTER_SKIP_AUTOBUILD=1` turns off
 that older shim as before.
 
+### Keeping it current: `--update`
+
+The provisioning above fixes a *broken* build. `--update` fixes an *old* one: it
+fast-forwards the checkout to the branch it tracks, then reuses exactly the same
+staleness plan, so the rebuild after a pull is the same decision `--gui` makes.
+
+```bash
+npm start -- --update          # pull, then rebuild what changed
+npm start -- --update --check  # are we behind? change nothing
+```
+
+The window has the same action under **Health → Update**, with `check only` as a
+tick box. Afterwards, close and reopen the window: the one you have is a process
+running the code it started with, and a fresh `dist/` does not refresh it.
+
+It will not merge, rebase or stash. A dirty tree (tracked files) stops it with the
+file names; a divergence stops it with the two counts and the command to look; a
+branch that tracks nothing stops it with `--set-upstream-to`. `--check` fetches,
+reports and touches nothing else.
+
 ## If the window does not appear
 
 Start here — it is five seconds and it separates "this machine cannot draw a
