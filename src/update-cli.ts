@@ -461,8 +461,19 @@ export async function runUpdateCli(
   const verdict = updateVerdict(snap);
 
   if (verdict.kind === "current") {
-    const ahead = snap.ahead > 0 ? `, ${snap.ahead} local commit${snap.ahead === 1 ? "" : "s"} not pushed` : "";
-    console.log(chalk.green(`\n  already up to date — v${snap.version} · ${snap.branch}@${snap.head}${ahead}`));
+    // Name the upstream. "Already up to date" on its own reads as "this matches
+    // GitHub", and a checkout can be level with its upstream while being well ahead
+    // of the branch everyone else pulls from — which is a different situation, and
+    // the one that bites on the next push from anywhere else.
+    console.log(chalk.green(`\n  already up to date with ${snap.upstream} — v${snap.version} · ${snap.branch}@${snap.head}`));
+    if (snap.ahead > 0) {
+      console.log(
+        chalk.gray(
+          `  ${snap.ahead} local commit${snap.ahead === 1 ? "" : "s"} not on ${snap.upstream} — ` +
+            `--update only ever moves forward: it never pushes and never discards.`
+        )
+      );
+    }
     // Nothing to pull, but this is also the verb someone reaches for when a build
     // is stale: "the code is current, my dist/ is not". So the rebuild check runs
     // either way, and says nothing when there is nothing to say.

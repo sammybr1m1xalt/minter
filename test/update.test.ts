@@ -551,3 +551,30 @@ describe("the rebuild follows the pull, not the whole tree", () => {
     expect(plan.steps.map((s) => s.id)).toEqual(["install", "build"]);
   });
 });
+
+describe("'already up to date' says which upstream, and never implies 'matches GitHub'", () => {
+  it("names the branch it compared against", async () => {
+    const { out } = await run([], pullable({ "rev-list --left-right --count HEAD...@{u}": { stdout: "0\t0\n" } }), {
+      ensure: () => [],
+    });
+    expect(out).toMatch(/already up to date with origin\/main/);
+  });
+
+  it("says how many local commits are not on the upstream, and that nothing is pushed", async () => {
+    // The report that prompted this: "already up to date — 12 local commits not
+    // pushed". True, but it read as "this matches the remote", which it did not.
+    const { out } = await run([], pullable({ "rev-list --left-right --count HEAD...@{u}": { stdout: "12\t0\n" } }), {
+      ensure: () => [],
+    });
+    expect(out).toMatch(/already up to date with origin\/main/);
+    expect(out).toMatch(/12 local commits not on origin\/main/);
+    expect(out).toMatch(/never pushes and never discards/);
+  });
+
+  it("stays quiet about local commits when there are none", async () => {
+    const { out } = await run([], pullable({ "rev-list --left-right --count HEAD...@{u}": { stdout: "0\t0\n" } }), {
+      ensure: () => [],
+    });
+    expect(out).not.toMatch(/local commit/);
+  });
+});
