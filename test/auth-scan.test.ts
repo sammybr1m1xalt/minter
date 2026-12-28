@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   authGateRefusal,
+  authScanExitCode,
   formatAuthGates,
   mergeRouteProbes,
   probeGatedRoutes,
@@ -308,5 +309,49 @@ describe("scanSiteAuthGates (offline, injected fetch)", () => {
     });
     const got = await scanSiteAuthGates("https://site.test", { fetchImpl, probeRoutes: false, maxScripts: 2 });
     expect(got.notes.join(" ")).toContain("not fetched (cap 2)");
+  });
+});
+
+describe("authScanExitCode", () => {
+  const base = { scanned: { html: true, scripts: 1, chars: 100 }, notes: [] };
+
+  it("exits 2 when a third-party gate blocks the mint path", () => {
+    const result = {
+      ...base,
+      verdict: "third-party" as const,
+      gates: [
+        {
+          id: "x",
+          label: "X (Twitter) account link",
+          kind: "third-party-oauth" as const,
+          onMintPath: true,
+          blocking: true,
+          evidence: ["authorize endpoint with response_type=code"],
+        },
+      ],
+    };
+    expect(authScanExitCode(result)).toBe(2);
+  });
+
+  it("exits 0 when there is nothing blocking", () => {
+    expect(authScanExitCode({ ...base, verdict: "none" as const, gates: [] })).toBe(0);
+  });
+
+  it("is a warning, not a refusal, when the gate is not on the mint path", () => {
+    const result = {
+      ...base,
+      verdict: "third-party" as const,
+      gates: [
+        {
+          id: "discord",
+          label: "Discord sign-in",
+          kind: "third-party-oauth" as const,
+          onMintPath: false,
+          blocking: true,
+          evidence: ["oauth endpoint in a footer script"],
+        },
+      ],
+    };
+    expect(authScanExitCode(result)).toBe(0);
   });
 });

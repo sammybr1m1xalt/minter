@@ -329,12 +329,12 @@ async function main(): Promise<void> {
   recordInvocationStart(args);
   process.on("exit", (code) => recordInvocationEnd(code));
 
-  // `--gui` runs a local driver for every command below. Opt-in only: it starts a
-  // loopback server and dispatches nothing else, so the CLI paths are untouched.
+  // `--gui` opens the shell action menu. Opt-in only, and it dispatches nothing
+  // else, so every CLI path below is untouched.
   if (args.includes("--gui")) {
     try {
-      const { runGuiCli } = await import("./gui/server");
-      const code = await runGuiCli(args.filter((a) => a !== "--gui"));
+      const { runGuiTui } = await import("./gui/tui");
+      const code = await runGuiTui();
       closePrompts();
       process.exit(code);
     } catch (e: any) {

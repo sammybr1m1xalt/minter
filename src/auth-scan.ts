@@ -777,5 +777,12 @@ export async function runAuthScanCli(args: string[]): Promise<number> {
   else if (result.verdict === "third-party" || result.verdict === "human-challenge") {
     console.log("\n  (not tied to the mint path by the evidence found — a warning, not a refusal)\n");
   } else console.log("");
-  return 0;
+  // "No" is a refusal, so it exits like one. The JSON branch is a report for a
+  // caller that will read the verdict itself, so it stays 0.
+  return refusal ? 2 : 0;
+}
+
+/** Exit code for a scan result: 2 when a headless run provably cannot finish. */
+export function authScanExitCode(result: AuthScanResult): number {
+  return authGateRefusal(result) ? 2 : 0;
 }

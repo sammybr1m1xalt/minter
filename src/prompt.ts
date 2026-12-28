@@ -62,6 +62,18 @@ export function closePrompts(): void {
   }
 }
 
+/**
+ * Re-arm the prompt layer after closePrompts().
+ *
+ * The GUI hands the terminal to a child process (which may prompt for a wallet
+ * passphrase), then comes back and asks again. Without this, the closed-stdin
+ * guard stays latched from the last hand-over and the next question would hang
+ * on a dead stdin instead of aborting loudly.
+ */
+export function reopenPrompts(): void {
+  shuttingDown = false;
+}
+
 function readLine(): Promise<string> {
   getRl();
   const queued = queue.shift();
