@@ -11,6 +11,38 @@ const get = (id: string) => {
   return a;
 };
 
+describe("argvSegments", () => {
+  it("colours the command by what each token is", () => {
+    const segs = VM.argvSegments([
+      "--mints", "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D", "--chain", "ink-sepolia", "--max-price", "0.001",
+    ]);
+    expect(segs[0]).toEqual({ text: "minter", cls: "t-bin" });
+    expect(segs.slice(1).map((s: any) => `${s.text}=${s.cls}`)).toEqual([
+      "--mints=t-flag",
+      "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D=t-addr",
+      "--chain=t-flag",
+      "ink-sepolia=t-val",
+      "--max-price=t-flag",
+      "0.001=t-num",
+    ]);
+  });
+
+  it("survives an empty or missing argv", () => {
+    expect(VM.argvSegments([])).toEqual([{ text: "minter", cls: "t-bin" }]);
+    expect(VM.argvSegments(undefined)).toEqual([{ text: "minter", cls: "t-bin" }]);
+  });
+});
+
+describe("fmtAgo", () => {
+  it("says how long ago a finished run was", () => {
+    expect(VM.fmtAgo(3_000)).toBe("just now");
+    expect(VM.fmtAgo(15 * 60_000)).toBe("15m ago");
+    expect(VM.fmtAgo(2 * 3_600_000)).toBe("2h ago");
+    expect(VM.fmtAgo(3 * 86_400_000)).toBe("3d ago");
+    expect(VM.fmtAgo(-1)).toBe("—");
+  });
+});
+
 describe("groupFields", () => {
   it("puts every visible field in exactly one section, in a fixed order", () => {
     for (const action of ACTIONS) {

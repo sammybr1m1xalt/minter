@@ -13,6 +13,41 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
+  // ── command line ───────────────────────────────────────────────────────────
+  //
+  // The window shows the exact argv before you press Run. Colouring it — flag,
+  // value, address, number — is the cheapest way to make that line readable at a
+  // glance, and it happens here so the rule is testable in Node.
+
+  const ADDRESS_RE = /^0x[0-9a-fA-F]{6,}$/;
+  const NUMBER_RE = /^-?\d+(\.\d+)?$/;
+
+  /** @returns [{text, cls}] tokens of `minter <argv…>` for display. */
+  function argvSegments(argv) {
+    const items = Array.isArray(argv) ? argv.map((a) => String(a)) : [];
+    const out = [{ text: "minter", cls: "t-bin" }];
+    for (const item of items) {
+      let cls = "t-val";
+      if (item.startsWith("--")) cls = "t-flag";
+      else if (ADDRESS_RE.test(item)) cls = "t-addr";
+      else if (NUMBER_RE.test(item)) cls = "t-num";
+      out.push({ text: item, cls });
+    }
+    return out;
+  }
+
+  /** "just now", "4m ago", "3h ago", "2d ago" — for the runs list. */
+  function fmtAgo(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return "—";
+    const s = Math.round(ms / 1000);
+    if (s < 45) return "just now";
+    const m = Math.round(s / 60);
+    if (m < 60) return `${m}m ago`;
+    const h = Math.round(m / 60);
+    if (h < 24) return `${h}h ago`;
+    return `${Math.round(h / 24)}d ago`;
+  }
+
   // ── form sections ──────────────────────────────────────────────────────────
   //
   // Twenty fields in one flat column is a wall. Grouping them by what they do
@@ -367,6 +402,8 @@
 
   return {
     searchActions,
+    argvSegments,
+    fmtAgo,
     sectionFor,
     groupFields,
     groupActions,

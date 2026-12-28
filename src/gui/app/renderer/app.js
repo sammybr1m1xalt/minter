@@ -44,8 +44,21 @@
     return n;
   }
 
-  function toast(message, kind = "") {
-    const t = el("div", `toast ${kind}`.trim(), message);
+  const TOAST = {
+    ok: { icon: "✓", title: "done" },
+    warn: { icon: "!", title: "careful" },
+    bad: { icon: "✕", title: "refused" },
+    "": { icon: "·", title: "note" },
+  };
+
+  function toast(message, kind = "", title) {
+    const meta = TOAST[kind] || TOAST[""];
+    const t = el("div", `toast ${kind}`.trim());
+    t.appendChild(el("div", "t-icon", meta.icon));
+    const text = el("div");
+    text.appendChild(el("div", "t-title", title || meta.title));
+    text.appendChild(el("div", "t-body", message));
+    t.appendChild(text);
     $("toasts").appendChild(t);
     setTimeout(() => t.remove(), kind === "bad" ? 8000 : 5000);
   }
@@ -67,15 +80,17 @@
     return s;
   }
 
+  // One shape per group, drawn on the same 24-box with the same stroke so the
+  // list reads as a set rather than a pile of unrelated doodles.
   const GLYPHS = {
-    Mint: "M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z",
-    Discover: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z",
-    Inspect: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.5 15.5 21 21",
-    Health: "M3 12h4l2.5-6 3 12 2.5-6h6",
-    Trade: "M4 8h13l-3-3m3 11H4l3 3",
-    Liquidity: "M12 3c3.5 4.2 6 7.1 6 10a6 6 0 0 1-12 0c0-2.9 2.5-5.8 6-10Z",
-    Wallet: "M3 8.5A2.5 2.5 0 0 1 5.5 6H19v12H5.5A2.5 2.5 0 0 1 3 15.5v-7Zm13 3.5h2",
-    Logs: "M6 3h9l3 3v15H6zM9 9h6M9 13h6M9 17h4",
+    Mint: "M13 2.5 5 13h5.4l-.9 8.5 8-11h-5.4z",
+    Discover: "M3.5 17.5 9 12l3 3 5.5-6.5M14 8.5h4v4",
+    Inspect: "M10.8 4.2a6.6 6.6 0 1 0 0 13.2 6.6 6.6 0 0 0 0-13.2ZM15.6 15.6 20.5 20.5",
+    Health: "M3 12h3.6l2-5.2 3.2 10.4 2.2-5.2H21",
+    Trade: "M4 8.5h13.5L15 6m2.5 9.5H4L6.5 18",
+    Liquidity: "M12 3.4c3.5 4.1 5.4 6.7 5.4 9.2a5.4 5.4 0 0 1-10.8 0c0-2.5 1.9-5.1 5.4-9.2Z",
+    Wallet: "M3.5 8.6A2.6 2.6 0 0 1 6.1 6h12.4a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H6.1a2.6 2.6 0 0 1-2.6-2.6zM15 12.5h3.5",
+    Logs: "M6.5 4h8l3.5 3.5V20H6.5zM9.5 10h5M9.5 13.5h5M9.5 17h3",
   };
 
   // ── sidebar ────────────────────────────────────────────────────────────────
@@ -86,13 +101,14 @@
     for (const { group, actions } of VM.groupActions(state.actions)) {
       const head = el("div", "group-label");
       head.appendChild(el("span", null, group));
+      head.appendChild(el("span", "g-line"));
       head.appendChild(el("span", "g-count", String(actions.length)));
       host.appendChild(head);
 
       for (const action of actions) {
         const b = el("button", "act" + (state.selected && state.selected.id === action.id ? " sel" : ""));
         const g = el("span", "glyph");
-        g.appendChild(icon(GLYPHS[group] || GLYPHS.Inspect, 14));
+        g.appendChild(icon(GLYPHS[group] || GLYPHS.Inspect, 13));
         b.appendChild(g);
         b.appendChild(el("span", "label", action.label.replace(/ — .*$/, "")));
         if (action.canSend) b.appendChild(el("span", "bolt", "⚡"));
@@ -102,6 +118,7 @@
       }
     }
     $("sb-actions").textContent = `${state.actions.length} actions`;
+    $("side-count").textContent = `${state.actions.length}`;
   }
 
   // ── palette ────────────────────────────────────────────────────────────────
@@ -219,6 +236,9 @@
     const label = el("label", null, field.label);
     label.htmlFor = `f-${field.key}`;
     if (field.required) label.appendChild(el("span", "req", "*"));
+    // The window is a driver over the CLI; saying which flag a field becomes is
+    // the honest label for it, and it teaches the command line as you go.
+    if (field.flag) label.appendChild(el("span", "flag", field.flag));
     wrap.appendChild(label);
 
     const input = fieldControl(field);
@@ -347,9 +367,21 @@
     // are wrong and says why.
     $("run").disabled = state.running;
     $("run").classList.toggle("needs", !VM.isReady(action, state.values));
-    const cmd = VM.formatArgv(previewArgv(action));
-    $("argv-preview").textContent = cmd;
-    $("argv-preview").title = cmd;
+    paintArgv(previewArgv(action));
+  }
+
+  /** Paint `minter …` with flags, values, addresses and numbers coloured. */
+  function paintArgv(argv) {
+    const code = $("argv-preview");
+    code.textContent = "";
+    for (const seg of VM.argvSegments(argv)) {
+      const span = el("span", seg.cls, seg.text);
+      code.appendChild(span);
+      code.appendChild(document.createTextNode(" "));
+    }
+    const plain = VM.formatArgv(argv);
+    code.parentNode.title = plain;
+    code.title = plain;
   }
 
   /**
@@ -445,15 +477,29 @@
       host.appendChild(el("p", "dim", "No runs yet."));
       return;
     }
+    const longest = jobs.reduce((max, j) => Math.max(max, (j.endedAt ?? Date.now()) - j.startedAt), 1);
     for (const job of jobs) {
       const row = el("div", "run-row");
+      const dur = (job.endedAt ?? Date.now()) - job.startedAt;
       const text = job.exitCode === null ? "running" : job.exitCode === 0 ? "ok" : `exit ${job.exitCode}`;
       const cls = job.exitCode === null ? "state-run" : job.exitCode === 0 ? "state-ok" : "state-bad";
-      row.appendChild(el("span", cls, text));
-      row.appendChild(el("span", "r-label", job.label.replace(/ — .*$/, "")));
-      row.appendChild(el("span", "dim", VM.fmtDuration((job.endedAt ?? Date.now()) - job.startedAt)));
-      row.appendChild(el("span", "dim", `${job.lineCount} lines`));
-      if (job.walletUnlocked) row.appendChild(el("span", "dim", "· wallet"));
+
+      const head = el("div", "r-head");
+      head.appendChild(el("span", cls, text));
+      head.appendChild(el("span", "r-label", job.label.replace(/ — .*$/, "")));
+      row.appendChild(head);
+      row.appendChild(el("span", "r-time", VM.fmtAgo(Date.now() - (job.endedAt ?? job.startedAt))));
+
+      const sub = el("div", "r-sub");
+      const bar = el("span", "run-bar");
+      const fill = el("i");
+      fill.style.width = `${Math.max(6, Math.round((dur / longest) * 100))}%`;
+      bar.appendChild(fill);
+      sub.appendChild(bar);
+      sub.appendChild(el("span", null, VM.fmtDuration(dur)));
+      sub.appendChild(el("span", null, `${job.lineCount} lines`));
+      if (job.walletUnlocked) sub.appendChild(el("span", null, "wallet"));
+      row.appendChild(sub);
       row.addEventListener("click", async () => {
         const replay = await api.replay(job.id);
         if (!replay) return;
@@ -521,6 +567,9 @@
     renderSidebar();
     renderForm();
     refresh();
+    $("sb-hint").textContent = action.canSend
+      ? "this action can send transactions — one run at a time, and you press it"
+      : "read-only: nothing is signed by this action";
     const first = $("form").querySelector("input:not([type=checkbox]), select, textarea");
     if (first && first.focus) first.focus();
   }
@@ -555,7 +604,7 @@
         state.advancedOpen = true;
         renderForm();
       }
-      toast("some fields need attention — they are marked in the form", "warn");
+      toast("The marked fields are the reason. Nothing was run.", "warn", "not yet");
       const firstBad = $("form").querySelector(".field.bad input, .field.bad select, .field.bad textarea");
       if (firstBad && firstBad.focus) firstBad.focus();
       return;
@@ -582,20 +631,20 @@
     $("stat-state").textContent = "running";
     $("stat-exit").textContent = "";
     startTimer();
+    $("run-progress").hidden = false;
     setView("console");
     appendLine("out", `$ ${VM.formatArgv(res.argv)}`);
 
     const box = $("warnings");
     box.textContent = "";
-    const warnings = res.warnings || [];
-    for (const w of warnings) box.appendChild(el("div", "w", w));
-    // One toast, not one per warning: the strip below the form already lists them
-    // all, and a wall of toasts hides the output that just started arriving.
-    if (warnings.length) toast(warnings[0], warnings.some((w) => /can send/i.test(w)) ? "warn" : "");
+    // Warnings live in the strip under the form, where they stay readable for the
+    // whole run. Toasting them too would just cover the output that is arriving.
+    for (const w of res.warnings || []) box.appendChild(el("div", "w", w));
   }
 
   function finishRun(exitCode) {
     state.running = false;
+    $("run-progress").hidden = true;
     stopTimer();
     if (state.startedAt) $("job-time").textContent = VM.fmtDuration(Date.now() - state.startedAt);
     $("run-chip").hidden = true;
@@ -604,7 +653,9 @@
     $("stat-exit").className = exitCode === 0 ? "state-ok" : "state-bad";
     setJobState(exitCode);
     refresh();
-    if (exitCode !== 0) toast(`finished with exit ${exitCode === null ? "unknown" : exitCode}`, "warn");
+    if (exitCode !== 0) {
+      toast(`The command stopped with exit ${exitCode === null ? "unknown" : exitCode}. Its output is above.`, "warn", "refused");
+    }
   }
 
   // ── wiring ─────────────────────────────────────────────────────────────────
@@ -640,14 +691,17 @@
     $("run").addEventListener("click", run);
     $("stop").addEventListener("click", async () => {
       if (state.jobId) await api.stop(state.jobId);
-      toast("sent SIGTERM", "warn");
+      toast("SIGTERM sent. The child decides when to stop.", "warn");
     });
     $("copy-cmd").addEventListener("click", async () => {
+      const btn = $("copy-cmd");
       try {
-        await navigator.clipboard.writeText($("argv-preview").textContent);
-        toast("command copied", "ok");
+        await navigator.clipboard.writeText($("argv-preview").textContent.trim());
+        btn.classList.add("done");
+        setTimeout(() => btn.classList.remove("done"), 1200);
+        toast("The command line is on your clipboard.", "ok");
       } catch (e) {
-        toast("clipboard refused", "bad");
+        toast("The clipboard refused the write.", "bad");
       }
     });
 
@@ -658,14 +712,20 @@
     $("pop-close").addEventListener("click", () => ($("wallet-pop").hidden = true));
     $("unlock").addEventListener("click", async () => {
       const pass = $("pass").value;
-      if (!pass) return toast("type the passphrase first", "warn");
+      if (!pass) return toast("Type the passphrase first.", "warn");
       const res = await api.unlock(pass);
       $("pass").value = "";
       $("wallet-note").textContent = res.note;
       $("wallet-note").className = `pop-note ${res.held ? "ok" : "bad"}`;
       await refreshWallet();
-      toast(res.note, res.held ? "ok" : "bad");
-      if (res.held) $("wallet-pop").hidden = true;
+      // A refusal is already written in the popover a few pixels away; repeating it
+      // in a toast is just noise. A success closes the popover, so it needs one.
+      if (res.held) {
+        $("wallet-pop").hidden = true;
+        toast(res.note, "ok", "unlocked");
+      } else {
+        $("wallet-note").classList.add("bad");
+      }
     });
     $("pass").addEventListener("keydown", (e) => {
       if (e.key === "Enter") $("unlock").click();
@@ -674,7 +734,7 @@
       await api.forget();
       await refreshWallet();
       $("wallet-note").textContent = "Passphrase dropped.";
-      toast("wallet passphrase forgotten", "ok");
+      toast("Dropped from memory. A running child keeps its copy until it exits.", "ok");
     });
 
     $("filter").addEventListener("input", (e) => {
@@ -694,9 +754,9 @@
       const text = state.lines.map((l) => VM.stripAnsi(l.line)).join("\n");
       try {
         await navigator.clipboard.writeText(text);
-        toast(`${state.lines.length} lines copied`, "ok");
+        toast(`${state.lines.length} lines on your clipboard.`, "ok");
       } catch (e) {
-        toast("clipboard refused", "bad");
+        toast("The clipboard refused the write.", "bad");
       }
     });
     for (const tab of document.querySelectorAll(".tab")) {
@@ -729,14 +789,42 @@
     api.onEnd(({ exitCode }) => finishRun(exitCode));
   }
 
+  const EXAMPLES = [
+    { id: "doctor", label: "Check my setup" },
+    { id: "auth-scan", label: "Is this site mintable headlessly?" },
+    { id: "selectors", label: "Inspect a contract" },
+  ];
+
+  function renderExamples() {
+    const host = $("empty-examples");
+    if (!host) return;
+    host.textContent = "";
+    for (const example of EXAMPLES) {
+      const action = state.actions.find((a) => a.id === example.id);
+      if (!action) continue;
+      const chip = el("button", "example");
+      chip.type = "button";
+      const glyph = el("span", "e-glyph");
+      glyph.appendChild(icon(GLYPHS[action.group] || GLYPHS.Inspect, 13));
+      chip.appendChild(glyph);
+      chip.appendChild(el("span", null, example.label));
+      chip.addEventListener("click", () => selectAction(action));
+      host.appendChild(chip);
+    }
+  }
+
   async function boot() {
     const mod = state.isMac ? "⌘" : "Ctrl ";
     $("search-kbd").textContent = `${mod}K`;
     $("e-k").textContent = `${mod}K`;
-    $("e-r").textContent = `${mod}↵`;
-    $("run").innerHTML = `Run <kbd>${mod}↵</kbd>`;
+    $("e-r").textContent = `${mod}enter`;
+    $("o-k").textContent = `${mod}K`;
+    $("o-r").textContent = `${mod}enter`;
+    $("sb-kbd").textContent = `${mod}K`;
+    $("run").innerHTML = `Run <kbd>${mod === "⌘" ? "⌘" : "Ctrl "}enter</kbd>`;
     state.actions = await api.listActions();
     renderSidebar();
+    renderExamples();
     await refreshWallet();
     wire();
     if (state.wallet.wallet && state.wallet.wallet.note) $("wallet-note").textContent = state.wallet.wallet.note;

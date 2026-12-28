@@ -12,9 +12,13 @@
 <header class="topbar">
   <div class="brand">
     <span class="mark" aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="16" height="16"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z" fill="currentColor"/></svg>
+      <span class="mark-glow"></span>
+      <svg viewBox="0 0 24 24" width="15" height="15"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z" fill="currentColor"/></svg>
     </span>
-    <span class="brand-name">minter</span>
+    <span class="brand-text">
+      <span class="brand-name">minter</span>
+      <span class="brand-tag">on-chain, headless</span>
+    </span>
   </div>
 
   <button id="palette-open" class="palette-btn" aria-haspopup="dialog">
@@ -25,6 +29,7 @@
 
   <div class="topbar-right">
     <button id="wallet-chip" class="wallet-chip" aria-haspopup="dialog">
+      <svg class="key-glyph" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="12" r="3.4"/><path d="M11.4 12H21M18 12v3M15 12v2.2"/></svg>
       <span class="dot" id="wallet-dot"></span>
       <span class="wallet-label">wallet</span>
       <span id="wallet-text">locked</span>
@@ -61,8 +66,8 @@
     </div>
     <div class="palette-list" id="palette-list"></div>
     <div class="palette-foot">
-      <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
-      <span><kbd>↵</kbd> open</span>
+      <span><kbd>up</kbd><kbd>down</kbd> move</span>
+      <span><kbd>enter</kbd> open</span>
       <span><kbd>esc</kbd> close</span>
       <span class="pal-legend">⚡ can send</span>
     </div>
@@ -71,6 +76,7 @@
 
 <main>
   <aside class="sidebar">
+    <div class="side-head">actions<span class="count" id="side-count">—</span></div>
     <div class="side-scroll" id="action-list"></div>
   </aside>
 
@@ -88,9 +94,11 @@
       </svg>
       <h2>Choose an action</h2>
       <p>Every screen here is a command you could type. Fill it in, see the exact command line, then run it.</p>
+      <div class="examples" id="empty-examples"></div>
       <div class="empty-keys">
         <span><kbd id="e-k">⌘K</kbd> search</span>
         <span><kbd id="e-r">⌘↵</kbd> run</span>
+        <span><kbd>esc</kbd> close</span>
       </div>
     </div>
 
@@ -108,10 +116,12 @@
       <form id="form" class="fields" autocomplete="off"></form>
 
       <div class="action-bar">
-        <div class="preview">
-          <span class="prompt">$</span>
+        <div class="preview" title="">
+          <span class="prompt" aria-hidden="true">$</span>
           <code id="argv-preview">—</code>
-          <button id="copy-cmd" class="icon-btn" title="Copy the command">⧉</button>
+          <button id="copy-cmd" class="icon-btn copy-cmd" title="Copy the command" aria-label="Copy the command">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6.5A3.5 3.5 0 0 0 3 6.5v6A2.5 2.5 0 0 0 5.5 15"/></svg>
+          </button>
         </div>
         <button id="run" class="btn primary run" type="button">Run <kbd>⌘↵</kbd></button>
       </div>
@@ -127,12 +137,16 @@
         <button class="tab" data-view="runs">Runs</button>
       </div>
       <div class="console-tools">
-        <input id="filter" type="text" placeholder="filter" autocomplete="off" spellcheck="false">
+        <label class="filter-wrap" title="Filter the output">
+          <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+          <input id="filter" type="text" placeholder="filter" autocomplete="off" spellcheck="false">
+        </label>
         <button id="follow" class="btn tiny on" title="Scroll to the newest line">follow</button>
         <button id="copy" class="btn tiny" title="Copy the visible output">copy</button>
         <button id="clear" class="btn tiny">clear</button>
       </div>
     </div>
+    <div class="run-progress" id="run-progress" hidden><span></span></div>
     <div class="job-head" id="job-head" hidden>
       <span class="job-state" id="job-state">running</span>
       <span class="job-cmd" id="job-cmd">—</span>
@@ -152,6 +166,10 @@
         <p>Nothing has run yet</p>
         <p class="dim">The command's real output appears here, colours and all.</p>
         <p class="dim">Nothing leaves this window until you press Run.</p>
+        <div class="empty-keys">
+          <span><kbd id="o-k">⌘K</kbd> search</span>
+          <span><kbd id="o-r">⌘↵</kbd> run</span>
+        </div>
       </div>
     </div>
     <div class="console-foot">
@@ -169,7 +187,8 @@
   <span class="sb-spacer"></span>
   <span class="sb-item dim" id="sb-hint">nothing is sent until you press Run</span>
   <span class="sb-sep"></span>
-  <span class="sb-item dim">v1.1</span>
+  <span class="sb-item"><kbd id="sb-kbd">⌘K</kbd></span>
+  <span class="sb-item ver">v1.2</span>
 </footer>
 
 <div class="toasts" id="toasts"></div>

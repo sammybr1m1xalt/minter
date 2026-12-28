@@ -155,6 +155,38 @@ terminal attached — so its prompts (including the wallet passphrase) work nati
 It opens no port either. See the menu's own notes in the section above; the rules are
 identical because both faces read `src/gui/actions.ts`.
 
+## Design notes
+
+The window is a dense tool, so the look has one job: make the state of a run
+legible at a glance without adding anything you have to read. The rules it is
+built on:
+
+- **Three surfaces on a canvas.** Sidebar, form and console are cards on a darker
+  background, each with a 1px top highlight and a shadow. The eye gets "this is a
+  container" from the material, not from a border colour.
+- **One light source**, high and slightly left, in the body's background gradients.
+  Nothing else in the window glows except the primary button and the active row.
+- **Colour means state, never decoration.** Cyan = you can act here. Amber = this
+  can send. Green/red = it finished or refused. Everything structural is neutral
+  grey-blue, which is why a red field or an amber warning is impossible to miss.
+- **Type carries the hierarchy.** System sans for prose, system mono for anything
+  that is an identifier, a flag, a duration or a count; numerals are tabular so a
+  streaming duration does not jitter. Micro-labels are 9.5px with wide tracking.
+- **Each field says which flag it becomes.** The `--max-price` chip next to a label
+  appears when you point at the field. The window is a driver over the CLI, so the
+  flag is the honest name for the input — and it teaches the command line as you go.
+- **The command is the centrepiece.** `$ minter …` is tokenised: binary, flags,
+  values, addresses and numbers each get a colour, so the line is scannable before
+  you press Run.
+- **Quiet by default, loud on demand.** Row icons sit at half opacity and light up
+  on hover; the selected row gets the only filled tile in the sidebar. Fields,
+  warnings and refusals are the things allowed to shout.
+- **Motion is short and physical.** 120–260 ms, `cubic-bezier` with a little
+  overshoot on things that appear (palette, popover, toasts), a sweep along the top
+  of the console while a child is running, and a depleting bar on each toast that
+  matches its own timeout. Everything is disabled under
+  `prefers-reduced-motion: reduce`.
+
 ## Typography and colour without a network
 
 The window loads **no fonts, no images, no CDN**: the in-window look is a system font
