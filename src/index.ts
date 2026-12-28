@@ -67,6 +67,7 @@ import { parseWhen, isValidWhen } from "./schedule";
 import { parsePriceSpec, extractMaxPriceSpec } from "./price-protection";
 import { parseTarget, resolveTarget } from "./target-resolver";
 import { CHAINS } from "./chains";
+import { buildLine, unknownOptionMessage } from "./build-identity";
 import { WALLET_FILE_COMMANDS, WALLET_FILE_VERBS, isWalletFileCommand, isWalletFileInvocation } from "./wallet-verbs";
 
 // Derived from the chain table so the help text can never advertise a chain the
@@ -95,7 +96,7 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   npm start -- --auth-scan <url>     can a headless run finish on this site? (third-party auth gates)
   npm start -- --confirm <tx…>      ask the chain whether a transaction landed
   npm start -- --confirm --last     … using the newest run log's transactions\n  npm start -- wallet <cmd>        status | encrypt | decrypt the wallet file
-  npm start -- --wallet <cmd>      same, dashed\n  npm start -- --help                show this message\n\nTarget\n  An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a contract\n  address. Chain aliases work: "0xabc… on base", "slug on arc", "slug eth".\n\nOptions\n  --at <time>           ISO 8601, unix seconds/ms, "in 5m", "30s", or "HH:MM"\n                        (HH:MM is read in this machine's local timezone)\n  --when-open           poll the chain and fire the moment the stage opens
+  npm start -- --wallet <cmd>      same, dashed\n  npm start -- --version             which build this is, and where it is running from\n  npm start -- --help                show this message\n\nTarget\n  An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a contract\n  address. Chain aliases work: "0xabc… on base", "slug on arc", "slug eth".\n\nOptions\n  --at <time>           ISO 8601, unix seconds/ms, "in 5m", "30s", or "HH:MM"\n                        (HH:MM is read in this machine's local timezone)\n  --when-open           poll the chain and fire the moment the stage opens
                         (for --mints: the selector must simulate clean AND the
                         site, if one is attached, must report accepting with
                         supply left; --open-timeout <ms> bounds the wait)\n  --rbf                 enable replace-by-fee: re-sign at a higher tip if the\n                        mint has no receipt after 2.5s (asked if omitted)\n  --max-price <price>   max total price in ETH, "free", "0.05/unit", "0.05total",\n                        or "any" (no cap)\n  --wallets <spec>      all | N | 1,3,4  (1-based; an invalid spec is refused)\n  --chain <key>         ${SUPPORTED_CHAINS}\n  --mode <nft|token>    operation domain asked after chain in the wizard (default: ask)\n  --rpc <url>           repeatable endpoint override for the wizard's token branch\n  --quantity <n>        NFTs per wallet (default 1)\n  --token-id <n>        hold the fire until the minted supply puts the mint on\n                        this token id (a POSITION target; needs the id -> artwork\n                        mapping from --reveal-scan)\n  --site-auth         probe a custom mint site for a SIWE login / allowlist proof\n                        (asked interactively if omitted)\n  --site <url>       custom site URL when the target is a bare contract\n  --site-browser     fallback: drive an injected wallet in headless Chrome\n                        (needs an installed Chrome/Chromium; never downloads)\n  --proof <hex,...>   merkle proof for --mints (bytes32 values, never fabricated)\n  --signature <hex>   mint signature for --mints and the wizard's selector path\n  --watch-phase <n>  wait for phase() to reach n (wizard selector path / --mints)\n  --at-grace <ms>    retry window for a scheduled mint (default 120000)
@@ -287,7 +288,7 @@ function parseFlags(argv: string[]): CliFlags {
       // An unrecognised flag used to fall into `rest` and become the mint
       // target, so a typo like `--typo` ran a snipe against a target named
       // "--typo". Refuse it instead.
-      throw new Error(`Unknown option "${a}". Run with --help for the accepted flags.`);
+      throw new Error(unknownOptionMessage(a));
     } else out.rest.push(a);
   }
   return out;
@@ -488,6 +489,14 @@ async function main(): Promise<void> {
       closePrompts();
       process.exit(1);
     }
+  }
+
+  // Which build is speaking. One line, answerable before anything else runs — the
+  // question behind `minter --update` printing "unknown option" on a machine with
+  // an older install on PATH.
+  if (args.includes("--version") || args.includes("-v")) {
+    console.log(buildLine());
+    return;
   }
 
   if (args.includes("--help") || args.includes("-h")) {

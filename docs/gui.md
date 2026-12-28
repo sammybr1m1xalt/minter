@@ -67,6 +67,13 @@ The window has the same action under **Health → Update**, with `check only` as
 tick box. Afterwards, close and reopen the window: the one you have is a process
 running the code it started with, and a fresh `dist/` does not refresh it.
 
+If `--update` answers **"Unknown option"**, the `minter` on your `PATH` is an older
+copy than the checkout you are pulling into — a machine-wide install, an `npm link`
+from another directory, a stale symlink. The refusal now names the version and the
+script path it came from; `npm start -- --version` prints the same line on demand.
+Run the update from the checkout itself (`npm start -- --update`), and point
+`minter` at that checkout if you want the two to stay together.
+
 It will not merge, rebase or stash. A dirty tree (tracked files) stops it with the
 file names; a divergence stops it with the two counts and the command to look; a
 branch that tracks nothing stops it with `--set-upstream-to`. `--check` fetches,

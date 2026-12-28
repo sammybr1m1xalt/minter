@@ -250,6 +250,7 @@ neither loses your keys nor scatters logs:
 |---|---|
 | `npm start` | Interactive wizard — keys, chain, quantity, NFT link, RPC, gas, timing |
 | `npm start -- --help` | Print all CLI flags |
+| `npm start -- --version` | Which build this is and the path it runs from — the answer when a `minter` on `PATH` disagrees with the checkout you just pulled |
 | `npm start -- --fcfs <slug\|0x…>` | FCFS/allowlist/OVR mode — multi-phase discovery, per-wallet pre-fetch, gas polling |
 | `npm start -- --scatter <slug>` | Mint a Scatter.art collection — the Scatter API builds the transaction (proof + signature included) |
 | `npm start -- --eligibility <slug\|0x…>` | Dry-run eligibility check — lists all active phases, whether your wallet can target each, and how many tokens it can mint |
