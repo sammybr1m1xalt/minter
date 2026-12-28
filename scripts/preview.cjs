@@ -32,6 +32,21 @@ const SAMPLE = [
 const stub = `
 window.minter = (() => {
   const lineSubs = [], endSubs = [];
+  // The real argv comes from the main process's buildArgv; the preview has no
+  // main process, so it shows a command line shaped like one. The command is
+  // part of what this file is a preview of, so it should not look like a dump
+  // of the form's field names.
+  function sampleArgv(id, values) {
+    const v = values || {};
+    const has = (k) => v[k] !== undefined && v[k] !== null && String(v[k]).trim() !== "";
+    const chain = has("chain") ? ["--chain", String(v.chain)] : [];
+    if (id === "mints") return ["--mints", v.target, ...chain, ...(has("maxPrice") ? ["--max-price", String(v.maxPrice)] : [])].filter(Boolean);
+    if (id === "selectors") return ["--selectors", v.target, ...chain].filter(Boolean);
+    if (id === "auth-scan") return ["--auth-scan", v.target].filter(Boolean);
+    if (id === "hot") return ["--hot", ...chain].filter(Boolean);
+    if (id === "doctor") return ["--doctor"];
+    return ["--" + id];
+  }
   const LINES = ${JSON.stringify(SAMPLE)};
   const JOBS = [
     { id: "j1", label: "Mints — inspect selectors, then fire", startedAt: Date.now() - 94000, endedAt: Date.now() - 12000, exitCode: 0, lineCount: 214, walletUnlocked: true, argv: [] },
@@ -53,7 +68,7 @@ window.minter = (() => {
     },
     forget: async () => { held = false; return { held: false }; },
     run: async (id, values) => {
-      const argv = [ "--" + id ].concat(Object.entries(values).map(([k, v]) => [k, v]).flat());
+      const argv = sampleArgv(id, values);
       setTimeout(() => LINES.forEach(([s, l], i) => setTimeout(() => lineSubs.forEach((f) => f({ stream: s, line: l })), i * 80)), 150);
       setTimeout(() => endSubs.forEach((f) => f({ exitCode: 0 })), LINES.length * 80 + 400);
       return { ok: true, jobId: "preview", argv, warnings: ["This run can send transactions. Without --yes the CLI will ask on stdin."] };
