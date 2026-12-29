@@ -16,6 +16,8 @@ import {
   PROVISION_ENV,
   ensureWindow,
   planEnsure,
+  rendererIsStale,
+  staleRendererFiles,
   runEnsure,
   windowSnapshot,
   type EnsurePlan,
@@ -38,6 +40,7 @@ function snap(over: Partial<WindowSnapshot> = {}): WindowSnapshot {
     nodeModules: true,
     electronInstalled: true,
     electronSpec: "^38.0.0",
+    rendererStale: false,
     hasSources: true,
     insideElectron: false,
     writable: true,
@@ -310,5 +313,63 @@ describe("an exit code is not an outcome", () => {
     expect(result.ok).toBe(false);
     expect(text).toMatch(/approve-scripts/);
     expect(text).toContain("--no-allow-scripts-pin");
+  });
+});
+
+// ── the page the window renders ─────────────────────────────────────────────
+//
+// "I pulled and rebuilt and the window looks the same" had a third answer nobody
+// could see: `build:app` copies the renderer *after* its Electron preflight and its
+// compile, so when either of those is unhappy the page in dist/ is never refreshed —
+// and every timestamp the plan compared was about main.js, not about the page.
+
+describe("the renderer copy in dist/", () => {
+  it("plans a copy step when the page in dist/ is older than the page in src/", () => {
+    const plan = planEnsure(snap({ rendererStale: true }), { disabled: false });
+    expect(ids(plan)).toContain("renderer");
+    const step = plan.steps.find((s) => s.id === "renderer")!;
+    // The copy is not a compile: no electron preflight can refuse it.
+    expect(step.command).toEqual(["/usr/bin/npm", "run", "copy:renderer"]);
+  });
+
+  it("does not need the window to be stale as well", () => {
+    // The common case: main.js was rebuilt after the pull, so the window looks current,
+    // and only the page is behind. A plan that keyed off main.js alone said "nothing to
+    // rebuild" and left the old page in place.
+    const plan = planEnsure(snap({ rendererStale: true, sourceMtime: 1_000, mainMtime: 5_000 }), { disabled: false });
+    expect(ids(plan)).toEqual(["renderer"]);
+  });
+
+  it("leaves a current copy alone", () => {
+    expect(ids(planEnsure(snap({ rendererStale: false }), { disabled: false }))).not.toContain("renderer");
+  });
+
+  describe("deciding whether it is stale", () => {
+    it("names the file that is behind, not the directory", () => {
+      // index.html being current is exactly the case that hid the problem: the page was
+      // fine and the stylesheet it loads was a week old.
+      const behind = staleRendererFiles(
+        "/repo",
+        (p) => ({ "index.html": 1000, "app.css": 9000, "app.js": 1000 })[p.split("/").pop() as string] ?? 0,
+        (dir) =>
+          dir.includes("/src/")
+            ? [{ name: "index.html", mtime: 1000 }, { name: "app.css", mtime: 9000 }, { name: "app.js", mtime: 1000 }]
+            : [{ name: "index.html", mtime: 1000 }, { name: "app.css", mtime: 2000 }, { name: "app.js", mtime: 1000 }]
+      );
+      expect(behind).toEqual(["app.css"]);
+    });
+
+    it("counts a file with no copy in dist/ as behind", () => {
+      const behind = staleRendererFiles(
+        "/repo",
+        (p) => (p.includes("/src/") ? 1000 : 0),
+        (dir) => (dir.includes("/src/") ? [{ name: "index.html", mtime: 1000 }, { name: "new-thing.css", mtime: 1000 }] : [{ name: "index.html", mtime: 2000 }])
+      );
+      expect(behind).toEqual(["new-thing.css"]);
+    });
+
+    it("is never stale when there are no sources — a packaged copy", () => {
+      expect(rendererIsStale("/repo", () => 1000, () => [])).toBe(false);
+    });
   });
 });

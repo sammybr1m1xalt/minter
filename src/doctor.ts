@@ -24,6 +24,7 @@ import fs from "fs";
 import { execFileSync } from "node:child_process";
 import path from "path";
 import { CHAINS, type ChainProfile } from "./chains";
+import { staleRendererFiles } from "./gui/ensure";
 import { resolveRpcsForChain, isBenignProbeError, isTransportProbeError, privateRpcsFromEnv, rpcEnvOrigin } from "./rpc-resolver";
 import { loadKeyPool, isKeyStale, keyLabel, probeKey } from "./opensea-key";
 import { inspectStoredSessions } from "./opensea-session";
@@ -309,6 +310,61 @@ function checkoutSection(repoRoot: string): Section {
  * indistinguishable from the outside and identical from the inside — `path.txt` absent —
  * so the doctor names which one is in force rather than guessing.
  */
+/**
+ * Which page the window will render, and whether it is the current one.
+ *
+ * This exists because "I pulled and rebuilt and the window still looks the same" is
+ * a question with several innocent answers — you are looking at a different screen,
+ * the copy in dist/ was never refreshed, or you are launching a copy that is not this
+ * checkout. The first is a matter of reading the window; the last two are facts about
+ * files, so the doctor says them.
+ */
+/** `index.html, app.js and 2 more` — a count, so one line stays one line. */
+function summarise(names: string[]): string {
+  if (names.length <= 2) return names.join(" and ");
+  return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+}
+
+function windowSection(repoRoot: string): Section {
+  const checks: Check[] = [];
+  const src = path.join(repoRoot, "src", "gui", "app", "renderer", "index.html");
+  const dist = path.join(repoRoot, "dist", "gui", "app", "renderer", "index.html");
+  const main = path.join(repoRoot, "dist", "gui", "app", "main.js");
+  const mtime = (p: string) => {
+    try {
+      return fs.statSync(p).mtimeMs;
+    } catch (e) {
+      return 0;
+    }
+  };
+  const at = (ms: number) => (ms ? new Date(ms).toISOString().replace("T", " ").slice(0, 16) : "absent");
+
+  if (!mtime(main)) {
+    checks.push({ level: "warn", label: "compiled window", detail: "dist/gui/app/main.js is absent — the window has not been built here" });
+  } else {
+    checks.push({ level: "info", label: "compiled window", detail: `dist/gui/app/main.js · ${at(mtime(main))}` });
+  }
+
+  if (!mtime(src)) {
+    // A packaged copy: the page it ships is the page it renders.
+    checks.push({
+      level: mtime(dist) ? "info" : "fail",
+      label: "window page",
+      detail: mtime(dist) ? `dist/gui/app/renderer · ${at(mtime(dist))} (no sources here to compare)` : "no page in dist/gui/app/renderer — this copy cannot open a window",
+    });
+  } else {
+    const behind = staleRendererFiles(repoRoot, (p) => mtime(p));
+    checks.push({
+      level: behind.length ? "warn" : "ok",
+      label: "window page",
+      detail: behind.length
+        ? `${summarise(behind)} in dist/gui/app/renderer ${behind.length === 1 ? "is" : "are"} older than src/ — the window renders the old page. Run: npm run copy:renderer`
+        : `dist/gui/app/renderer matches the sources · ${at(mtime(dist))}`,
+    });
+  }
+  return { title: "Window", checks };
+}
+
 function installPolicySection(): Section {
   const checks: Check[] = [];
   let ignoreScripts = "";
@@ -689,6 +745,7 @@ export async function runDoctor(): Promise<number> {
   // endpoint. Both are awaited before printing so the report is ordered.
   const sections: Section[] = [
     checkoutSection(repoRoot),
+    windowSection(repoRoot),
     installPolicySection(),
     configSection(repoRoot),
     walletSection(),
