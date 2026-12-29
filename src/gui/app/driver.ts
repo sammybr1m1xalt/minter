@@ -34,6 +34,15 @@ export interface Job {
   /** True when the child was handed WALLETS_PASSPHRASE (the value is never exposed). */
   walletUnlocked: boolean;
   /**
+   * True when the window asked the child to stop.
+   *
+   * A stopped child now exits 143 (SIGTERM) rather than dying with no code, because
+   * the CLI finishes its run log before leaving — see src/signals.ts. Without this
+   * flag the window would read that as `exit 143` and report a failure for the one
+   * exit the operator asked for.
+   */
+  stopRequested: boolean;
+  /**
    * The child stopped because it needed a key and the wallet was locked (exit 3).
    *
    * Not a failure of the run: the screening output stands, nothing was signed, and
@@ -247,6 +256,7 @@ export class GuiDriver {
       dropped: 0,
       walletUnlocked: !!(action.needsWalletPass && this.walletPassphrase),
       walletLocked: false,
+      stopRequested: false,
       warnings,
     };
     this.jobs.unshift(job);
@@ -297,6 +307,9 @@ export class GuiDriver {
   stop(jobId: string): boolean {
     const handle = this.children.get(jobId);
     if (!handle) return false;
+    // Marked before the kill: the exit can arrive before this function returns.
+    const job = this.jobs.find((j) => j.id === jobId);
+    if (job) job.stopRequested = true;
     handle.stop();
     return true;
   }

@@ -12,6 +12,23 @@ const get = (id: string) => {
   return a;
 };
 
+describe("exitWord", () => {
+  it("calls a requested stop a stop, whatever number it exited with", () => {
+    // 143 is what SIGTERM produces now that the CLI finishes its log first; 130 is
+    // Ctrl-C in the shell. Neither is a failure when the operator asked for it.
+    expect(VM.exitWord(143, true)).toBe("stopped");
+    expect(VM.exitWord(130, true)).toBe("stopped");
+    expect(VM.exitWord(0, true)).toBe("stopped");
+  });
+
+  it("keeps saying the number when nothing asked it to stop", () => {
+    expect(VM.exitWord(0, false)).toBe("ok");
+    expect(VM.exitWord(1, false)).toBe("exit 1");
+    expect(VM.exitWord(143, false)).toBe("exit 143");
+    expect(VM.exitWord(null, false)).toBe("running");
+  });
+});
+
 describe("argvSegments", () => {
   it("colours the command by what each token is", () => {
     const segs = VM.argvSegments([

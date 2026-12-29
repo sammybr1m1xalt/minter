@@ -7,6 +7,7 @@
 
 import readline from "readline";
 import chalk from "chalk";
+import { finish } from "./output";
 
 let rl: readline.Interface | null = null;
 let shuttingDown = false;
@@ -65,7 +66,9 @@ function getRl(): readline.Interface {
     rl.on("close", () => {
       if (waiter && !shuttingDown) {
         console.log(chalk.yellow("\n  Input closed — aborting. Nothing was sent.\n"));
-        process.exit(130);
+        // Exit 130, but drain first: this line is the only explanation the operator
+        // gets, and on a pipe a bare process.exit() drops it. (See src/output.ts.)
+        finish(130);
       }
     });
   }

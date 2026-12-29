@@ -331,10 +331,30 @@ export function runEnsure(
   return { ok: true, failed: null, error: null };
 }
 
+/**
+ * `npm install electron` on a cold cache is minutes of honest work; past this it is
+ * a registry that stopped answering, and the run should say so instead of holding
+ * the terminal open with npm's last line still on screen.
+ */
+export const INSTALL_TIMEOUT_MS = 15 * 60_000;
+
 /** Inherit stdio: npm's own progress is the honest report of what it is doing. */
 function defaultRunner(command: string[], cwd: string) {
   const [file, ...args] = command;
-  const res = spawnSync(file, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
+  const res = spawnSync(file, args, {
+    cwd,
+    stdio: "inherit",
+    shell: process.platform === "win32",
+    timeout: INSTALL_TIMEOUT_MS,
+    killSignal: "SIGTERM",
+  });
+  const err = res.error as NodeJS.ErrnoException | undefined;
+  if (err?.code === "ETIMEDOUT") {
+    return {
+      status: null,
+      error: new Error(`did not finish within ${Math.round(INSTALL_TIMEOUT_MS / 60_000)} minutes (a stalled download, or a registry that stopped answering)`),
+    };
+  }
   return { status: res.status, error: res.error };
 }
 

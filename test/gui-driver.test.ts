@@ -122,6 +122,21 @@ describe("GuiDriver runs", () => {
     expect(job.lines.map((l) => l.line)).toEqual(["line 3", "line 4", "line 5"]);
   });
 
+  it("records that a stop was asked for, so the window can call it a stop", () => {
+    const { driver, spawned } = makeDriver();
+    const { job } = driver.start("auth-scan", { target: "https://example.test/" });
+    expect(job.stopRequested).toBe(false);
+    driver.stop(job.id);
+    expect(job.stopRequested).toBe(true);
+    // The child answers a Stop with 143 now (it writes its run log first, see
+    // src/signals.ts), and the flag is what keeps the window from calling that a
+    // failure.
+    const ends: { exitCode: number | null; stopRequested: boolean }[] = [];
+    driver.onEnd((_e, j) => ends.push({ exitCode: j.exitCode, stopRequested: j.stopRequested }));
+    spawned[0].exit(143);
+    expect(ends).toEqual([{ exitCode: 143, stopRequested: true }]);
+  });
+
   it("stops a job, and says so when there is nothing to stop", () => {
     const { driver, spawned } = makeDriver();
     const { job } = driver.start("auth-scan", { target: "https://example.test/" });

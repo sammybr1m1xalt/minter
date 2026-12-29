@@ -63,6 +63,8 @@ export interface SignalHooks {
 }
 
 let installed = false;
+/** Set while a signal is being handled, so a second one leaves immediately. */
+let stopping = false;
 
 /**
  * Install the handlers. Idempotent: index.ts calls it once, and a test can call it
@@ -82,6 +84,15 @@ export function installSignalHandlers(hooks: SignalHooks = {}, opts: { force?: b
 
   for (const signal of Object.keys(SIGNAL_EXITS) as SignalName[]) {
     process.on(signal, () => {
+      if (stopping) {
+        // A second Ctrl-C while the run log is being written. The operator has
+        // asked twice; making them wait for an fsync is not a kindness, and there
+        // is nothing further to save that the first handler has not already saved.
+        write(`\n⏹ ${signal} again — leaving now\n`);
+        exit(SIGNAL_EXITS[signal]);
+        return;
+      }
+      stopping = true;
       try {
         hooks.stopSpinner?.();
       } catch {
@@ -103,4 +114,5 @@ export function installSignalHandlers(hooks: SignalHooks = {}, opts: { force?: b
 /** Tests only: forget that handlers were installed. */
 export function resetSignalHandlersForTest(): void {
   installed = false;
+  stopping = false;
 }

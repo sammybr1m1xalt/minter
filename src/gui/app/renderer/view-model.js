@@ -36,6 +36,21 @@
     return out;
   }
 
+  /**
+   * How a run's ending is written: "ok", "stopped", or "exit N".
+   *
+   * A Stop is the one ending the operator asked for. The CLI answers SIGTERM by
+   * writing its run log and exiting 143 (src/signals.ts), so the number alone
+   * cannot tell a deliberate stop from a failure — the request can, and it is
+   * carried alongside the code. Words, not codes, in both places the window says
+   * this: the strip and the log's stamp.
+   */
+  function exitWord(exitCode, stopRequested) {
+    if (stopRequested) return "stopped";
+    if (exitCode === null || exitCode === undefined) return "running";
+    return exitCode === 0 ? "ok" : "exit " + exitCode;
+  }
+
   /** "just now", "4m ago", "3h ago", "2d ago" — for the runs list. */
   function fmtAgo(ms) {
     if (!Number.isFinite(ms) || ms < 0) return "—";
@@ -628,6 +643,7 @@
     searchActions,
     argvSegments,
     fmtAgo,
+    exitWord,
     sectionFor,
     groupFields,
     groupActions,

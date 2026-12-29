@@ -742,8 +742,8 @@
     for (const job of jobs) {
       const row = el("div", "run-row");
       const dur = (job.endedAt ?? Date.now()) - job.startedAt;
-      const text = job.exitCode === null ? "running" : job.exitCode === 0 ? "ok" : `exit ${job.exitCode}`;
-      const cls = job.exitCode === null ? "state-run" : job.exitCode === 0 ? "state-ok" : "state-bad";
+      const text = VM.exitWord(job.exitCode, job.stopRequested);
+      const cls = job.exitCode === null ? "state-run" : job.stopRequested || job.exitCode === 0 ? "state-ok" : "state-bad";
 
       const head = el("div", "r-head");
       head.appendChild(el("span", cls, text));
@@ -771,16 +771,17 @@
         $("job-head").hidden = false;
         $("job-cmd").textContent = job.argv && job.argv.length ? VM.formatArgv(job.argv) : job.label;
         $("job-time").textContent = VM.fmtDuration((job.endedAt ?? Date.now()) - job.startedAt);
-        setJobState(job.exitCode);
+        setJobState(job.exitCode, job.stopRequested);
       });
       host.appendChild(row);
     }
   }
 
-  function setJobState(exitCode) {
+  function setJobState(exitCode, stopRequested) {
     const node = $("job-state");
-    node.className = "job-state" + (exitCode === null ? "" : exitCode === 0 ? " ok" : " bad");
-    node.textContent = exitCode === null ? "running" : exitCode === 0 ? "exit 0" : `exit ${exitCode}`;
+    const word = VM.exitWord(exitCode, stopRequested);
+    node.className = "job-state" + (exitCode === null ? "" : stopRequested || exitCode === 0 ? " ok" : " bad");
+    node.textContent = word === "running" ? "running" : word === "ok" ? "exit 0" : word;
   }
 
   function setView(view) {
@@ -1216,7 +1217,12 @@
     for (const w of res.warnings || []) box.appendChild(el("div", "w", w));
   }
 
-  function finishRun(exitCode, walletLocked) {
+  function finishRun(exitCode, walletLocked, stopRequested) {
+    // A Stop is an ending the operator asked for. The CLI now exits 143 for it (it
+    // writes its run log first — see src/signals.ts), so read the request, not the
+    // number: "stopped", never "exit 143".
+    const stopped = !!stopRequested;
+    const word = (code) => (stopped ? "stopped" : code === null ? "stopped" : `exit ${code}`);
     state.running = false;
     $("run-progress").hidden = true;
     stopTimer();
@@ -1226,13 +1232,13 @@
     paintRunLabel();
     paintRunNote();
     state.lastExit = exitCode;
-    state.lastExitWord = exitCode === null ? "stopped" : `exit ${exitCode}`;
+    state.lastExitWord = word(exitCode);
     paintStrip();
-    setJobState(exitCode);
+    setJobState(exitCode, stopped);
     if (state.plan && state.plan.fireAt) state.fired = true;
     if (state.lines.length) {
       const ms = state.startedAt ? Date.now() - state.startedAt : null;
-      appendStamp(exitCode === null ? "stopped" : exitCode === 0 ? "exit 0" : `exit ${exitCode}`, ms, exitCode === 0);
+      appendStamp(stopped ? "stopped" : exitCode === 0 ? "exit 0" : word(exitCode), ms, !stopped && exitCode === 0);
     }
     refresh();
     if (walletLocked) {
@@ -1248,6 +1254,10 @@
       $("wallet-note").textContent =
         "That run stopped here: the wallet is locked and it needed a key. Unlock it, then hold the bar to send.";
       toast("Stopped where it needed the wallet. Its output is above; unlock and hold again.", "warn", "wallet locked");
+    } else if (stopped) {
+      // Deliberate: nothing was cancelled mid-flight that we can name, and the log
+      // above says what had already happened.
+      toast("Stopped on request. Whatever it had already done is in the log above.", "warn", "stopped");
     } else if (exitCode !== 0) {
       toast(`The command stopped with exit ${exitCode === null ? "unknown" : exitCode}. Its output is above.`, "warn", "refused");
     }
@@ -1451,7 +1461,7 @@
       }
       paintLineCount();
     });
-    api.onEnd(({ exitCode, walletLocked }) => finishRun(exitCode, !!walletLocked));
+    api.onEnd(({ exitCode, walletLocked, stopRequested }) => finishRun(exitCode, !!walletLocked, !!stopRequested));
   }
 
   const EXAMPLES = [

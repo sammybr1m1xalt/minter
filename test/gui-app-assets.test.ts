@@ -325,7 +325,10 @@ describe("the wallet gate in the window", () => {
     expect(driver).toMatch(/job\.walletLocked = code === WALLET_LOCKED_EXIT/);
     expect(main).toMatch(/walletLocked: job\.walletLocked/);
     expect(preload).toMatch(/walletLocked\?: boolean/);
-    expect(renderer).toMatch(/api\.onEnd\(\(\{ exitCode, walletLocked \}\)/);
+    // The payload also carries `stopRequested` (a Stop is not a failure — see the
+    // exitWord test), so this matches the destructuring by name rather than by the
+    // exact shape it had before.
+    expect(renderer).toMatch(/api\.onEnd\(\(\{ exitCode, walletLocked, stopRequested \}\)/);
     // And the page must ask for the passphrase itself, since the child has no stdin.
     expect(renderer).toMatch(/if \(walletLocked\)/);
     expect(renderer).toMatch(/openWalletPop\(\)/);

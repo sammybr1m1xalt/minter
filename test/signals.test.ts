@@ -16,7 +16,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { SIGNAL_EXITS, crashNote, signalNote } from "../src/signals";
+import {
+  SIGNAL_EXITS,
+  crashNote,
+  installSignalHandlers,
+  resetSignalHandlersForTest,
+  signalNote,
+} from "../src/signals";
 
 const ROOT = path.join(__dirname, "..");
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "minter-signals-"));
@@ -86,6 +92,34 @@ describe("a signal ends the run, not the record of it", () => {
     expect(out).toContain("Ctrl-C");
     expect(code).toBe(SIGNAL_EXITS.SIGINT);
   }, 30000);
+});
+
+describe("a second signal", () => {
+  it("leaves immediately instead of writing the log twice", () => {
+    resetSignalHandlersForTest();
+    const lines: string[] = [];
+    const exits: number[] = [];
+    let flushes = 0;
+    installSignalHandlers(
+      {
+        stopSpinner: () => {},
+        flushLog: () => {
+          flushes++;
+          return true;
+        },
+        write: (text) => lines.push(text),
+        exit: (code) => exits.push(code),
+      },
+      { force: true }
+    );
+    process.emit("SIGTERM", "SIGTERM");
+    process.emit("SIGTERM", "SIGTERM");
+    // One log write, two exits: the second press is honoured, not re-done.
+    expect(flushes).toBe(1);
+    expect(exits).toEqual([143, 143]);
+    expect(lines.join("")).toContain("again");
+    resetSignalHandlersForTest();
+  });
 });
 
 describe("what the handler says", () => {

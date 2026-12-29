@@ -382,12 +382,38 @@ function defaultExec(command: string[], cwd: string): GitResult {
   return { status: res.status, stdout: `${res.stdout ?? ""}${res.stderr ?? ""}`, error: res.error };
 }
 
+/**
+ * A pull is not allowed to sit there for ever. A dead SSH session or a proxy that
+ * stopped forwarding leaves `git pull` blocked on a socket, and with stdio inherited
+ * there is not even a line to say so: the terminal simply never comes back. Ten
+ * minutes is far past a slow pull of this repository and well short of "the operator
+ * has walked away".
+ */
+export const PULL_TIMEOUT_MS = 10 * 60_000;
+
 /** For the pull itself: show git's own output rather than summarising it. */
 function inheritExec(command: string[], cwd: string): GitResult {
   const [file, ...args] = command;
-  const res = spawnSync(file, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
+  const res = spawnSync(file, args, {
+    cwd,
+    stdio: "inherit",
+    shell: process.platform === "win32",
+    timeout: PULL_TIMEOUT_MS,
+    killSignal: "SIGTERM",
+  });
+  const err = res.error as NodeJS.ErrnoException | undefined;
+  if (err?.code === "ETIMEDOUT") {
+    return {
+      status: null,
+      stdout: "",
+      error: new Error(`git did not finish within ${Math.round(PULL_TIMEOUT_MS / 60_000)} minutes (a stalled network, or a proxy that stopped answering)`),
+    };
+  }
   return { status: res.status, stdout: "", error: res.error };
 }
+
+/** The pull runner, exposed so its deadline and its wording can be tested. */
+export const inheritExecForTest = inheritExec;
 
 const HELP = `Usage: minter --update [--check]
 

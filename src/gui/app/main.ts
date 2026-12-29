@@ -163,6 +163,8 @@ function registerIpc(): void {
       // Forwarded so the window can ask for the passphrase *after* the run: the
       // child has no stdin, so a wallet prompt there can only ever be a dead end.
       walletLocked: job.walletLocked,
+      // So a Stop reads as "stopped", not "exit 143" (src/gui/app/driver.ts).
+      stopRequested: job.stopRequested,
     });
   });
 }
