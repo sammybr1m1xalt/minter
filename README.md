@@ -385,6 +385,8 @@ npm start -- --auth-scan https://example.com/#/mint
 
 # The same commands, in a window (Electron) …
 npm start -- --gui
+# … or the same window in your browser, with no Electron at all
+npm run gui:web
 # … or as a shell menu over SSH
 npm start -- --menu
 
@@ -532,7 +534,7 @@ The README covers setup, the wizard and the CLI. Detailed behaviour lives in `do
 - [Liquidity provision, explained](docs/lp-explained.txt) — plain-text primer on AMMs, impermanent loss, break-even turnover, concentrated liquidity and the risk tiers.
 - [Marketplace and reveal tools](docs/marketplace.md) — `--drop-uri`, `--reveal-scan`, `--rarity`, `--listings` / `--snipe` / `--buy`, and late-mint confirmation.
 - [Sell-after-mint](docs/sell-after-mint.md) — how the sell plan is made before the mint and why offers are re-read after it.
-- [The window and the shell menu](docs/gui.md) — `npm start -- --gui` (or `npm run app`) opens the minter as a desktop application, screenshots included; `--menu` is the same actions as a numbered menu over SSH, and is where `--gui` lands when there is no window to open. Both drive the CLI rather than reimplementing it, and both say how the wallet passphrase is handled.
+- [The window and the shell menu](docs/gui.md) — `npm start -- --gui` (or `npm run app`) opens the minter as a desktop application, screenshots included; `--menu` is the same actions as a numbered menu over SSH, and is where `--gui` lands when there is no window to open. `npm run gui:web` serves the same interface to a browser with no Electron installed — [audit and trade-offs](docs/gui-without-electron.md). Both drive the CLI rather than reimplementing it, and both say how the wallet passphrase is handled.
 - [Wallet files and encryption](docs/wallets.md) — formats, passphrases and what encryption does and does not protect.
 - [Verification scripts](docs/verification.md) — the `test` branch, CI and the latency/fire harnesses.
 - [Known issues and troubleshooting](docs/troubleshooting.md) — non-blocking quirks and common error messages.

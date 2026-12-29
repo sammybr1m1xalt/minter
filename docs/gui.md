@@ -640,3 +640,18 @@ the bytes are the same.
 - It does not handle third-party sign-in. If a site gates its mint behind X (Twitter)
   or a CAPTCHA, the auth-gate scan still refuses; completing that gate stays a manual
   browser step, exactly as with the CLI.
+
+## Without Electron
+
+The window's shell is Electron; its interface, its driver and every action are not.
+`npm run gui:web` serves the same `renderer/` files to your browser and wires
+`window.minter` over loopback HTTP instead of IPC, so a machine where Electron cannot
+be installed (no display, a package manager that holds install scripts, a container,
+an SSH session) still gets the full interface.
+
+It is the same page and the same driver — the eleven bridge methods are pinned to the
+preload's by a test — with the differences a browser implies: a tab rather than a
+window, a loopback socket rather than an IPC channel, and a token in the URL because
+the server has to be able to tell its own page from any other local caller.
+
+[Why, and what it costs](gui-without-electron.md).

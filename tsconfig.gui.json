@@ -9,7 +9,10 @@
     "declaration": false,
     "sourceMap": true
   },
-  "include": ["src/gui/app/main.ts", "src/gui/app/preload.ts"],
+  // web.ts is in the same group for the same reason as the other two: it needs no
+  // Electron, but it is part of the window, and `npm run build:app` is what puts it
+  // in dist/ next to the driver it serves.
+  "include": ["src/gui/app/main.ts", "src/gui/app/preload.ts", "src/gui/app/web.ts"],
   // `exclude` is inherited and would filter the two files right back out again.
   "exclude": ["node_modules", "dist"]
 }
