@@ -103,6 +103,22 @@ describe("opening it", () => {
   });
 
   it("returns null — not a throw — when there is no browser to open", () => {
-    expect(openAppWindow("http://x/", { browser: null, profileDir: "/tmp/p" })).toBeNull();
+    // The spawn function is injected so this can never start a real browser: on a
+    // machine that has one, "no browser" used to fall through to the search and launch
+    // Chrome from a test.
+    const mustNotSpawn = (() => {
+      throw new Error("a test tried to open a real browser");
+    }) as unknown as typeof import("node:child_process").spawn;
+    expect(openAppWindow("http://x/", { browser: null, profileDir: "/tmp/p", spawnFn: mustNotSpawn })).toBeNull();
+  });
+
+  it("distinguishes 'you did not say' from 'there is none'", () => {
+    // undefined → look for one (and on a machine without a browser, find none);
+    // null → there is none, without searching, so nothing can be launched by surprise.
+    const mustNotSpawn = (() => {
+      throw new Error("a test tried to open a real browser");
+    }) as unknown as typeof import("node:child_process").spawn;
+    const none = openAppWindow("http://x/", { browser: null, profileDir: "/tmp/p", spawnFn: mustNotSpawn });
+    expect(none).toBeNull();
   });
 });

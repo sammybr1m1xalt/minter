@@ -158,7 +158,10 @@ export function openAppWindow(
     profileDir: "",
   }
 ): AppWindow | null {
-  const browser = opts.browser ?? findAppBrowser();
+  // `undefined` means "you did not say — go and look"; `null` means "there is none".
+  // `??` collapsed those two into one, so asking for no window started a search — and
+  // on a machine that had a browser, opened one anyway.
+  const browser = opts.browser === undefined ? findAppBrowser() : opts.browser;
   if (!browser) return null;
   try {
     fs.mkdirSync(opts.profileDir, { recursive: true });
