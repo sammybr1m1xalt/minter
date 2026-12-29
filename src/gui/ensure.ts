@@ -43,15 +43,6 @@ export interface WindowSnapshot {
   mainMtime: number;
   /** Newest mtime across the sources a build reads (src/, tsconfig, renderer). */
   sourceMtime: number;
-  /**
-   * The renderer's files in dist/ are older than the copies in src/ (or absent).
-   *
-   * Its own fact, not a corollary of the window's: `build:app` copies the renderer
-   * only after `preflight-electron` and the GUI compile both succeed, so a pull that
-   * touched only HTML/CSS/JS could leave the window loading last week's page while
-   * every timestamp the plan looked at said the build was current.
-   */
-  rendererStale: boolean;
   /** Does node_modules exist at all? */
   nodeModules: boolean;
   /** Is Electron resolvable (locally or globally)? See findElectron. */
@@ -80,7 +71,7 @@ export interface WindowSnapshot {
 }
 
 export interface EnsureStep {
-  id: "install" | "electron-approve" | "electron-rebuild" | "build" | "build:app" | "renderer";
+  id: "install" | "electron-approve" | "electron-rebuild" | "build" | "build:app";
   /** One sentence for the terminal: why this is happening now. */
   why: string;
   command: string[];
@@ -148,7 +139,6 @@ export function windowSnapshot(opts: {
     mainBuilt: exists(mainPath),
     mainMtime: mtime(mainPath),
     sourceMtime: newestSourceMtime(root, mtime),
-    rendererStale: rendererIsStale(root, mtime),
     nodeModules: exists(path.join(root, "node_modules")),
     electronInstalled,
     electronPackage,
@@ -216,75 +206,6 @@ function whichNpm(): string | null {
  * build is the failure this exists to prevent, and rebuilding when nothing changed
  * costs a few seconds while a stale window costs an afternoon.
  */
-/** Files under a directory, with their mtimes — injectable so tests need no disk. */
-export type RendererLister = (dir: string) => { name: string; mtime: number }[];
-
-/** Every file under `dir`, two levels deep (the renderer keeps its fonts in `fonts/`). */
-function listRendererFiles(dir: string): { name: string; mtime: number }[] {
-  const out: { name: string; mtime: number }[] = [];
-  const walk = (base: string, prefix: string, depth: number) => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(base, { withFileTypes: true });
-    } catch (e) {
-      return;
-    }
-    for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
-      const full = path.join(base, entry.name);
-      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        if (depth > 0) walk(full, rel, depth - 1);
-        continue;
-      }
-      try {
-        out.push({ name: rel, mtime: fs.statSync(full).mtimeMs });
-      } catch (e) {
-        /* vanished between readdir and stat */
-      }
-    }
-  };
-  walk(dir, "", 1);
-  return out;
-}
-
-/**
- * Is dist/gui/app/renderer behind src/gui/app/renderer?
- *
- * Compared file by file, because the page and its stylesheet are different files: the
- * window loads `index.html`, which was current, while `app.css` was a week old — and a
- * check that only looked at the page said everything was fine. A file in src/ with no
- * copy in dist/ counts as stale too; that is what adding a renderer file looks like.
- *
- * A copy with no sources beside it (a packaged build) is not stale for being alone.
- */
-export function rendererIsStale(
-  root: string,
-  mtime: (p: string) => number,
-  list: RendererLister = listRendererFiles
-): boolean {
-  return staleRendererFiles(root, mtime, list).length > 0;
-}
-
-/** Which files in dist/gui/app/renderer are behind src/ (or missing there). */
-export function staleRendererFiles(
-  root: string,
-  mtime: (p: string) => number,
-  list: RendererLister = listRendererFiles
-): string[] {
-  const srcDir = path.join(root, "src", "gui", "app", "renderer");
-  const distDir = path.join(root, "dist", "gui", "app", "renderer");
-  const src = list(srcDir).map((f) => ({ name: f.name, mtime: mtime(path.join(srcDir, f.name)) }));
-  if (src.length === 0) return [];
-  const dist = new Map(list(distDir).map((f) => [f.name, f.mtime]));
-  const behind: string[] = [];
-  for (const file of src) {
-    const copied = dist.get(file.name);
-    if (copied === undefined || file.mtime > copied + 1000) behind.push(file.name);
-  }
-  return behind;
-}
-
 function newestSourceMtime(root: string, mtime: (p: string) => number): number {
   let newest = 0;
   const walk = (dir: string, depth: number) => {
@@ -300,7 +221,7 @@ function newestSourceMtime(root: string, mtime: (p: string) => number): number {
       if (entry.isDirectory()) {
         if (entry.name === "node_modules" || entry.name === "dist" || entry.name.startsWith(".")) continue;
         walk(full, depth + 1);
-      } else if (/\.(ts|js|json|css|html)$/.test(entry.name)) {
+      } else if (/\.(ts|js|json)$/.test(entry.name)) {
         newest = Math.max(newest, mtime(full));
       }
     }
@@ -447,18 +368,6 @@ export function planEnsure(
       why: snap.mainBuilt ? "the window in dist/ is older than the sources" : "the window has not been compiled",
       command: [snap.npm, "run", "build:app"],
       label: "compiling the window",
-    });
-  }
-  // The page the window renders is copied, not compiled, and the copy is the only
-  // thing this step does: no compiler, no Electron, nothing that can refuse. Planned
-  // whenever the copies are behind the sources, including after a `build:app` that
-  // stopped at its preflight.
-  if (snap.rendererStale && snap.hasSources) {
-    steps.push({
-      id: "renderer",
-      why: "the window's page in dist/ is older than the page in src/",
-      command: [snap.npm, "run", "copy:renderer"],
-      label: "copying the window's page (html, css, js, fonts)",
     });
   }
   return { steps, blocked: null, skipped: null };
