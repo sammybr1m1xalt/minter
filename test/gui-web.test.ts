@@ -101,6 +101,29 @@ describe("the server", () => {
     expect(bridge).toBeLessThan(html.indexOf("view-model.js"));
   });
 
+  it("lets the served page reach its own API, and only its own API", async () => {
+    // The renderer ships `default-src 'none'` because a file:// page has no network.
+    // Served over loopback the bridge has to POST to /api/call and subscribe to
+    // /api/events on the same origin, so this transport grants exactly that one thing.
+    // Without it the window loads a correct-looking page and then dies on "Failed to
+    // fetch" — which is what `npm run gui:web` did.
+    const withCsp = fs.mkdtempSync(path.join(os.tmpdir(), "gui-web-csp-"));
+    fs.writeFileSync(
+      path.join(withCsp, "index.html"),
+      '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'"><script src="view-model.js"></script>'
+    );
+    const opened = await startWebGui({ rendererDir: withCsp, host: "127.0.0.1", token: "tok", driver: new GuiDriver({ cliEntry: "/x" }) });
+    open.push(opened);
+    const html = await (await fetch(`http://127.0.0.1:${new URL(opened.url).port}/?t=tok`)).text();
+    expect(html).toContain("connect-src 'self'");
+    // Nothing else is loosened: the page still cannot load anything off-origin.
+    expect(html).toContain("default-src 'none'");
+    expect(html).not.toMatch(/connect-src \*/);
+    // And the file on disk is untouched — the file:// window keeps its lockdown.
+    expect(fs.readFileSync(path.join(withCsp, "index.html"), "utf8")).not.toContain("connect-src");
+    fs.rmSync(withCsp, { recursive: true, force: true });
+  });
+
   it("refuses the page and the bridge without the token, on loopback", async () => {
     const gui = await serve();
     const base = `http://127.0.0.1:${new URL(gui.url).port}`;

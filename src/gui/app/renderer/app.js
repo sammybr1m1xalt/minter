@@ -517,6 +517,10 @@
   function paintPlan() {
     const action = state.selected;
     const host = $("plan");
+    // The readouts are about the machine, not about the total: an action with
+    // nothing to price still has a name, a chain, a wallet and a clock, and the
+    // strip was left showing dashes for every screen that had no figures.
+    paintStrip();
     if (!action) {
       host.hidden = true;
       return;
@@ -543,7 +547,6 @@
     $("plan-cap-unit").textContent = plan.capUnitText || "";
     $("cell-fires").hidden = !plan.firesText;
     paintClock();
-    paintStrip();
   }
 
   /** The countdown, and the hairline that shows how much of the wait is spent. */
@@ -707,13 +710,12 @@
       host.appendChild(el("p", "dim", "No tabular output in this run."));
       return;
     }
-    host.appendChild(
-      el(
-        "div",
-        "table-meta",
-        `${table.rows.length} row${table.rows.length === 1 ? "" : "s"}, ${table.header.length} columns. Parsed from the raw output.`
-      )
+    const meta = el(
+      "div",
+      "table-meta",
+      `${table.rows.length} row${table.rows.length === 1 ? "" : "s"}, ${table.header.length} columns. Parsed from the raw output.`
     );
+    host.appendChild(meta);
     const t = el("table");
     const thead = el("thead");
     const hr = el("tr");
@@ -728,6 +730,15 @@
     }
     t.appendChild(body);
     host.appendChild(t);
+    // A table wider than its pane is not a table with fewer columns, and saying so is
+    // the difference between "this is all there is" and "there is more to the right".
+    // Measured after layout, because the answer depends on the pane's width.
+    if (t.scrollWidth > host.clientWidth + 1) {
+      meta.textContent += " Wider than this pane — scroll for the rest.";
+      host.classList.add("over-wide");
+    } else {
+      host.classList.remove("over-wide");
+    }
   }
 
   async function renderRuns() {

@@ -1098,6 +1098,10 @@ body.resizing .splitter::before {
 }
 
 .total {
+  /* Content-sized cells, which is what the printed docket looked like: the figures
+     sit at the mockup's pitch (tokens → wallets → ceiling) and wrap rather than
+     shrink when the pane is dragged narrow. `min-width: 62px` is the station width;
+     a wider figure (the ceiling, with its per-unit line) takes the space it needs. */
   display: flex;
   flex-wrap: wrap;
   gap: 8px 26px;
@@ -1547,7 +1551,10 @@ body.resizing .splitter::before {
 }
 .tablev table {
   /* Wide data does not get squeezed into a narrow console: the table keeps its
-     columns and the view scrolls, the way the transcript does. */
+     columns and the view scrolls, the way the transcript does. Wrapping was tried and
+     was worse — one prose column (the `note`) then took the space the codes needed, so
+     rows grew to four lines and the codes still did not fit. The scroll is announced in
+     the meta line instead of hidden behind a fade. */
   width: 100%;
   min-width: max-content;
   border-collapse: collapse;

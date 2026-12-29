@@ -412,3 +412,30 @@ describe("the window icon", () => {
     expect(fs.existsSync(path.join(repo_, "scripts/make-icons.cjs"))).toBe(true);
   });
 });
+
+describe("the readout strip and the table tell the truth about themselves", () => {
+  const read = (rel: string) => fs.readFileSync(path.join(repo, rel), "utf8");
+
+  it("paints the strip even when there is no total to print", () => {
+    // The strip is about the machine — which action, which chain, which wallet, how
+    // long until it fires — not about the figures. It used to be painted at the end of
+    // paintPlan(), past the `if (!show) return` that an action with no price or
+    // quantity takes, so every such screen kept the dashes it started with: the same
+    // window that showed a filled docket in the docs sat blank in the app.
+    const renderer = read("src/gui/app/renderer/app.js");
+    const body = renderer.slice(renderer.indexOf("function paintPlan()"), renderer.indexOf("function clockText"));
+    const strip = body.indexOf("paintStrip()");
+    const earlyReturn = body.indexOf("if (!show) return");
+    expect(strip, "paintPlan never paints the strip").toBeGreaterThan(-1);
+    expect(earlyReturn, "paintPlan has no early return to get past").toBeGreaterThan(-1);
+    expect(strip, "the strip is painted after the early return, so it stays blank").toBeLessThan(earlyReturn);
+  });
+
+  it("says when the table is wider than its pane", () => {
+    // A table whose last two columns sit past the right edge is not a table with two
+    // columns, and the window does not let you guess which. It measures and says so.
+    const renderer = read("src/gui/app/renderer/app.js");
+    expect(renderer).toMatch(/scrollWidth > host\.clientWidth/);
+    expect(renderer).toMatch(/Wider than this pane/);
+  });
+});
