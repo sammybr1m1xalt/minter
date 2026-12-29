@@ -25,6 +25,16 @@ export interface LaunchInputs {
   platform: NodeJS.Platform;
   /** DISPLAY or WAYLAND_DISPLAY, whichever is set. */
   display: string | undefined;
+  /**
+   * The electron *package* is in node_modules but its binary is not.
+   *
+   * That is not "not installed" and it is not fixable by installing it again: the
+   * binary is downloaded by electron's own postinstall, and an npm that holds
+   * install scripts (allow-scripts, `ignore-scripts=true`) never runs it. Without
+   * this distinction the advice was "npm run setup:window", which reinstalls the
+   * same package, runs no script, and leaves the operator exactly where they were.
+   */
+  electronPackageWithoutBinary?: boolean;
   /** Where the compiled main process lives. */
   mainPath: string;
 }
@@ -63,6 +73,14 @@ export function majorOf(version: string | null | undefined): number | null {
  */
 export function planWindowLaunch(input: LaunchInputs): LaunchPlan {
   if (!input.binary) {
+    if (input.electronPackageWithoutBinary) {
+      return {
+        kind: "menu",
+        reason:
+          "Electron's package is installed, but the program it downloads afterwards never ran — this npm holds install scripts until they are approved.",
+        hint: "npm approve-scripts electron esbuild   (then: npm rebuild electron)",
+      };
+    }
     return {
       kind: "menu",
       reason: "Electron is not installed, so there is no window to open.",
@@ -191,6 +209,37 @@ export function findElectron(opts: FindElectronOptions = {}): ElectronInstall | 
   return null;
 }
 
+/**
+ * The `electron` package directory that has no binary inside it, if any.
+ *
+ * Present package plus absent binary is a specific, common state: `npm install`
+ * puts the package in `node_modules`, then electron's postinstall (`node install.js`)
+ * fetches the ~100 MB program into `dist/`. An npm configured not to run install
+ * scripts — `ignore-scripts=true`, or one that asks per package (`allow-scripts`,
+ * `npm approve-scripts`) — leaves the package present and the binary missing. Every
+ * later `npm install` then prints "up to date" and changes nothing, because npm's
+ * view of the tree is already complete. Naming that state is the difference between
+ * a dead end and a fix.
+ */
+export function electronPackageWithoutBinary(
+  opts: FindElectronOptions = {}
+): { dir: string; version: string | null } | null {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const exists = opts.exists ?? fs.existsSync;
+
+  for (const dir of opts.packageDirs ?? defaultPackageDirs(env, platform)) {
+    try {
+      if (!fs.existsSync(path.join(dir, "package.json"))) continue;
+    } catch (e) {
+      continue;
+    }
+    if (binaryInPackage(dir, platform, exists)) continue;
+    return { dir, version: readPackageVersion(dir) };
+  }
+  return null;
+}
+
 /** This project's copy first, then the global ones. */
 function defaultPackageDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
   const dirs: string[] = [];
@@ -261,5 +310,6 @@ export function launchInputs(): LaunchInputs {
     mainPath: entry.mainPath,
     platform: process.platform,
     display: process.env.DISPLAY || process.env.WAYLAND_DISPLAY || undefined,
+    electronPackageWithoutBinary: electron ? false : Boolean(electronPackageWithoutBinary()),
   };
 }

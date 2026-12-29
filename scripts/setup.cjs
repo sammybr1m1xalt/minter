@@ -297,8 +297,32 @@ function pinnedElectron() {
   return null;
 }
 
+/** Is the electron *program* there, not just its package? Its postinstall fetches it. */
+function electronBinaryPresent() {
+  const dir = path.join(ROOT, "node_modules", "electron");
+  try {
+    const rel = fs.readFileSync(path.join(dir, "path.txt"), "utf8").trim();
+    if (rel) return fs.existsSync(path.join(dir, "dist", rel));
+  } catch (e) {
+    /* no path.txt yet: fall back to the directory it would live in */
+  }
+  return fs.existsSync(path.join(dir, "dist"));
+}
+
 function stepElectron() {
   if (missingModules(["electron"]).length === 0) {
+    if (!electronBinaryPresent()) {
+      // The package is installed, the ~100 MB program it downloads afterwards is
+      // not, and no amount of installing again will change that: npm runs no
+      // install script here. Say which switch is responsible, because "npm run
+      // setup:window" would land the operator in exactly this message again.
+      bad("Electron's package is installed, but its program never downloaded");
+      hint("this npm holds install scripts until approved:");
+      hint("  npm approve-scripts electron esbuild   # or: npm approve-scripts --allow-scripts-pending");
+      hint("  npm rebuild electron                   # runs node install.js, ~100 MB");
+      problems.push("Electron binary (install scripts held by npm)");
+      return false;
+    }
     ok("Electron present (the window)");
     return true;
   }

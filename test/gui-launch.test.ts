@@ -13,6 +13,7 @@ import {
   findElectron,
   majorOf,
   planWindowLaunch,
+  electronPackageWithoutBinary,
   windowEntry,
   type LaunchInputs,
 } from "../src/gui/launch";
@@ -34,6 +35,22 @@ describe("planWindowLaunch", () => {
   it("opens the window when the binary, the build and a display are all there", () => {
     const plan = planWindowLaunch(base);
     expect(plan).toEqual({ kind: "window", binary: base.binary, args: [base.mainPath] });
+  });
+
+  it("names the held install scripts when the package is there but the program is not", () => {
+    // Reported: `minter --gui` said "installing dependencies… up to date", then
+    // "Electron is not installed → npm run setup:window", which reinstalls the same
+    // package, runs no install script (the npm holds them), and lands here again.
+    const plan = planWindowLaunch({ ...base, binary: null, electronPackageWithoutBinary: true });
+    expect(plan.kind).toBe("menu");
+    if (plan.kind === "menu") {
+      expect(plan.reason).toMatch(/never ran/i);
+      expect(plan.reason).toMatch(/install scripts/i);
+      expect(plan.hint).toMatch(/approve-scripts/);
+      expect(plan.hint).toMatch(/npm rebuild electron/);
+      // Not the loop it used to print.
+      expect(plan.hint).not.toBe("npm run setup:window");
+    }
   });
 
   it("falls back to the menu, with the fix, when Electron is not installed", () => {
@@ -199,5 +216,37 @@ describe("finding an Electron anywhere on the machine", () => {
     expect(majorOf("46.0.0-beta.3")).toBe(46);
     expect(majorOf("")).toBeNull();
     expect(majorOf(null)).toBeNull();
+  });
+});
+
+describe("electronPackageWithoutBinary", () => {
+  it("finds a package directory that has no binary in it", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "electron-pkg-"));
+    try {
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "electron", version: "41.7.1" }));
+      // No dist/, no path.txt: exactly the state an npm that holds install scripts
+      // leaves behind.
+      const found = electronPackageWithoutBinary({ packageDirs: [dir], pathDirs: [] });
+      expect(found).toEqual({ dir, version: "41.7.1" });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("says nothing when the binary is there", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "electron-pkg-"));
+    try {
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "electron", version: "41.7.1" }));
+      fs.mkdirSync(path.join(dir, "dist"));
+      fs.writeFileSync(path.join(dir, "path.txt"), "electron");
+      fs.writeFileSync(path.join(dir, "dist", "electron"), "");
+      expect(electronPackageWithoutBinary({ packageDirs: [dir], pathDirs: [] })).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("says nothing when there is no package at all", () => {
+    expect(electronPackageWithoutBinary({ packageDirs: ["/nonexistent/electron"], pathDirs: [] })).toBeNull();
   });
 });
