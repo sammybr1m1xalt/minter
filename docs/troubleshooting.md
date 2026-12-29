@@ -181,3 +181,21 @@ ls node_modules/electron/dist/electron     # this file is the proof
 `npm approve-scripts` writes `allowScripts` into `package.json`. `minter --doctor` reads
 that as an approval (`info`), not as manifest drift, so the remedy never contradicts the
 diagnosis.
+
+### It now repairs cause 2 by itself
+
+You should not have to run any of the above for cause 2. When the GUI provisions itself and
+finds the package installed but the program missing, it asks npm three questions
+(`npm --version`, `npm config get ignore-scripts`, `npm install-scripts ls --json`) and, if
+Electron is genuinely listed as pending, plans `electron-approve` **before** `electron-rebuild`:
+
+```
+  electron-approve   npm approve-scripts --no-allow-scripts-pin electron
+  electron-rebuild   npm rebuild electron
+```
+
+The approval is never guessed. If npm cannot say what is pending, or says nothing is, no
+approval is planned — an approval you did not need is a change to `package.json` nobody
+asked for. On npm before 11.16 the probe reports `unknown`, the plan is unchanged, and the
+commands above still apply. `--no-allow-scripts-pin` is not optional: a pinned approval
+re-blocks the moment the dependency is bumped.

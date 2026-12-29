@@ -399,9 +399,18 @@ async function main(): Promise<void> {
     // partial build that import is exactly what would fail.
     try {
       const { ensureWindow } = await import("./gui/ensure");
+      const { probeInstallPolicy } = await import("./gui/install-policy");
+      const { spawnSync } = await import("node:child_process");
       ensureWindow({
         log: (line) => console.log(chalk.gray(line)),
         warn: (line) => console.error(chalk.yellow(line)),
+        // Asked only when Electron's package is installed and its program is not —
+        // the held-script state — because that is when the answer changes the plan.
+        installPolicy: () =>
+          probeInstallPolicy((argv, cwd) => {
+            const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: "utf8", timeout: 20_000 });
+            return { status: r.status, stdout: r.stdout ?? "", error: r.error };
+          }, process.cwd()),
       });
     } catch (e: any) {
       console.error(chalk.gray(`  could not check the build: ${e?.message ?? e}`));

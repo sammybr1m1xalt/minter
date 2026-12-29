@@ -31,6 +31,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import chalk from "chalk";
 import { HELD_SCRIPTS_HINT } from "./gui/launch";
+import { probeInstallPolicy, type InstallPolicy } from "./gui/install-policy";
 import { planEnsure, runEnsure, windowSnapshot, type EnsureStep } from "./gui/ensure";
 
 export interface GitResult {
@@ -351,6 +352,8 @@ export function planUpdateSteps(opts: {
    * when someone wants that fixed rather than reported.
    */
   electron?: { packagePresent: boolean; programPresent: boolean };
+  /** What this npm holds back, asked only when the engine is present-but-empty. */
+  installPolicy?: () => InstallPolicy;
 }): { steps: EnsureStep[]; skipped: string | null } {
   const areas = changedAreas(opts.changed);
   const exists = opts.exists ?? fs.existsSync;
@@ -408,7 +411,14 @@ export function planUpdateSteps(opts: {
   // Same planner as `--gui`, so the two cannot disagree about what is stale — and
   // the same opt-out: MINTER_GUI_NO_PROVISION=1 means "leave the build to me", and
   // it says so instead of claiming there was nothing to do.
-  const plan = planEnsure(windowSnapshot({ root: opts.root, npm: opts.npm }));
+  const plan = planEnsure(
+    windowSnapshot({
+      root: opts.root,
+      npm: opts.npm,
+      // Lazy: the probe runs three npm commands, and only when the snapshot asks.
+      installPolicy: opts.installPolicy,
+    })
+  );
   for (const step of plan.steps) {
     if (!steps.some((s) => s.id === step.id)) steps.push(step);
   }
@@ -633,7 +643,14 @@ export async function runUpdateCli(
     const win = windowSnapshot({ root, npm: after.npm });
     return { packagePresent: win.electronPackage, programPresent: win.electronInstalled };
   };
-  return finishUpdate({ root, snap: after, changed, check: false, deps: { ...deps, electron } });
+  // The probe the policy check needs: `exec` is the injected command runner, which in
+  // production is the real one and in tests is the fake git — so a test that never sets
+  // up npm simply gets "cannot tell" and no approval step.
+  const probe = (command: string[], cwd: string) => {
+    const r = exec(command, cwd);
+    return { status: r.status ?? null, stdout: (r as { stdout?: string }).stdout, error: (r as { error?: Error }).error };
+  };
+  return finishUpdate({ root, snap: after, changed, check: false, deps: { ...deps, electron, probe } });
 }
 
 /**
@@ -656,6 +673,10 @@ function finishUpdate(o: {
      * the real entry point, which is where the repair has to happen.
      */
     electron?: () => { packagePresent: boolean; programPresent: boolean };
+    /** What this npm holds back. Left out by tests for the same reason as `electron`. */
+    installPolicy?: () => InstallPolicy;
+    /** Runs one command; the policy probe needs npm, not git. */
+    probe?: (command: string[], cwd: string) => { status: number | null; stdout?: string; error?: Error };
   };
 }): number {
   if (o.check) return 0;
@@ -665,6 +686,10 @@ function finishUpdate(o: {
     npm: o.snap.npm,
     ensure: o.deps.ensure,
     electron: o.deps.electron?.(),
+    // Same lazy probe as `--gui`: three npm commands, only in the held-script state.
+    installPolicy:
+      o.deps.installPolicy ??
+      (o.deps.probe ? () => probeInstallPolicy(o.deps.probe!, o.root, o.snap.npm ?? "npm") : undefined),
   });
   if (plan.skipped) {
     console.log(chalk.gray(`  ${o.changed.length > 0 ? "the update is done" : "nothing was rebuilt"}; the build is yours: ${plan.skipped}\n`));

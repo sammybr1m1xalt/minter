@@ -25,6 +25,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { electronPackageWithoutBinary, findElectron, HELD_SCRIPTS_HINT } from "./launch";
+import { approveArgs, electronHeldBy, type InstallPolicy } from "./install-policy";
 
 /** Set to `1` to leave installation and building to whoever manages the machine. */
 export const PROVISION_ENV = "MINTER_GUI_NO_PROVISION";
@@ -57,6 +58,8 @@ export interface WindowSnapshot {
   electronPackage: boolean;
   /** The version range package.json asks for, for a machine-wide install. */
   electronSpec: string;
+  /** What this npm does with dependency install scripts, when it was probed. */
+  installPolicy?: InstallPolicy;
   /** Are the TypeScript sources here at all? A packaged app ships without them. */
   hasSources: boolean;
   /** True when this process *is* Electron: the window is already running. */
@@ -68,7 +71,7 @@ export interface WindowSnapshot {
 }
 
 export interface EnsureStep {
-  id: "install" | "electron-rebuild" | "build" | "build:app";
+  id: "install" | "electron-approve" | "electron-rebuild" | "build" | "build:app";
   /** One sentence for the terminal: why this is happening now. */
   why: string;
   command: string[];
@@ -104,6 +107,12 @@ export function windowSnapshot(opts: {
   electronInstalled?: boolean;
   /** Is the electron package in node_modules, whatever state its program is in? */
   electronPackage?: boolean;
+  /**
+   * Probe of what this npm does with dependency install scripts. Only asked for when the
+   * package is present and its program is missing — that is the only state where the
+   * answer changes what to do, and probing costs three npm invocations.
+   */
+  installPolicy?: () => InstallPolicy;
   npm?: string | null;
   insideElectron?: boolean;
   exists?: (p: string) => boolean;
@@ -115,6 +124,10 @@ export function windowSnapshot(opts: {
   const root = opts.root ?? path.join(__dirname, "..", "..");
   const distRoot = opts.distRoot ?? path.join(root, "dist");
   const cliPath = path.join(distRoot, "index.js");
+  const electronInstalled = opts.electronInstalled ?? Boolean(findElectron());
+  const electronPackage =
+    opts.electronPackage ??
+    (Boolean(electronPackageWithoutBinary()) || exists(path.join(root, "node_modules", "electron", "package.json")));
   const mainPath = path.join(distRoot, "gui", "app", "main.js");
 
   return {
@@ -127,11 +140,13 @@ export function windowSnapshot(opts: {
     mainMtime: mtime(mainPath),
     sourceMtime: newestSourceMtime(root, mtime),
     nodeModules: exists(path.join(root, "node_modules")),
-    electronInstalled: opts.electronInstalled ?? Boolean(findElectron()),
-    electronPackage:
-      opts.electronPackage ??
-      (Boolean(electronPackageWithoutBinary()) || exists(path.join(root, "node_modules", "electron", "package.json"))),
+    electronInstalled,
+    electronPackage,
     electronSpec: readElectronSpec(root),
+    // Asked only in the one state where the answer changes the plan — package present,
+    // program missing — because the probe is three npm invocations and every other state
+    // has nothing to ask about.
+    installPolicy: !electronInstalled && electronPackage && opts.installPolicy ? opts.installPolicy() : undefined,
     hasSources: exists(path.join(root, "src")),
     insideElectron: opts.insideElectron ?? Boolean((process.versions as Record<string, string | undefined>).electron),
     writable: opts.writable ? opts.writable(root) : canWrite(root),
@@ -316,6 +331,18 @@ export function planEnsure(
     });
   }
   if (!snap.electronInstalled && snap.electronPackage) {
+    // Ask npm whether the installer is being *held* rather than merely not run. When it
+    // is, `npm approve-scripts` is the step that makes the next one possible — a rebuild
+    // cannot run a script the policy is holding, so ordering matters: approve, then
+    // rebuild.
+    if (electronHeldBy(snap.installPolicy)) {
+      steps.push({
+        id: "electron-approve",
+        why: `this npm holds dependency install scripts until they are approved, and Electron's is waiting (npm ${snap.installPolicy?.npmVersion})`,
+        command: approveArgs(["electron"], snap.npm ?? "npm"),
+        label: "approving Electron's install script (npm approve-scripts)",
+      });
+    }
     // The package is there and its program is not: installing again changes nothing
     // (`npm install` already believes the tree is complete), so the repair is to
     // re-run the package's own installer.
@@ -412,6 +439,8 @@ export function ensureWindow(opts: {
   electronPackage?: boolean;
   /** Probe the engine again after the steps ran. Injectable so tests need no Electron. */
   electronInstalledAfter?: () => boolean;
+  /** Ask npm what it holds back. Live here; a stub in tests. */
+  installPolicy?: () => InstallPolicy;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   run?: Runner;
