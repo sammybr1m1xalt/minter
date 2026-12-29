@@ -19,6 +19,7 @@
 import * as crypto from "crypto";
 import * as fs from "fs";
 import { swallow } from "./swallow";
+import { writeFileAtomic } from "./atomic-write";
 
 const ENVELOPE_VERSION = 1;
 const KDF_NAME = "scrypt";
@@ -184,19 +185,7 @@ export function readWalletFilePath(filePath: string): string | null {
  * and encrypted forms alike.
  */
 export function writeWalletFileAtomic(filePath: string, text: string): void {
-  const tmp = `${filePath}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600 });
-  try {
-    fs.renameSync(tmp, filePath);
-  } catch (e) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch (e) {
-      swallow(e, "wallet-file.ts:writeWalletFileAtomic");
-      // Already gone.
-    }
-    throw e;
-  }
+  writeFileAtomic(filePath, text, { mode: 0o600 });
 }
 
 /**

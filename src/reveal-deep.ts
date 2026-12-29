@@ -12,6 +12,7 @@
 import { Interface, type JsonRpcProvider } from "ethers";
 import { fetchAbi } from "./abi-mint";
 import { swallow } from "./swallow";
+import { mapLimit } from "./concurrency";
 
 export interface DeepPointers {
   /** Human-readable provenance for each pointer, e.g. "baseTokenURI()". */
@@ -67,20 +68,8 @@ const HOP_IFACE = new Interface([
 ]);
 
 /** Bounded concurrency: a flat Promise.all over 30 getters throttles most RPCs. */
-async function pooled<T, R>(items: T[], workers: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.max(1, Math.min(workers, items.length)) }, async () => {
-      for (;;) {
-        const i = next++;
-        if (i >= items.length) return;
-        out[i] = await fn(items[i]);
-      }
-    })
-  );
-  return out;
-}
+const pooled = <T, R>(items: T[], workers: number, fn: (item: T) => Promise<R>): Promise<R[]> =>
+  mapLimit(items, workers, fn);
 
 async function readStringGetter(
   provider: JsonRpcProvider,

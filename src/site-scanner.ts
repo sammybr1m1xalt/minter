@@ -23,6 +23,7 @@
 // ── Types ───────────────────────────────────────────────────────────────────
 
 import { swallow } from "./swallow";
+import { mapLimit } from "./concurrency";
 export interface AddressCandidate {
   address: string;
   /** 0–100. Higher = more likely to be the collection contract. */
@@ -1095,26 +1096,6 @@ function fnv1a(s: string): string {
 }
 
 /**
- * Run `fn` over `items` with at most `limit` in flight, preserving input order.
- *
- * The scanner's work is fan-out (bundles, API paths), and the fan-out is the
- * whole cost: eight bundles serially at a 15s timeout each is two minutes of
- * waiting for work that is completely independent.
- */
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const width = Math.max(1, Math.min(limit, items.length));
-  const workers = Array.from({ length: width }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i], i);
-    }
-  });
-  await Promise.all(workers);
-  return out;
-}
-
 /**
  * Extract JS chunk references from a bundle.
  *

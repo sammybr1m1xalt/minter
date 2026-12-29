@@ -22,6 +22,7 @@ import {
   SEAPORT_1_6_ABI,
   SEAPORT_1_6_ADDRESS,
 } from "./seaport-abi";
+import { rpcProvider } from "./rpc-provider";
 
 /**
  * ethers' FetchRequest has a 300s default timeout and retries 429s with
@@ -751,7 +752,7 @@ export async function executeSellAfterMint(
 ): Promise<SellWalletResult> {
   // A caller-supplied provider is not ours to destroy.
   const ownedProvider = !opts.provider;
-  const provider: any = opts.provider ?? new JsonRpcProvider(opts.rpcUrl, opts.chainId, { staticNetwork: true });
+  const provider: any = opts.provider ?? rpcProvider(opts.rpcUrl, opts.chainId, { staticNetwork: true });
   // The wallet must be CONNECTED to the provider. `Wallet.sendTransaction`
   // broadcasts through `wallet.provider`; a bare Wallet throws
   // "missing provider (operation=\"sendTransaction\", code=UNSUPPORTED_OPERATION)"

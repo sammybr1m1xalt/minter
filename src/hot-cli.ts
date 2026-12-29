@@ -37,6 +37,7 @@ import {
 import { walletStopCode } from "./wallet-gate";
 import { noStatedChain, statedChain } from "./chain-choice";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
 
 const ZERO_TOPIC = "0x" + "0".repeat(64);
 const ERC721_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -781,7 +782,7 @@ export async function enrich(
       candidate,
     };
   }
-  const provider = new JsonRpcProvider(rpc, chain.chainId, { staticNetwork: true });
+  const provider = rpcProvider(rpc, chain.chainId, { staticNetwork: true });
   let name = batch.ok && batch.name ? batch.name : "unknown";
   let type = "unknown";
   let cost = "unknown";
@@ -1035,7 +1036,7 @@ async function targetOne(
     console.error(chalk.red(`\n❌ No RPC served ${chain.name} — cannot screen or send. Nothing was sent.\n`));
     return { status: "failed", reason: `No RPC served ${chain.name}` };
   }
-  const provider = new JsonRpcProvider(rpc, chain.chainId, { staticNetwork: true });
+  const provider = rpcProvider(rpc, chain.chainId, { staticNetwork: true });
 
   // Re-read the allowance for the ACTUAL sending wallet. The table's limit was
   // probed before the wallet file was unlocked, so it is a hint, not the
@@ -1170,7 +1171,7 @@ async function targetOne(
     };
   }
 
-  const sendProvider = new JsonRpcProvider(rpc, chain.chainId, { staticNetwork: true });
+  const sendProvider = rpcProvider(rpc, chain.chainId, { staticNetwork: true });
   try {
     const signer = new Wallet(wallet.key, sendProvider);
     const tx = await signer.sendTransaction({

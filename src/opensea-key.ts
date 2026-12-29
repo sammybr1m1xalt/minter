@@ -29,6 +29,7 @@ import chalk from "chalk";
 import * as fs from "fs";
 import * as path from "path";
 import { swallow } from "./swallow";
+import { writeFileAtomic, writeJsonAtomic } from "./atomic-write";
 
 // Resolved from this module's own location, so the pool lands inside the
 // project regardless of the caller's cwd — dist/index.js can be invoked from
@@ -173,7 +174,7 @@ function readQuota(): QuotaState {
 
 function writeQuota(state: QuotaState): void {
   try {
-    fs.writeFileSync(QUOTA_FILE, JSON.stringify(state, null, 2), { encoding: "utf-8", mode: 0o600 });
+    writeJsonAtomic(QUOTA_FILE, state);
   } catch (e) { swallow(e, "opensea-key.ts:writeQuota");}
 }
 
@@ -247,7 +248,7 @@ function migrateLegacyPool(): void {
   try {
     const pool = JSON.parse(fs.readFileSync(LEGACY_POOL_FILE, "utf-8")) as KeyPoolEntry[];
     if (!Array.isArray(pool) || pool.length === 0) return;
-    fs.writeFileSync(KEY_POOL_FILE, JSON.stringify(pool, null, 2), { encoding: "utf-8", mode: 0o600 });
+    writeJsonAtomic(KEY_POOL_FILE, pool);
     console.log(chalk.gray(`  OpenSea: imported ${pool.length} key(s) from ${LEGACY_POOL_FILE}`));
   } catch (e) { swallow(e, "opensea-key.ts:migrateLegacyPool");}
 }
@@ -275,7 +276,7 @@ export function saveKeyPool(pool: KeyPoolEntry[]): void {
   // Contains plaintext API keys — owner-only. A failed write must not crash a
   // mint; the in-memory copy still serves this run.
   try {
-    fs.writeFileSync(KEY_POOL_FILE, JSON.stringify(pool, null, 2), { encoding: "utf-8", mode: 0o600 });
+    writeJsonAtomic(KEY_POOL_FILE, pool);
   } catch (e) { swallow(e, "opensea-key.ts:saveKeyPool");}
 }
 
@@ -686,7 +687,9 @@ export function syncEnvKey(apiKey: string): void {
     : (text === "" || text.endsWith("\n") ? text : text + "\n") + line + "\n";
 
   try {
-    fs.writeFileSync(envPath, next, { encoding: "utf-8", mode: 0o600 });
+    // Atomic, because this file holds PRIVATE_KEY and RPC_URL_* too: a truncating
+    // write here would lose every setting the operator has, to save one API key.
+    writeFileAtomic(envPath, next, { mode: 0o600 });
     process.env.OPENSEA_API_KEY = apiKey;
     console.log(chalk.gray("  OpenSea: wrote the active key back to .env (OPENSEA_API_KEY)."));
   } catch (e) { swallow(e, "opensea-key.ts:syncEnvKey");}

@@ -44,6 +44,7 @@ import {
 import type { GasMode } from "./sell-after-mint";
 import { swallow } from "./swallow";
 import { requireChain } from "./chain-choice";
+import { rpcProvider } from "./rpc-provider";
 
 /** How many of the fastest endpoints to fire at before escalating to the rest. */
 const BLAST_FIRST_WAVE = 2;
@@ -349,7 +350,7 @@ export async function executeScatterMint(args: ScatterExecArgs): Promise<Scatter
     status: "REFUSED",
   };
 
-  const provider = new JsonRpcProvider(rpcUrls[0], chainId, {
+  const provider = rpcProvider(rpcUrls[0], chainId, {
     staticNetwork: true,
     pollingInterval: 1000,
   });
@@ -659,7 +660,7 @@ export async function runScatterBranchCli(
     const wallet = wallets[i];
     console.log(chalk.bold.white(`\n[W${i}] ${wallet.address}`));
 
-    const provider = new JsonRpcProvider(rpcUrls[0], scatter.chainId, { staticNetwork: true });
+    const provider = rpcProvider(rpcUrls[0], scatter.chainId, { staticNetwork: true });
     let planned: Awaited<ReturnType<typeof planScatterMint>>;
     try {
       planned = await planScatterMint({

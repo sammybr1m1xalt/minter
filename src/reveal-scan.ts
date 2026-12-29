@@ -30,6 +30,8 @@
 import { Interface, JsonRpcProvider } from "ethers";
 import { collectDeepPointers, extractUris, type DeepPointers } from "./reveal-deep";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
+import { mapLimit } from "./concurrency";
 
 const META_IFACE = new Interface([
   "function baseURI() view returns (string)",
@@ -292,7 +294,7 @@ export async function scanReveal(opts: RevealScanOptions): Promise<RevealScanRes
   let provider: JsonRpcProvider | null = null;
   for (const url of rpcUrls) {
     try {
-      const p = new JsonRpcProvider(url, chainId, { staticNetwork: true, pollingInterval: 4000 });
+      const p = rpcProvider(url, chainId, { staticNetwork: true, pollingInterval: 4000 });
       await p.getBlockNumber();
       provider = p;
       break;
@@ -330,8 +332,10 @@ export async function scanReveal(opts: RevealScanOptions): Promise<RevealScanRes
     const sig = res.standard === "erc1155" ? "uri(uint256)" : "tokenURI(uint256)";
     const sampledIds = sampleTokenIds?.length ? sampleTokenIds : sampleIdsFromSupply(ts);
     const seen = new Set<string>();
-    res.sampledTokenUris = await Promise.all(
-      sampledIds.map(async (id) => {
+    res.sampledTokenUris = await mapLimit(
+      sampledIds,
+      8,
+      async (id) => {
         let uri: string | null = null;
         let err: string | null = null;
         try {
@@ -342,7 +346,7 @@ export async function scanReveal(opts: RevealScanOptions): Promise<RevealScanRes
           err = e?.shortMessage ?? e?.message ?? String(e);
         }
         return { tokenId: id, uri, error: err };
-      })
+      }
     );
     res.distinctTokenUris = seen.size;
 

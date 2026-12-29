@@ -14,11 +14,10 @@ import * as fs from "fs";
 import * as path from "path";
 import { redactArgv } from "./logger";
 import { swallow } from "./swallow";
+import { runLogDir } from "./paths";
 
 function logDir(): string {
-  const moduleDir = __dirname;
-  const repoRoot = moduleDir.endsWith("dist") ? path.dirname(moduleDir) : moduleDir;
-  return path.resolve(repoRoot, ".minter-logs");
+  return runLogDir();
 }
 
 function logPath(): string {

@@ -21,6 +21,7 @@ import { autoGasBounded } from "./auto-gas";
 import { assertPriceProtection } from "./price-protection";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
 
 /** How many of the fastest endpoints to fire at before escalating to the rest. */
 const BLAST_FIRST_WAVE = 2;
@@ -175,7 +176,7 @@ export async function localPublicSnipe(opts: LocalSnipeOpts): Promise<LocalSnipe
     maxFeePerGas, maxPriorityFee, gasLimit, targetStart, plan, maxPriceWei, fireOnSupplyReached, rbf,
   } = opts;
 
-  const provider = new JsonRpcProvider(rpcUrls[0], undefined, { staticNetwork: true });
+  const provider = rpcProvider(rpcUrls[0], undefined, { staticNetwork: true });
   // Per-wallet outcome, so a caller can act on exactly the wallets whose mint
   // succeeded (the sell-after-mint flow must not sell for a failed mint).
   const outcomes: LocalSnipeResult[] = [];
@@ -291,7 +292,7 @@ export async function localPublicSnipe(opts: LocalSnipeOpts): Promise<LocalSnipe
         )
       );
     } else {
-      const simProvider = new JsonRpcProvider(rpcUrls[0], undefined, { staticNetwork: true });
+      const simProvider = rpcProvider(rpcUrls[0], undefined, { staticNetwork: true });
       try {
         sim = await simulateTx(simProvider, {
           to: plan.to,
@@ -379,7 +380,7 @@ export async function localPublicSnipe(opts: LocalSnipeOpts): Promise<LocalSnipe
         )
       );
     } else {
-      const gasProvider = new JsonRpcProvider(rpcUrls[0], undefined, {
+      const gasProvider = rpcProvider(rpcUrls[0], undefined, {
         staticNetwork: true,
         pollingInterval: 1000,
       });

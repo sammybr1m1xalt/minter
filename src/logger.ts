@@ -14,6 +14,8 @@ import * as fs from "fs";
 import * as path from "path";
 import chalk from "chalk";
 import { swallow } from "./swallow";
+import { runLogDir } from "./paths";
+import { writeFileAtomic } from "./atomic-write";
 
 // Resolved lazily rather than at module load, so a caller that changes
 // process.cwd() (tests, embedders) still lands in the directory it expects.
@@ -24,9 +26,7 @@ import { swallow } from "./swallow";
 // permanently empty. The repo root is one level above dist/ when compiled, or
 // the source dir itself under ts-node.
 function logDir(): string {
-  const moduleDir = __dirname;
-  const repoRoot = moduleDir.endsWith("dist") ? path.dirname(moduleDir) : moduleDir;
-  return path.resolve(repoRoot, ".minter-logs");
+  return runLogDir();
 }
 
 export interface RunLogger {
@@ -36,6 +36,22 @@ export interface RunLogger {
   field(key: string, value: string | number | boolean): void;
   dumpError(err: unknown, context?: Record<string, string>): void;
   end(): void;
+}
+
+/**
+ * Finish the active run log, if there is one, and say whether there was.
+ *
+ * This is the seam a signal handler needs: the log is written once, at the end,
+ * and an interrupted run is exactly the run whose record matters most. Returns
+ * false when no run had a logger (a `--version`, a `--help`, a `doctor` probe
+ * before the logger exists) so the caller can print a plain "stopped" instead of
+ * claiming a log that was never opened.
+ */
+export function finishActiveRunLog(): boolean {
+  const logger = activeRunLogger;
+  if (!logger) return false;
+  logger.end();
+  return true;
 }
 
 // ── Active run logger ───────────────────────────────────────────────────────
@@ -172,7 +188,11 @@ export function createRunLogger(opts: { mode: string; label?: string }): RunLogg
       out += "\n";
 
       try {
-        fs.writeFileSync(logFile, out, { encoding: "utf-8", mode: 0o600 });
+        // Atomic: this file is the record of what was sent, and it is read back by
+        // `--confirm --last` while the run may still be finishing. A plain
+        // writeFileSync truncates first, so a crash in between leaves an empty log
+        // where a transaction hash used to be. (See src/atomic-write.ts.)
+        writeFileAtomic(logFile, out, { mode: 0o600 });
         const logs = fs.readdirSync(logDir())
           .filter(f => f.startsWith("run-") && f.endsWith(".log"))
           .sort()

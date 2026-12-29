@@ -32,6 +32,8 @@ import { walletFileState } from "./wallet-file";
 import { historyIsReliable } from "./historical";
 import { JsonRpcProvider } from "ethers";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
+import { mapLimit } from "./concurrency";
 
 type Level = "ok" | "warn" | "fail" | "info";
 
@@ -417,27 +419,6 @@ function sessionSection(): Section {
   return { title: "OPENSEA SESSIONS", checks };
 }
 
-/** Run `fn` over `items` with at most `limit` in flight. */
-async function mapLimit<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T, index: number) => Promise<R>
-): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const workers = Array.from(
-    { length: Math.max(1, Math.min(limit, items.length)) },
-    async () => {
-      while (next < items.length) {
-        const i = next++;
-        out[i] = await fn(items[i], i);
-      }
-    }
-  );
-  await Promise.all(workers);
-  return out;
-}
-
 async function rpcSections(): Promise<Section[]> {
   // Flatten every chain's endpoints into one job list, then probe with bounded
   // concurrency. Firing all of them at once saturates the host's network and
@@ -506,7 +487,7 @@ async function rpcSections(): Promise<Section[]> {
     if (chain.historyCanary && usable > 0) {
       const url = probes.find((p) => classifyProbe(p, chain.chainId).usable)?.url;
       if (url) {
-        const probeProvider = new JsonRpcProvider(url, chain.chainId, { staticNetwork: true });
+        const probeProvider = rpcProvider(url, chain.chainId, { staticNetwork: true });
         try {
           const latest = await probeProvider.getBlockNumber();
           const early = Math.max(1, latest - 200_000);

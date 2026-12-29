@@ -15,6 +15,7 @@ import { resolveChain, chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { swallow } from "./swallow";
 import { noStatedChain, statedChain } from "./chain-choice";
+import { mapLimit } from "./concurrency";
 
 function parseArgs(args: string[]): {
   contract: string | null;
@@ -290,16 +291,17 @@ export async function fetchListingPrices(
     swallow(e, "reveal-scan-cli.ts:fetchListingPrices");
     // A refused collection read is not evidence that nothing is listed.
   }
-  await Promise.all(
-    ids.map(async (id) => {
-      byToken.set(
-        id,
-        await fetchBestListing(slug, id, apiKey).catch((e: any) =>
-          emptyListing(id, e?.message ?? "could not read")
-        )
-      );
-    })
-  );
+  // One OpenSea read per token id, and a scan can ask for thousands. Fired at once
+  // that is a 429 storm, and a 429 here reads as "not listed" — the wrong answer,
+  // arrived at politely. Four at a time is inside the API's published budget.
+  await mapLimit(ids, 4, async (id) => {
+    byToken.set(
+      id,
+      await fetchBestListing(slug, id, apiKey).catch((e: any) =>
+        emptyListing(id, e?.message ?? "could not read")
+      )
+    );
+  });
   return { byToken, source: "per-token" };
 }
 

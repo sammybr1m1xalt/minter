@@ -17,6 +17,8 @@ import { Interface, JsonRpcProvider } from "ethers";
 import { DEFAULT_GATEWAYS } from "./reveal-scan";
 import { verifyIpfsBytes, type CidVerdict } from "./cid-verify";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
+import { writeJsonAtomic } from "./atomic-write";
 
 // Scored tokens are cached per directory CID. The gateways throttle a single IP
 // hard, so a full table is usually several runs' worth; without a cache every
@@ -72,13 +74,10 @@ export function loadRarityIndex(cid: string): string[] {
 export function saveRarityIndex(cid: string, entries: string[]): void {
   try {
     fs.mkdirSync(RARITY_CACHE_DIR, { recursive: true, mode: 0o700 });
-    const tmp = indexCacheFile(cid) + ".tmp";
-    fs.writeFileSync(
-      tmp,
-      JSON.stringify({ cid, updatedAt: new Date().toISOString(), entries }),
-      { encoding: "utf-8", mode: 0o600 }
-    );
-    fs.renameSync(tmp, indexCacheFile(cid));
+    // Was a hand-rolled temp+rename with a fixed ".tmp" name: two scans of the same
+    // contract wrote the same path and could rename a half-written file into place.
+    // The shared helper uses a pid-scoped temp and fsyncs before the rename.
+    writeJsonAtomic(indexCacheFile(cid), { cid, updatedAt: new Date().toISOString(), entries }, { mode: 0o600 });
   } catch (e) {
     swallow(e, "rarity.ts:saveRarityIndex");
     // The cache is an optimisation, not a requirement.
@@ -119,12 +118,7 @@ export function saveRarityCache(cid: string, tokens: TokenTraits[]): void {
     const byId = new Map<number, TokenTraits>();
     for (const t of [...existing, ...tokens]) byId.set(t.tokenId, t);
     const merged = [...byId.values()].sort((a, b) => a.tokenId - b.tokenId);
-    const tmp = cacheFile(cid) + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify({ cid, updatedAt: new Date().toISOString(), tokens: merged }), {
-      encoding: "utf-8",
-      mode: 0o600,
-    });
-    fs.renameSync(tmp, cacheFile(cid));
+    writeJsonAtomic(cacheFile(cid), { cid, updatedAt: new Date().toISOString(), tokens: merged }, { mode: 0o600 });
   } catch (e) {
     swallow(e, "rarity.ts:saveRarityCache");
     // A cache write failure must not fail the run.
@@ -820,7 +814,7 @@ export async function crawlOnchainTraits(opts: OnchainCrawlOptions): Promise<Cra
   let provider: JsonRpcProvider | null = opts.provider ?? null;
   for (const url of provider ? [] : opts.rpcUrls) {
     try {
-      const p = new JsonRpcProvider(url, opts.chainId, { staticNetwork: true });
+      const p = rpcProvider(url, opts.chainId, { staticNetwork: true });
       await p.getBlockNumber();
       provider = p;
       break;

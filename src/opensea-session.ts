@@ -18,6 +18,7 @@ import { Wallet } from "ethers";
 import { sessionDir, siweSessionsFile } from "./session-store";
 import { say } from "./logger";
 import { swallow } from "./swallow";
+import { writeJsonAtomic } from "./atomic-write";
 
 /**
  * A live SIWE login. Deliberately NOT the same type as the stored session in
@@ -174,10 +175,7 @@ function persistSessions(): void {
     }
     // Contains bearer tokens: owner-only, like the legacy session file.
     require("fs").mkdirSync(sessionDir(), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(siweSessionsFile(), JSON.stringify(payload, null, 2), {
-      encoding: "utf-8",
-      mode: 0o600,
-    });
+    writeJsonAtomic(siweSessionsFile(), payload, { mode: 0o600 });
     // `mode` applies only at creation. A jar restored from a backup, tarball or
     // an older build keeps its old mode while holding access_token and
     // refresh_token, so tighten it explicitly.

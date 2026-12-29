@@ -17,6 +17,7 @@ import {
   SELL_GAS_LIMIT,
   type GasMode,
 } from "./sell-after-mint";
+import { rpcProvider } from "./rpc-provider";
 
 export interface SnipeReadyInput {
   chainProfile: ChainProfile;
@@ -329,7 +330,7 @@ export async function planSellAfterMint(ctx: SellPromptContext): Promise<SellPla
 
   // Report the estimated gas cost in USD for all three modes at this moment.
   const usd = await fetchUsdPrice(ctx.chainKey, ctx.apiKey).catch(() => null);
-  const estProvider = new JsonRpcProvider(ctx.rpcUrl, undefined, { staticNetwork: true });
+  const estProvider = rpcProvider(ctx.rpcUrl, undefined, { staticNetwork: true });
   let base: bigint | null = null;
   // The tip is READ, not defaulted. It used to fall back to 0n when getFeeData()
   // failed, which made the cost floor LOWER than reality — the one direction a

@@ -31,6 +31,7 @@ import { runLpV4Cli } from "./lp-v4-cli";
 import { runLpSupplyCli } from "./lp-supply";
 import { swallow } from "./swallow";
 import { walletStopCode } from "./wallet-gate";
+import { rpcProvider } from "./rpc-provider";
 
 const FACTORY = new Interface([
   "function factory() view returns (address)",
@@ -569,7 +570,7 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
 
   if (opts.dryRun) {
     const sim = await simulateTx(
-      new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true }),
+      rpcProvider(readUrl, chain.chainId, { staticNetwork: true }),
       { to: dex.factory, from: "0x0000000000000000000000000000000000000001", data: createData, value: 0n }
     );
     console.log(chalk.gray(`\n  factory.${version === "v3" ? "createPool" : "createPair"} simulation: ${sim.ok ? "ok" : `${sim.indeterminate ? "indeterminate" : "reverted"}: ${sim.reason ?? "unknown"}`}`));
@@ -587,7 +588,7 @@ export async function runLpCreateCli(args: string[]): Promise<number> {
   if (!choice) return walletStopCode();
   const signer = new Wallet(
     choice.wallets[0].privateKey,
-    new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true })
+    rpcProvider(readUrl, chain.chainId, { staticNetwork: true })
   );
   const provider = signer.provider as JsonRpcProvider;
   const ctx = { chain, urls, provider, signer, rbf: opts.rbf };

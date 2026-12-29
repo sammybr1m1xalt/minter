@@ -55,6 +55,8 @@ import { sessionDir, legacySessionFile, legacyHomeSessionFile } from "./session-
 import { say } from "./logger";
 import { warmConnections, pingRpcs, rankRpcEndpoints, settleRanking, type RankedEndpoint } from "./connection-warmer";
 import { swallow } from "./swallow";
+import { writeJsonAtomic } from "./atomic-write";
+import { rpcProvider } from "./rpc-provider";
 
 /** How many of the fastest endpoints to fire at before escalating to the rest. */
 const BLAST_FIRST_WAVE = 2;
@@ -384,7 +386,7 @@ export async function loadStoredSession(): Promise<StoredSession | null> {
 
 export async function saveStoredSession(s: StoredSession): Promise<void> {
   // Contains a bearer token — owner-only.
-  require("fs").writeFileSync(SESSION_FILE, JSON.stringify(s, null, 2), { encoding: "utf-8", mode: 0o600 });
+  writeJsonAtomic(SESSION_FILE, s, { mode: 0o600 });
 }
 
 /** Convert a StoredSession to a cookie header string for GraphQL/OpenSea API calls.
@@ -1315,7 +1317,7 @@ async function repairStaleNonces(
   if (repairable.length === 0) return verdicts;
 
   const providers = opts.endpoints.map(
-    (ep) => new JsonRpcProvider(ep.url, opts.chainId, { staticNetwork: true, pollingInterval: 4000 })
+    (ep) => rpcProvider(ep.url, opts.chainId, { staticNetwork: true, pollingInterval: 4000 })
   );
   try {
     const position = new Map<number, number>();
@@ -1493,7 +1495,7 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
   // below would then have no fallback value. Wallets stay parallel, so a slow
   // first endpoint costs one deadline, not one per wallet.
   const prewarmProviders = rpcUrls.map(
-    (url) => new JsonRpcProvider(url, chainId, { staticNetwork: true, pollingInterval: 4000 })
+    (url) => rpcProvider(url, chainId, { staticNetwork: true, pollingInterval: 4000 })
   );
   try {
     await Promise.all(
@@ -2052,7 +2054,7 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
     swallow(e, "fcfs-mint.ts:fireWave");
     // Fall back to the first configured endpoint.
   }
-  const fireProvider = new JsonRpcProvider(fireUrl, chainId, {
+  const fireProvider = rpcProvider(fireUrl, chainId, {
     staticNetwork: true,
     pollingInterval: 1000,
   });

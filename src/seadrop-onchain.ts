@@ -39,6 +39,7 @@ import { CHAINS } from "./chains";
 import { OPENSEA_FEE_RECIPIENT, SEADROP_ADDRESS } from "./seadrop-public";
 import { say } from "./logger";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
 
 // ── Minimal ABI: only the read functions we actually call ──────────────────
 const ABI = [
@@ -130,7 +131,7 @@ async function getProvider(
   probeTimeoutMs: number | (() => number) = 4000
 ): Promise<JsonRpcProvider | null> {
   for (const url of rpcUrlsForChain(chainKey)) {
-    const p = new JsonRpcProvider(url, undefined, { staticNetwork: true });
+    const p = rpcProvider(url, undefined, { staticNetwork: true });
     try {
       // Drawn per endpoint. A single fixed budget is multiplied by the number
       // of endpoints, so three dead URLs cost 3× the caller's whole deadline.

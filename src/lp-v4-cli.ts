@@ -25,6 +25,7 @@ import {
 import type { DexDeployment } from "./lp-dexes";
 import { swallow } from "./swallow";
 import { walletStopCode } from "./wallet-gate";
+import { rpcProvider } from "./rpc-provider";
 
 const ZERO = ZeroAddress;
 
@@ -308,7 +309,7 @@ export async function runLpV4Cli(ctx: V4CliCtx): Promise<number> {
     let simOk = true, simDetail = "skipped";
     if (mode === "supply" || !native0) {
       const sim = await simulateTx(
-        new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true }),
+        rpcProvider(readUrl, chain.chainId, { staticNetwork: true }),
         { to: dex.spender!, from: "0x0000000000000000000000000000000000000001",
           data: mode === "create" ? buildClMulticall([initData!, mintData]) : mintData,
           value: 0n }
@@ -335,7 +336,7 @@ export async function runLpV4Cli(ctx: V4CliCtx): Promise<number> {
   const choice = await promptWalletChoice(opts.wallets);
   if (!choice) return walletStopCode();
   const signer = new Wallet(choice.wallets[0].privateKey,
-    new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true }));
+    rpcProvider(readUrl, chain.chainId, { staticNetwork: true }));
   const provider = signer.provider as JsonRpcProvider;
   const sendCtx = { chain, urls, provider, signer, rbf: opts.rbf };
 

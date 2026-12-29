@@ -32,6 +32,7 @@ import { rpcCall } from "./token-hot";
 import { ethCall, parseDecimal, type LpCreateArgs } from "./lp-create";
 import { swallow } from "./swallow";
 import { walletStopCode } from "./wallet-gate";
+import { rpcProvider } from "./rpc-provider";
 
 const WETH9 = new Interface(["function deposit() payable"]);
 const ERC20 = new Interface([
@@ -293,7 +294,7 @@ export async function runGasFundedV2Supply(args: {
   const wrapped = dexesForChain(chain.key).find((d) => d.version === "v2")?.wrappedNative?.toLowerCase() ?? "";
   if (!wrapped) { console.error(chalk.red("\n❌ No verified wrapped-native address for chain.\n")); return 2; }
 
-  const provider = new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true });
+  const provider = rpcProvider(readUrl, chain.chainId, { staticNetwork: true });
   let plannerAddress: string;
   let signer: Wallet | null = null;
   if (opts.dryRun && opts.quoteFrom) {

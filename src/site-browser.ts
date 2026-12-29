@@ -23,6 +23,7 @@ import { swallow } from "./swallow";
 import {
   isJunkAddress, CURRENCY_SENTINELS, SHARED_INFRASTRUCTURE_SENTINELS,
 } from "./site-scanner";
+import { rpcProvider } from "./rpc-provider";
 
 const BROWSER_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -115,7 +116,7 @@ export async function probeInjectedSite(
     };
   }
   const deadline = Date.now() + (opts.timeoutMs ?? 30_000);
-  const provider = new JsonRpcProvider(rpcUrl, chainId, { staticNetwork: true });
+  const provider = rpcProvider(rpcUrl, chainId, { staticNetwork: true });
   let browser: Browser | null = null;
 
   try {

@@ -20,6 +20,7 @@ import { JsonRpcProvider } from "ethers";
 import { resolveChain } from "./chains";
 import { SEADROP_ADDRESS } from "./seadrop-public";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
 
 // ── ERC165 interface IDs ────────────────────────────────────────────────────
 // ERC165 works by asking a contract "do you support interface X?" — the answer
@@ -94,7 +95,7 @@ async function withProviderFailover<T>(
   for (const url of urls) {
     const remaining = deadline - Date.now();
     if (remaining < 200) throw lastErr ?? new Error("contract verification timed out");
-    const provider = new JsonRpcProvider(url, undefined, {
+    const provider = rpcProvider(url, undefined, {
       staticNetwork: true,
       pollingInterval: 2000,
     });

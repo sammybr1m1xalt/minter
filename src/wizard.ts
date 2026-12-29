@@ -112,6 +112,7 @@ import {
   StoredSession,
   sessionToStoredSessionCookie,
 } from "./fcfs-mint";
+import { rpcProvider } from "./rpc-provider";
 
 export { runFcfsBranch, runFcfsBranchCli, runEligibilityCheck } from "./wizard-fcfs-new";
 
@@ -494,7 +495,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   // the network. Detection costs a round trip and, on a slow endpoint, times out
   // before the first read. staticNetwork also stops ethers from re-detecting if
   // the endpoint ever reports a different chain.
-  const provider = new JsonRpcProvider(rpcUrls[0], chainProfile.chainId, {
+  const provider = rpcProvider(rpcUrls[0], chainProfile.chainId, {
     staticNetwork: true,
   });
 
@@ -1612,7 +1613,7 @@ export async function executeUniversalMint(
   // BaseWallet.signTransaction does not populate), so a missing nonce or chain id
   // defaults to 0 — and every node rejects a chainId-0 transaction with
   // "transaction type not supported". One shared provider supplies both.
-  const nonceProvider = new JsonRpcProvider(rpcUrls[0], undefined, { staticNetwork: true });
+  const nonceProvider = rpcProvider(rpcUrls[0], undefined, { staticNetwork: true });
 
   try {
   for (let wi = 0; wi < walletKeys.length; wi++) {
@@ -1630,7 +1631,7 @@ export async function executeUniversalMint(
     // Re-simulate immediately before signing. The plan was simulated during
     // discovery, but a live sale can close between then and now — and a revert
     // costs gas to discover on-chain.
-    const simProvider = new JsonRpcProvider(rpcUrls[0], undefined, { staticNetwork: true });
+    const simProvider = rpcProvider(rpcUrls[0], undefined, { staticNetwork: true });
     let sim: SimulateResult;
     try {
       sim = await simulateTx(simProvider, {

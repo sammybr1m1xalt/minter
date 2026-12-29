@@ -19,6 +19,7 @@ import { resolveRpcsForChain } from "./rpc-resolver";
 import { newestRunLog } from "./log-reader";
 import { swallow } from "./swallow";
 import { noStatedChain, statedChain } from "./chain-choice";
+import { runLogDir } from "./paths";
 
 /** A transaction hash is 0x + 64 hex. Anything else is not silently dropped. */
 const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
@@ -141,8 +142,7 @@ function chainFromLogs(files: string[]): string | null {
 /** Every run log that mentions a transaction, newest first. */
 function allRunLogs(): string[] {
   try {
-    const root = __dirname.endsWith("dist") ? path.dirname(__dirname) : __dirname;
-    const dir = path.resolve(root, ".minter-logs");
+    const dir = runLogDir();
     return fs.readdirSync(dir)
       .filter((f) => f.startsWith("run-") && f.endsWith(".log"))
       .sort()

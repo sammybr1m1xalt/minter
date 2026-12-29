@@ -25,6 +25,7 @@ import {
 } from "./site-scanner";
 import { findPermitGate, type GateSolution } from "./mint-gate";
 import { swallow } from "./swallow";
+import { writeJsonAtomic } from "./atomic-write";
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -174,7 +175,7 @@ function persistSessions(): void {
       };
     }
     fs.mkdirSync(sessionDir(), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(siteSessionsFile(), JSON.stringify(payload, null, 2), { mode: 0o600 });
+    writeJsonAtomic(siteSessionsFile(), payload, { mode: 0o600 });
     fs.chmodSync(siteSessionsFile(), 0o600);
   } catch (e) {
     swallow(e, "site-auth.ts:persistSessions");

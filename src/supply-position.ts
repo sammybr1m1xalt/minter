@@ -7,6 +7,7 @@ import chalk from "chalk";
 import { Interface, JsonRpcProvider } from "ethers";
 import { withDeadlineOrThrow } from "./deadline";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
 
 const SUPPLY_IFACE = new Interface(["function totalSupply() view returns (uint256)"]);
 
@@ -30,7 +31,7 @@ export async function readMintedSupply(
 ): Promise<bigint | null> {
   const data = SUPPLY_IFACE.encodeFunctionData("totalSupply()");
   for (const url of rpcUrls) {
-    const provider = new JsonRpcProvider(url, chainId, { staticNetwork: true, pollingInterval: 4000 });
+    const provider = rpcProvider(url, chainId, { staticNetwork: true, pollingInterval: 4000 });
     try {
       const raw = await withDeadlineOrThrow(
         provider.call({ to: nftContract, data }),

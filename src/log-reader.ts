@@ -15,6 +15,7 @@
 
 import * as fs from "fs";
 import { swallow } from "./swallow";
+import { runLogDir } from "./paths";
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
@@ -233,9 +234,7 @@ function groupByWallet(lines: string[]): Map<string, string[]> {
 /** Newest run log in .minter-logs/, or null when there is none. */
 export function newestRunLog(): string | null {
   try {
-    const moduleDir = __dirname;
-    const root = moduleDir.endsWith("dist") ? require("path").dirname(moduleDir) : moduleDir;
-    const dir = require("path").resolve(root, ".minter-logs");
+    const dir = runLogDir();
     const files = fs.readdirSync(dir)
       .filter((f) => f.startsWith("run-") && f.endsWith(".log"))
       .sort()

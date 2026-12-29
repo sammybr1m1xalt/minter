@@ -19,6 +19,7 @@ import { rpcCall } from "./token-hot";
 import { SELECTORS, type DexDeployment } from "./lp-dexes";
 import { swallow } from "./swallow";
 import { walletStopCode } from "./wallet-gate";
+import { rpcProvider } from "./rpc-provider";
 
 const FACTORY = new Interface([
   "function getPair(address,address) view returns (address)",
@@ -272,7 +273,7 @@ export async function runLpSupplyCli(ctx: SupplyCtx): Promise<number> {
 
   if (opts.dryRun) {
     const sim = await simulateTx(
-      new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true }),
+      rpcProvider(readUrl, chain.chainId, { staticNetwork: true }),
       { to: spender, from: "0x0000000000000000000000000000000000000001", data: finalData, value: 0n }
     );
     console.log(chalk.gray(`\n  ${version === "v3" ? "NPM.mint" : "addLiquidity"} simulation: ` +
@@ -288,7 +289,7 @@ export async function runLpSupplyCli(ctx: SupplyCtx): Promise<number> {
   const choice = await promptWalletChoice(opts.wallets);
   if (!choice) return walletStopCode();
   const signer = new Wallet(choice.wallets[0].privateKey,
-    new JsonRpcProvider(readUrl, chain.chainId, { staticNetwork: true }));
+    rpcProvider(readUrl, chain.chainId, { staticNetwork: true }));
   const provider = signer.provider as JsonRpcProvider;
   const sendCtx = { chain, urls, provider, signer, rbf: opts.rbf };
 

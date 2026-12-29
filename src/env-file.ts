@@ -11,6 +11,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { swallow } from "./swallow";
+import { writeFileAtomic } from "./atomic-write";
 
 /** The project .env, resolved the same way the loader resolves it. */
 export function projectEnvPath(): string {
@@ -49,19 +50,7 @@ export function setEnvValue(key: string, value: string): void {
   }
   if (!found) lines.push(next);
 
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, lines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });
-  try {
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch (e) {
-      swallow(e, "env-file.ts:setEnvValue");
-      // Already gone.
-    }
-    throw e;
-  }
+  writeFileAtomic(file, lines.join("\n") + "\n", { mode: 0o600 });
 }
 
 /**

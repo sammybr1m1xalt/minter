@@ -27,6 +27,7 @@ import { loadHotWallets } from "./hot-cli";
 import { parseTargetRanks } from "./hot-cli";
 import { swallow } from "./swallow";
 import { walletStopCode } from "./wallet-gate";
+import { rpcProvider } from "./rpc-provider";
 
 // `mintSeaDrop` on the collection is SeaDrop-singleton-only. Targeting it as a
 // raw selector from an EOA always reverts OnlyAllowedSeaDrop. The public stage
@@ -207,7 +208,7 @@ export async function waitForPhase(
 ): Promise<boolean> {
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
   if (!urls.length) throw new Error("no RPC configured for the watch");
-  const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  const provider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
   const iface = new Interface(["function phase() view returns (uint8)"]);
   const data = iface.encodeFunctionData("phase", []);
   const deadline = Date.now() + (opts.timeoutMs ?? 3_600_000);
@@ -323,7 +324,7 @@ export async function selectorIsLive(
 ): Promise<{ live: boolean; reason: string }> {
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
   if (!urls.length) return { live: false, reason: "no RPC" };
-  const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  const provider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
   try {
     const synth = synthFromAbi(report.candidate, {
       to: from,
@@ -371,7 +372,7 @@ export async function inspectMintSelectors(
   const amount = opts.amount ?? 1n;
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
   if (!urls.length) return [];
-  const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  const provider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
   try {
     const supplied = Array.isArray(opts.suppliedAbi) && opts.suppliedAbi.length
       ? opts.suppliedAbi
@@ -882,7 +883,7 @@ export async function runSelectedMints(
     const graceDeadline = opts.atMs != null ? Date.now() + (opts.atGraceMs ?? 120_000) : 0;
     let plan: Awaited<ReturnType<typeof buildGenericMintTx>> | null = null;
     for (;;) {
-      const buildProvider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+      const buildProvider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
       const forced = () => buildGenericMintTx(address, buildProvider, wallet.address, amount, {
         forceSelector: report.selector,
         extraSelectors,
@@ -1038,7 +1039,7 @@ export async function runSelectedMints(
       continue;
     }
 
-    const sendProvider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+    const sendProvider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
     try {
       const signer = new Wallet(wallet.key, sendProvider);
       const tx = await signer.sendTransaction({

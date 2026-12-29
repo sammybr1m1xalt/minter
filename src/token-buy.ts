@@ -33,6 +33,7 @@ import { discoverPools } from "./pool-discover";
 import { askYesNo } from "./prompt";
 import { swallow } from "./swallow";
 import { walletStopCode } from "./wallet-gate";
+import { rpcProvider } from "./rpc-provider";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -344,7 +345,7 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     console.error(chalk.red("\n❌ No RPC configured — nothing was sent.\n"));
     return 2;
   }
-  const provider = new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  const provider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
   const fail = (msg: string): number => {
     console.error(chalk.red(`\n❌ ${msg}\n  Nothing was sent.\n`));
     provider.destroy();

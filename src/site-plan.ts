@@ -25,6 +25,7 @@ import { executeUniversalMint, walletFileLocked, walletFilePath } from "./wizard
 import { askYesNo } from "./prompt";
 import { closePrompts } from "./prompt";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
 
 export interface SitePlanStep {
   id: string;
@@ -256,7 +257,7 @@ export async function buildSitePlan(opts: {
 }): Promise<UniversalMintPlan> {
   const { descriptor: d, chain, wallet, rpcUrl } = opts;
   if (d.chain !== chain.key) throw new Error(`descriptor chain "${d.chain}" != selected chain "${chain.key}"`);
-  const provider = new JsonRpcProvider(rpcUrl, chain.chainId, { staticNetwork: true });
+  const provider = rpcProvider(rpcUrl, chain.chainId, { staticNetwork: true });
   const iface = new Interface(d.abi);
   const fn = iface.getFunction(d.function);
   if (!fn) throw new Error(`descriptor function "${d.function}" is absent from its ABI`);
@@ -432,7 +433,7 @@ export async function runSitePlanCli(args: string[]): Promise<number> {
   // Use the live base/tip from the RPC rather than zero when the caller did not
   // set custom gas; executeUniversalMint signs exactly what it is given.
   try {
-    const fee = await new JsonRpcProvider(urls[0], chain.chainId, { staticNetwork: true }).getFeeData();
+    const fee = await rpcProvider(urls[0], chain.chainId, { staticNetwork: true }).getFeeData();
     gas.maxFeePerGasWei = fee.maxFeePerGas ?? 0n;
     gas.maxPriorityFeePerGasWei = fee.maxPriorityFeePerGas ?? 0n;
   } catch (e) { swallow(e, "site-plan.ts:val");}

@@ -49,6 +49,9 @@ import { runDoctor } from "./doctor";
 import { runUpdateCli } from "./update-cli";
 import { walletStopCode } from "./wallet-gate";
 import { createNoiseFilter, noiseNote } from "./gui/noise";
+import { installSignalHandlers, crashNote } from "./signals";
+import { stopTrackedSpinners } from "./spinner";
+import { finishActiveRunLog } from "./logger";
 import { runRevealScanCli } from "./reveal-scan-cli";
 import { runSnipeCli } from "./snipe-cli";
 import { runScanCli } from "./scan-cli";
@@ -71,6 +74,7 @@ import { parseTarget, resolveTarget } from "./target-resolver";
 import { CHAINS } from "./chains";
 import { buildLine, unknownOptionMessage } from "./build-identity";
 import { WALLET_FILE_COMMANDS, WALLET_FILE_VERBS, isWalletFileCommand, isWalletFileInvocation } from "./wallet-verbs";
+import { finish, makeOutputSynchronous } from "./output";
 
 // Derived from the chain table so the help text can never advertise a chain the
 // tool cannot serve (it previously listed polygon/arbitrum/optimism).
@@ -316,6 +320,31 @@ function validateFlags(flags: CliFlags): string | null {
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
+
+  // Before the first byte of output: when stdout is a pipe (the window's driver,
+  // `| tee`, any CI log) Node buffers writes, and a later `process.exit()` drops
+  // whatever has not reached the pipe yet. This one call makes every existing
+  // exit safe. See src/output.ts.
+  makeOutputSynchronous();
+
+  // Signals and crashes are handled before anything else can run: a run that is
+  // stopped (Ctrl-C, the window's Stop, a dropped SSH session) must still write its
+  // run log, and a crash must say what died instead of exiting 0 or printing a raw
+  // Node stack. See src/signals.ts for why each of the three matters.
+  installSignalHandlers({
+    stopSpinner: stopTrackedSpinners,
+    write: (text) => process.stderr.write(text),
+  });
+  process.on("unhandledRejection", (reason) => {
+    finishActiveRunLog();
+    process.stderr.write(crashNote("unhandled rejection", reason));
+    finish(walletStopCode(1));
+  });
+  process.on("uncaughtException", (err) => {
+    finishActiveRunLog();
+    process.stderr.write(crashNote("uncaught exception", err));
+    finish(walletStopCode(1));
+  });
 
   // `--debug` is handled BEFORE dispatch and then removed from the argv: it is a
   // process-wide diagnostic switch, not a per-command flag, and every command

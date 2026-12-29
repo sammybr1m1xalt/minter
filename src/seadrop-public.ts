@@ -13,6 +13,7 @@
 import { Contract, Interface, JsonRpcProvider } from "ethers";
 import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
 
 export const SEADROP_ADDRESS = "0x00005EA00Ac477B1030CE78506496e8C2dE24bf5";
 
@@ -150,7 +151,7 @@ export async function fetchPublicDrop(
   nftContract: string,
   timeoutMs: number = DEFAULT_READ_TIMEOUT_MS
 ): Promise<PublicDrop | null> {
-  const provider = new JsonRpcProvider(rpcUrl, undefined, { staticNetwork: true });
+  const provider = rpcProvider(rpcUrl, undefined, { staticNetwork: true });
   try {
     return await withRpcTimeout(
       readPublicDrop(provider, nftContract),
@@ -255,7 +256,7 @@ export async function getMintMechanisms(
   nftContract: string,
   timeoutMs: number = DEFAULT_READ_TIMEOUT_MS
 ): Promise<MintMechanisms> {
-  const provider = new JsonRpcProvider(rpcUrl, undefined, { staticNetwork: true });
+  const provider = rpcProvider(rpcUrl, undefined, { staticNetwork: true });
   try {
     return await withRpcTimeout(
       readMintMechanisms(provider, nftContract),
@@ -326,7 +327,7 @@ export async function buildLocalMintPlanAttempt(
   quantity: number,
   timeoutMs: number = DEFAULT_READ_TIMEOUT_MS
 ): Promise<{ plan: LocalMintPlan | null; reason: string }> {
-  const provider = new JsonRpcProvider(rpcUrl, undefined, { staticNetwork: true });
+  const provider = rpcProvider(rpcUrl, undefined, { staticNetwork: true });
   let drop: PublicDrop | null;
   let fee: FeeRecipientResult | null;
   const rpc = safeHost(rpcUrl);

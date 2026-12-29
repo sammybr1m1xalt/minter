@@ -298,6 +298,7 @@ import { Interface, JsonRpcProvider, Wallet, formatEther } from "ethers";
 import { chainKeyFromId, resolveChain, formatNative } from "./chains";
 import { waitForFulfillment, type FulfillmentVerification } from "./fulfillment-verify";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
@@ -592,7 +593,7 @@ export async function executeListingBuy(o: {
     (value === 0n &&
       !nativeCurrency(o.listing.currency, o.chainId) &&
       BigInt(input?.parameters?.considerationAmount ?? "0") > 0n);
-  const provider = new JsonRpcProvider(o.rpcUrl, o.chainId, { staticNetwork: true });
+  const provider = rpcProvider(o.rpcUrl, o.chainId, { staticNetwork: true });
   let confirmed = o.yes;
   if (isErc20) {
     const token = o.listing.paymentToken;
@@ -874,7 +875,7 @@ export async function executeBatchListingBuy(o: {
   const tx = txs[0];
   if (!tx?.to || typeof tx.data !== "string") return fail("bulk transaction has no to/data — nothing was sent");
   const value = BigInt(tx.value ?? "0");
-  const provider = new JsonRpcProvider(o.rpcUrl, o.chainId, { staticNetwork: true });
+  const provider = rpcProvider(o.rpcUrl, o.chainId, { staticNetwork: true });
   try {
     const gas = await provider.estimateGas({
       from: buyer.address, to: tx.to, data: tx.data, value,
