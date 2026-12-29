@@ -666,6 +666,18 @@ function finishUpdate(o: {
     console.error(chalk.gray(`   dist/ is older than the sources now — run that command, then: npm start\n`));
     return 1;
   }
+  // Same rule as `--gui`: an exit code is not an outcome. `npm rebuild electron`
+  // exits 0 when the npm holds install scripts, so a "rebuilt" line here would be
+  // the same lie in the same place.
+  if (plan.steps.some((s) => s.id === "electron-rebuild") && o.deps.electron) {
+    const after = o.deps.electron();
+    if (!after.programPresent) {
+      console.error(chalk.red(`\n❌ the code is current but Electron's program is still missing.`));
+      console.error(chalk.gray(`   → npm approve-scripts electron esbuild   (this npm holds install scripts)`));
+      console.error(chalk.gray(`   → npm rebuild electron\n`));
+      return 1;
+    }
+  }
   console.log(chalk.green(`  ✓ rebuilt — v${o.snap.version} ready`));
   if (changedAreas(o.changed).app) {
     // The window is a separate process running the code it started with; a fresh

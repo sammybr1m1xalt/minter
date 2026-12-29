@@ -48,7 +48,20 @@ export type LaunchPlan =
       source?: string;
       warn?: string;
     }
-  | { kind: "menu"; reason: string; hint: string };
+  | {
+      kind: "menu";
+      reason: string;
+      hint: string;
+      /**
+       * Print the Electron search, path by path, when falling back.
+       *
+       * "Electron is not installed" is an assertion; on a machine where the setup
+       * script says it *is* installed, the assertion is the thing under suspicion.
+       * The evidence — every directory tried, what was in it, what path.txt said —
+       * is what makes the next message answerable.
+       */
+      electronProbe?: boolean;
+    };
 
 /**
  * The oldest Electron the window's code is written for.
@@ -79,12 +92,14 @@ export function planWindowLaunch(input: LaunchInputs): LaunchPlan {
         reason:
           "Electron's package is installed, but the program it downloads afterwards never ran — this npm holds install scripts until they are approved.",
         hint: "npm approve-scripts electron esbuild   (then: npm rebuild electron)",
+        electronProbe: true,
       };
     }
     return {
       kind: "menu",
       reason: "Electron is not installed, so there is no window to open.",
       hint: "npm run setup:window",
+      electronProbe: true,
     };
   }
   if (!input.mainBuilt) {
@@ -238,6 +253,80 @@ export function electronPackageWithoutBinary(
     return { dir, version: readPackageVersion(dir) };
   }
   return null;
+}
+
+export interface ElectronCandidate {
+  dir: string;
+  /** Is there a package.json there at all? */
+  packageJson: boolean;
+  /** What `path.txt` says, if it exists — Electron's own answer to "where is the program". */
+  pathTxt: string | null;
+  /** The program, if one was found in that directory. */
+  binary: string | null;
+}
+
+export interface ElectronDiagnosis {
+  /** What `findElectron` concluded, using the same inputs. */
+  found: ElectronInstall | null;
+  /** Every package directory that was tried, in order, with what was in it. */
+  candidates: ElectronCandidate[];
+  /** An `electron` executable found on PATH instead, if any. */
+  onPath: string | null;
+}
+
+/**
+ * The Electron search, with its working shown.
+ *
+ * The window's failure mode that costs the most time is disagreement: `npm run setup`
+ * says "Electron present", `--gui` says "Electron is not installed", and both are
+ * reading the same disk under different roots. This returns the evidence — every
+ * directory, whether it has a package, what `path.txt` names, whether the program is
+ * actually there — so the two claims can be reconciled by looking rather than by
+ * guessing which command lied.
+ */
+export function diagnoseElectron(opts: FindElectronOptions = {}): ElectronDiagnosis {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const exists = opts.exists ?? fs.existsSync;
+
+  const candidates: ElectronCandidate[] = [];
+  for (const dir of opts.packageDirs ?? defaultPackageDirs(env, platform)) {
+    let packageJson = false;
+    try {
+      packageJson = fs.existsSync(path.join(dir, "package.json"));
+    } catch (e) {
+      packageJson = false;
+    }
+    let pathTxt: string | null = null;
+    try {
+      pathTxt = fs.readFileSync(path.join(dir, "path.txt"), "utf8").trim() || null;
+    } catch (e) {
+      pathTxt = null;
+    }
+    candidates.push({ dir, packageJson, pathTxt, binary: binaryInPackage(dir, platform, exists) });
+  }
+
+  const found = findElectron({ ...opts, packageDirs: candidates.map((c) => c.dir) });
+  const onPath = found ? null : findElectron({ ...opts, packageDirs: [] })?.binary ?? null;
+  return { found, candidates, onPath };
+}
+
+/** The diagnosis as lines a person can read, aligned and complete. */
+export function electronProbeLines(diagnosis: ElectronDiagnosis): string[] {
+  if (diagnosis.found) {
+    return [`Electron: ${diagnosis.found.binary} (${diagnosis.found.source})`];
+  }
+  const lines = ["Electron was not found. Every place it was looked for:"];
+  for (const c of diagnosis.candidates) {
+    const marks = [
+      c.packageJson ? "package ✓" : "package ✗",
+      c.pathTxt ? `path.txt "${c.pathTxt}"` : "path.txt ✗",
+      c.binary ? "program ✓" : "program ✗",
+    ].join("  ");
+    lines.push(`  ${c.dir}  —  ${marks}`);
+  }
+  if (diagnosis.onPath) lines.push(`  on PATH: ${diagnosis.onPath}`);
+  return lines;
 }
 
 /** This project's copy first, then the global ones. */

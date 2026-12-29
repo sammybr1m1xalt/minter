@@ -346,6 +346,11 @@ export function planEnsure(
   return { steps, blocked: null, skipped: null };
 }
 
+/** Did this plan set out to make the engine work (rather than only to compile)? */
+export function plannedEngineWork(plan: EnsurePlan): boolean {
+  return plan.steps.some((s) => s.id === "install" || s.id === "electron-rebuild");
+}
+
 export type Runner = (command: string[], cwd: string) => { status: number | null; error?: Error };
 
 /** Run the planned steps in order; stop at the first one that fails. */
@@ -404,6 +409,9 @@ export function ensureWindow(opts: {
   root?: string;
   distRoot?: string;
   electronInstalled?: boolean;
+  electronPackage?: boolean;
+  /** Probe the engine again after the steps ran. Injectable so tests need no Electron. */
+  electronInstalledAfter?: () => boolean;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   run?: Runner;
@@ -425,6 +433,18 @@ export function ensureWindow(opts: {
 
   log(`  preparing the window: ${plan.steps.map((s) => s.why).join("; ")}`);
   const result = runEnsure(plan, { cwd: snap.root, run: opts.run, log: (label) => log(`  ${label}…`) });
+  // An exit code is not an outcome. `npm rebuild electron` returns 0 when the npm is
+  // holding install scripts: it runs, does nothing, and reports success. Trusting
+  // that is how a run says "window ready" and then "Electron is not installed" two
+  // lines later. So the thing we asked for is checked, and the failure is reported
+  // where it happened.
+  if (result.ok && plannedEngineWork(plan) && !(opts.electronInstalledAfter ?? (() => Boolean(findElectron()))())) {
+    warn(`\n  ❌ the window's engine is still missing after ${plan.steps.map((s) => s.id).join(", ")}`);
+    warn("  → npm approve-scripts electron esbuild   (this npm holds install scripts; approve, then re-run)");
+    warn("  → npm rebuild electron                    (downloads the ~100 MB program)");
+    warn("  the window will fall back to the shell menu until that succeeds\n");
+    return { ok: false, plan, error: "Electron is still not installed after the repair step" };
+  }
   if (!result.ok) {
     warn(`\n  ❌ ${result.error}`);
     if (result.failed?.hint) warn(`  → ${result.failed.hint}`);

@@ -466,6 +466,17 @@ async function main(): Promise<void> {
     console.log("");
     console.log(chalk.yellow(`  ${plan.reason}`));
     console.log(chalk.gray(`  → ${plan.hint}`));
+    if (plan.electronProbe) {
+      // The claim above is only worth as much as its evidence: name every directory
+      // that was tried and what was in it. This is what reconciles "--gui says no"
+      // with "setup says yes" without another round trip.
+      try {
+        const { diagnoseElectron, electronProbeLines } = launchModule;
+        for (const line of electronProbeLines(diagnoseElectron())) console.log(chalk.gray(`  ${line}`));
+      } catch (e: any) {
+        console.log(chalk.gray(`  (could not inspect the Electron paths: ${e?.message ?? e})`));
+      }
+    }
     console.log(chalk.gray("  falling back to the shell menu (--menu)\n"));
   }
 

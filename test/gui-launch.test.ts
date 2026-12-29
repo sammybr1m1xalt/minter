@@ -13,6 +13,8 @@ import {
   findElectron,
   majorOf,
   planWindowLaunch,
+  diagnoseElectron,
+  electronProbeLines,
   electronPackageWithoutBinary,
   windowEntry,
   type LaunchInputs,
@@ -248,5 +250,62 @@ describe("electronPackageWithoutBinary", () => {
 
   it("says nothing when there is no package at all", () => {
     expect(electronPackageWithoutBinary({ packageDirs: ["/nonexistent/electron"], pathDirs: [] })).toBeNull();
+  });
+});
+
+describe("diagnoseElectron — the evidence behind the claim", () => {
+  const tmp = (files: Record<string, string>) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "electron-diag-"));
+    for (const [rel, body] of Object.entries(files)) {
+      const f = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, body);
+    }
+    return dir;
+  };
+
+  it("says what each directory held, not just that nothing was found", () => {
+    const empty = tmp({});
+    const withPkg = tmp({ "package.json": JSON.stringify({ name: "electron", version: "41.7.1" }), "path.txt": "electron" });
+    try {
+      const diag = diagnoseElectron({ packageDirs: [empty, withPkg], pathDirs: [] });
+      expect(diag.found).toBeNull();
+      expect(diag.candidates).toEqual([
+        { dir: empty, packageJson: false, pathTxt: null, binary: null },
+        { dir: withPkg, packageJson: true, pathTxt: "electron", binary: null },
+      ]);
+      const lines = electronProbeLines(diag).join("\n");
+      // The two facts that tell "not installed" from "installed but held".
+      expect(lines).toMatch(/package ✓/);
+      expect(lines).toMatch(/program ✗/);
+      expect(lines).toMatch(/path\.txt "electron"/);
+    } finally {
+      fs.rmSync(empty, { recursive: true, force: true });
+      fs.rmSync(withPkg, { recursive: true, force: true });
+    }
+  });
+
+  it("reports the program when there is one, with where it came from", () => {
+    const dir = tmp({
+      "package.json": JSON.stringify({ name: "electron", version: "41.7.1" }),
+      "path.txt": "electron",
+      "dist/electron": "",
+    });
+    try {
+      const diag = diagnoseElectron({ packageDirs: [dir], pathDirs: [] });
+      expect(diag.found?.binary).toBe(path.join(dir, "dist", "electron"));
+      expect(electronProbeLines(diag)[0]).toContain(path.join(dir, "dist", "electron"));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("is what the fallback asks for when Electron is the reason", () => {
+    const plan = planWindowLaunch({ ...base, binary: null });
+    expect(plan.kind).toBe("menu");
+    if (plan.kind === "menu") expect(plan.electronProbe).toBe(true);
+    // …and not when the reason is something else entirely.
+    const display = planWindowLaunch({ ...base, display: undefined });
+    if (display.kind === "menu") expect(display.electronProbe).toBeUndefined();
   });
 });

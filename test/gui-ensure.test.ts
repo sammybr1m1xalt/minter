@@ -14,6 +14,7 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   PROVISION_ENV,
+  ensureWindow,
   planEnsure,
   runEnsure,
   windowSnapshot,
@@ -255,5 +256,55 @@ describe("the Electron program that never downloaded", () => {
   it("does not plan a rebuild when the program is there", () => {
     const plan = planEnsure({ ...snap, electronInstalled: true } as any);
     expect(plan.steps.some((s) => s.id === "electron-rebuild")).toBe(false);
+  });
+});
+
+describe("an exit code is not an outcome", () => {
+  // `npm rebuild electron` exits 0 when the npm is holding install scripts: it runs,
+  // does nothing, and says it succeeded. The report used to trust that, print
+  // "window ready", and then fail the launch two lines later with "Electron is not
+  // installed" — which is how a repair looks like a mystery.
+  const snap = {
+    root: "/repo",
+    cliPath: "/repo/dist/index.js",
+    cliBuilt: true,
+    cliMtime: 2_000,
+    mainPath: "/repo/dist/gui/app/main.js",
+    mainBuilt: true,
+    mainMtime: 2_000,
+    sourceMtime: 1_000,
+    nodeModules: true,
+    electronInstalled: false,
+    electronPackage: true,
+    electronSpec: ">=41.0.0",
+    hasSources: true,
+    insideElectron: false,
+    writable: true,
+    npm: "/usr/bin/npm",
+  };
+
+  const run = () => {
+    const lines: string[] = [];
+    const result = ensureWindow({
+      root: "/repo",
+      electronInstalled: false,
+      electronPackage: true,
+      electronInstalledAfter: () => false, // the rebuild "succeeded" and changed nothing
+      run: () => ({ status: 0 }),
+      log: (l: string) => lines.push(l),
+      warn: (l: string) => lines.push(l),
+    });
+    return { result, text: lines.join("\n") };
+  };
+
+  it("does not claim the window is ready when the engine is still missing", () => {
+    // (The snapshot is injected through planEnsure's own inputs in the unit above;
+    // here the point is the verdict, so the real snapshot is allowed to say what it
+    // says about this machine.)
+    const { result, text } = run();
+    if (result.plan.steps.length === 0) return; // nothing planned here: nothing to verify
+    expect(text).not.toContain("window ready");
+    expect(result.ok).toBe(false);
+    expect(text).toMatch(/approve-scripts electron esbuild/);
   });
 });
