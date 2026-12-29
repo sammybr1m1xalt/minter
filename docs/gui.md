@@ -659,3 +659,38 @@ profile under `~/.minter-window`, no tabs, no address bar — and as a tab other
 
 The full field, including every other package that creates a window from JavaScript or
 TypeScript, is in [the audit](gui-without-electron.md#5-the-whole-field-and-the-filter-that-matters).
+
+## Without Electron, as a real GTK window
+
+`npm run gui:gtk` opens the same interface in a **GTK 4 window rendered by WebKit 2**,
+with the driver running in the same process: no Chromium, no HTTP server, no token, no
+port. `node-gtk` is the binding, and it is deliberately **not a dependency of this
+package** — a native module that needs GTK headers must never be able to stop `npm ci`,
+which is exactly what Electron's postinstall did here.
+
+```bash
+npm install node-gtk                 # prebuilt for Node 22/24/26
+sudo apt install gtk4 gir1.2-webkit-6.0      # Debian/Ubuntu
+sudo dnf install gtk4 webkitgtk6.0           # Fedora
+sudo pacman -S gtk4 webkitgtk-6.0            # Arch
+brew install gtk4 webkitgtk                  # macOS
+npm run gui:gtk
+```
+
+The transport is WebKit's own: the page calls
+`window.webkit.messageHandlers.minter.postMessage(JSON)`, the signal
+`script-message-received::minter` answers, and the reply comes back as
+`evaluateJavascript("__minterReply(…)")`. The channel table is shared with the Electron
+window and the browser server (`src/gui/app/channels.ts`) so the three cannot drift.
+
+Two things to know before choosing it:
+
+- **The engine is WebKit, not Chromium.** The renderer stays as it is — no `:has`, no
+  `backdrop-filter`, one `container-type` query, all supported — but it is a different
+  renderer and its bugs are its own.
+- **node-gtk has an open report of `GApplication` busy-spinning at 100% CPU on Node 26.**
+  Check `top` on the first run; if it spins, Node 22/24 LTS is the safe pair.
+
+If the window cannot open, the command says which stage stopped it (`install`, `load`,
+`gtk4`, `webkit`, `webkit-version`, `application`, `loop`) and how to fix that stage —
+the same discipline as the Electron path, applied before anyone has to guess.

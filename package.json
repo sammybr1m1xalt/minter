@@ -23,6 +23,7 @@
     "gui:shot": "npm run build:app && electron scripts/screenshot.cjs",
     "build:app": "node scripts/preflight-electron.cjs && tsc -p tsconfig.gui.json && node scripts/copy-renderer.cjs",
     "gui:web": "npm run build && node scripts/copy-renderer.cjs && node scripts/gui-web.cjs",
+    "gui:gtk": "npm run build && node scripts/copy-renderer.cjs && node scripts/gui-gtk.cjs",
     "icons": "node scripts/make-icons.cjs",
     "typecheck:app": "node scripts/preflight-electron.cjs --soft && tsc -p tsconfig.gui.json --noEmit",
     "package:linux": "MINTER_PACKAGE_PLATFORM=linux npm run package:current",

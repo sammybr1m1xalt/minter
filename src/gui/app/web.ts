@@ -22,6 +22,7 @@ import * as http from "node:http";
 import * as path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { GuiDriver } from "./driver";
+import { handleChannel } from "./channels";
 import { RENDERER_DIR } from "./paths";
 
 const TYPES: Record<string, string> = {
@@ -34,6 +35,10 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
 };
+
+// The channel table is not a per-transport thing: preload, HTTP and GTK must answer
+// identically or the difference surfaces as an app bug. It lives in channels.ts.
+export { handleChannel };
 
 export interface WebGuiOptions {
   rendererDir?: string;
@@ -124,43 +129,6 @@ function sameToken(given: string | undefined, token: string): boolean {
   const a = Buffer.from(given);
   const b = Buffer.from(token);
   return a.length === b.length && timingSafeEqual(a, b);
-}
-
-/**
- * The reply for one channel, produced by the same driver the window uses.
- *
- * This mirrors `registerIpc` in main.ts line for line — including which failures
- * are values (`{ ok: false, error }`) rather than exceptions, because the renderer
- * renders those two differently.
- */
-export function handleChannel(d: GuiDriver, channel: string, args: unknown[]): unknown {
-  switch (channel) {
-    case "actions:list":
-      return d.listActions();
-    case "actions:preview":
-      return { ok: true, ...d.preview(String(args[0]), (args[1] ?? {}) as Record<string, unknown>) };
-    case "wallet:unlock":
-      return d.unlock(String(args[0] ?? ""));
-    case "wallet:forget":
-      d.forget();
-      return { held: false };
-    case "wallet:state":
-      return d.walletState();
-    case "run:start": {
-      const { job, warnings } = d.start(String(args[0]), (args[1] ?? {}) as Record<string, unknown>);
-      return { ok: true, jobId: job.id, argv: job.argv, warnings };
-    }
-    case "run:stop":
-      return d.stop(String(args[0]));
-    case "jobs:list":
-      return d.listJobs();
-    case "jobs:replay": {
-      const job = d.job(String(args[0]));
-      return job ? { lines: job.lines, exitCode: job.exitCode } : null;
-    }
-    default:
-      throw new Error(`unknown channel: ${channel}`);
-  }
 }
 
 export async function startWebGui(opts: WebGuiOptions = {}): Promise<WebGui> {
