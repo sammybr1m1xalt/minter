@@ -265,8 +265,18 @@ export function updateVerdict(snap: RepoSnapshot): Verdict {
   return { kind: "current" };
 }
 
-/** May this checkout be moved at all? Checked before anything is written. */
-export function canPull(snap: RepoSnapshot): Refusal | null {
+/**
+ * May this checkout be moved at all? Checked before anything is written.
+ *
+ * `incoming` is the list of files the pull would change. It matters because
+ * "uncommitted changes" and "the pull would overwrite them" are different questions,
+ * and only the second one is a reason to stop: git itself refuses a fast-forward per
+ * file, not per tree. Without this, a modified `package.json` blocked an update whose
+ * commits touched `src/` only — the checkout stayed old, and the fix a pull would
+ * have delivered stayed unbuilt. Pass `undefined` when the incoming list is unknown;
+ * then the whole tree is treated as at risk, which is the safe direction.
+ */
+export function canPull(snap: RepoSnapshot, incoming?: string[]): Refusal | null {
   if (!snap.writable) {
     return {
       code: 2,
@@ -274,16 +284,27 @@ export function canPull(snap: RepoSnapshot): Refusal | null {
       hint: `run it as a user who can write to ${snap.root}, or update the copy you can write to`,
     };
   }
-  if (snap.dirty.length > 0) {
-    const listed = snap.dirty.slice(0, 5).join(", ");
-    const more = snap.dirty.length > 5 ? `, +${snap.dirty.length - 5} more` : "";
+  const inTheWay =
+    incoming === undefined
+      ? snap.dirty
+      : snap.dirty.filter((f) => incoming.some((i) => i === f || i.startsWith(`${f.replace(/\/$/, "")}/`) || f.startsWith(`${i.replace(/\/$/, "")}/`)));
+  if (inTheWay.length > 0) {
+    const listed = inTheWay.slice(0, 5).join(", ");
+    const more = inTheWay.length > 5 ? `, +${inTheWay.length - 5} more` : "";
     return {
       code: 2,
-      why: `Uncommitted changes to tracked files: ${listed}${more}.`,
+      why: `Uncommitted changes to files this update would overwrite: ${listed}${more}.`,
       hint: "commit or stash them first — an update does not move your work out of the way",
     };
   }
   return null;
+}
+
+/** Dirty files the pull leaves alone — the honest note to print before pulling. */
+export function carriedChanges(snap: RepoSnapshot, incoming: string[]): string[] {
+  return snap.dirty.filter(
+    (f) => !incoming.some((i) => i === f || i.startsWith(`${f.replace(/\/$/, "")}/`) || f.startsWith(`${i.replace(/\/$/, "")}/`))
+  );
 }
 
 /** Which parts of the build a file list touches, for the report and the steps. */
@@ -440,8 +461,9 @@ const HELP = `Usage: minter --update [--check]
 
   --check   report only: say whether the checkout is behind, and change nothing
 
-What it will not do: merge, rebase, stash, or pull over uncommitted changes to
-tracked files. Those are decisions, and it names the files instead of deciding.
+What it will not do: merge, rebase, stash, or pull over a file you have modified.
+It refuses per file — the same rule git applies — and names the files it would have
+overwritten. Changes to files the update does not touch are kept, and it says so.
 
 Exit codes: 0 already current or updated · 1 the pull or the build failed
             2 refused — nothing was changed
@@ -535,13 +557,31 @@ export async function runUpdateCli(
     return 2;
   }
 
-  const pullBlocker = canPull(snap);
+  // What the pull is about to change, read before it happens — afterwards the diff
+  // against HEAD is empty by definition. Needed *here* so the refusal can be about
+  // the files that are actually at risk.
+  const incoming = exec([snap.git!, "diff", "--name-only", "HEAD", "@{u}"], root)
+    .stdout.split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const pullBlocker = canPull(snap, incoming);
   if (pullBlocker) {
     console.error(chalk.red(`\n❌ ${pullBlocker.why}`));
     if (pullBlocker.hint) console.error(chalk.gray(`   → ${pullBlocker.hint}`));
     // The same closing line every refusal in this tool ends with: what did not happen.
     console.error(chalk.gray("   Nothing was pulled and nothing was rebuilt.\n"));
     return pullBlocker.code;
+  }
+
+  const carried = carriedChanges(snap, incoming);
+  if (carried.length > 0) {
+    // Say it, so nobody wonders why those edits are still there afterwards.
+    console.log(
+      chalk.gray(
+        `\n  keeping your changes to ${carried.slice(0, 5).join(", ")}${carried.length > 5 ? `, +${carried.length - 5} more` : ""} — this update does not touch them`
+      )
+    );
   }
 
   const commits = verdict.commits;
@@ -558,12 +598,7 @@ export async function runUpdateCli(
     return 0;
   }
 
-  // What the pull is about to change, read before it happens — afterwards the
-  // diff against HEAD is empty by definition.
-  const changed = exec([snap.git!, "diff", "--name-only", "HEAD", "@{u}"], root)
-    .stdout.split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const changed = incoming;
 
   // `--ff-only`, always: a pull that would need a merge is refused, not merged.
   const pullWith = deps.pull ?? inheritExec;

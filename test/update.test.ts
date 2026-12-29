@@ -369,15 +369,39 @@ describe("runUpdateCli", () => {
     }
   });
 
-  it("refuses a dirty tree before pulling, and names the files", async () => {
+  it("refuses when the pull would overwrite a modified file, and names it", async () => {
+    // Both facts together: the file is modified *and* the incoming commits touch it.
     const { code, out } = await run(
       [],
-      pullable({ "status --porcelain --untracked-files=no": { stdout: " M src/index.ts\n" } })
+      pullable({
+        "status --porcelain --untracked-files=no": { stdout: " M src/index.ts\n" },
+        "diff --name-only HEAD @{u}": { stdout: "src/index.ts\n" },
+      })
     );
     expect(code).toBe(2);
-    expect(out).toMatch(/Uncommitted changes/);
+    expect(out).toMatch(/would overwrite/);
     expect(out).toContain("src/index.ts");
     expect(out).toMatch(/Nothing was pulled/i);
+  });
+
+  it("proceeds when the modified file is one the pull does not touch — git's own rule", async () => {
+    // Reported: `minter --update` refused over a modified package.json for a pull
+    // whose commits touched only src/ — while `git pull` itself fast-forwarded
+    // happily, because git refuses per file, not per tree. The stricter check kept
+    // the checkout old and the fix unbuilt, and called itself safety.
+    const { code, out } = await run(
+      [],
+      pullable({
+        "status --porcelain --untracked-files=no": { stdout: " M package.json\n" },
+        "diff --name-only HEAD @{u}": { stdout: "src/gui/ensure.ts\n" },
+      }),
+      // Nothing is built here: this test is about the gate, not the compiler.
+      { pull: () => ({ status: 0 }), ensure: () => [] }
+    );
+    expect(code).toBe(0);
+    // It says what it is leaving alone, so the file is not a mystery afterwards.
+    expect(out).toMatch(/keeping your changes to package\.json/);
+    expect(out).toMatch(/does not touch them/);
   });
 
   it("refuses a divergence rather than merging it", async () => {
