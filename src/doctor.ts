@@ -24,7 +24,7 @@ import fs from "fs";
 import { execFileSync } from "node:child_process";
 import path from "path";
 import { CHAINS, type ChainProfile } from "./chains";
-import { resolveRpcsForChain, isBenignProbeError, isTransportProbeError } from "./rpc-resolver";
+import { resolveRpcsForChain, isBenignProbeError, isTransportProbeError, privateRpcsFromEnv, rpcEnvOrigin } from "./rpc-resolver";
 import { loadKeyPool, isKeyStale, keyLabel, probeKey } from "./opensea-key";
 import { inspectStoredSessions } from "./opensea-session";
 import { sessionDir, siweSessionsFile, legacySessionFile } from "./session-store";
@@ -559,6 +559,18 @@ async function rpcSections(): Promise<Section[]> {
   // concurrency. Firing all of them at once saturates the host's network and
   // produces "unreachable" verdicts for endpoints that are merely slow — a
   // false alarm that teaches the user to ignore the report.
+  // Which endpoints came from `.env` — and from which variable — so a wrong-chain line
+  // can point at the line that caused it. A generic RPC_URL applies to every chain, which
+  // is exactly how one Soneium URL turns up under Longyu.
+  const fromEnv = new Map<string, Set<string>>();
+  const origin = new Map<string, string>();
+  for (const chain of CHAINS) {
+    const urls = privateRpcsFromEnv(chain.key);
+    fromEnv.set(chain.key, new Set(urls));
+    const where = rpcEnvOrigin(chain.key);
+    if (where) origin.set(chain.key, where);
+  }
+
   const jobs: { chain: ChainProfile; url: string }[] = [];
   for (const chain of CHAINS) {
     for (const url of resolveRpcsForChain(chain.key).urls) {
@@ -587,7 +599,14 @@ async function rpcSections(): Promise<Section[]> {
       const c = classifyProbe(probe, chain.chainId);
       if (c.usable) usable++;
       if (c.blast) blast++;
-      checks.push({ level: c.level, label: hostOf(probe.url), detail: c.detail });
+      // Name the variable only where it explains something: a failed or degraded
+      // endpoint that came from .env is an edit away from fixed; one that came from the
+      // chain's public list is not.
+      const envNote =
+        c.level !== "ok" && fromEnv.get(chain.key)?.has(probe.url) && origin.get(chain.key)
+          ? ` · from ${origin.get(chain.key)}${origin.get(chain.key)?.startsWith("RPC_URL_") ? "" : " (applies to every chain)"}`
+          : "";
+      checks.push({ level: c.level, label: hostOf(probe.url), detail: c.detail + envNote });
     }
     checks.push({
       level: blast > 0 ? "ok" : "fail",

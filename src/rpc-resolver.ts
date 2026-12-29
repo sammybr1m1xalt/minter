@@ -61,6 +61,27 @@ export function privateRpcsFromEnv(chainKey: string): string[] {
   return generic;
 }
 
+/**
+ * Which line of `.env` supplied this chain's private endpoints, if any.
+ *
+ * The generic `RPC_URL` / `EXTRA_RPC_URLS` deliberately apply to *whichever chain is
+ * being used*, so one Soneium endpoint in `RPC_URL` shows up under every chain in the
+ * report — and a doctor line reading "wrong chain — got 1868, expected 668800" then
+ * describes a copy-paste slip without naming the variable that made it. This is that
+ * name, so the fix is a line in a file rather than a hunt.
+ */
+export function rpcEnvOrigin(chainKey: string): string | null {
+  const profile = resolveChain(chainKey);
+  if (!profile) return null;
+  if (splitList(process.env[`RPC_URL_${chainKey.toUpperCase()}`]).length > 0) {
+    return `RPC_URL_${chainKey.toUpperCase()}`;
+  }
+  const named = [process.env.RPC_URL?.trim() ? "RPC_URL" : "", process.env.EXTRA_RPC_URLS?.trim() ? "EXTRA_RPC_URLS" : ""].filter(
+    Boolean
+  );
+  return named.length > 0 ? named.join(" + ") : null;
+}
+
 // `manual` (entered in the wizard) wins over anything in .env. Public endpoints
 // always trail as fallbacks so there is something to blast at either way.
 export function resolveRpcsForChain(chainKey: string, manual: string[] = []): ResolvedRpcs {
