@@ -92,11 +92,64 @@ export function buildStamp(opts: { version?: string; commit?: string; root?: str
   return commit && commit !== "unknown" ? `v${version}+${commit}` : `v${version}+no-commit`;
 }
 
-/** One line: `minter v1.7.7 · /path/to/dist/index.js`. */
-export function buildLine(opts: { version?: string; cliPath?: string } = {}): string {
-  const version = opts.version ?? buildVersion();
+/**
+ * `minter --version`: which build this is, and which page its window will render.
+ *
+ * The version alone is the one number that does not move when you pull — it only
+ * changes at a release — so "did the update land?" had no answer from the place a
+ * person is most likely to ask it. The commit is the answer, and the page line is the
+ * second half of it: a checkout can be current with a `dist/` page from last week, and
+ * that is the state that produced a window looking unchanged after three rebuilds.
+ */
+export function buildLine(opts: { version?: string; commit?: string; root?: string; cliPath?: string; page?: string } = {}): string {
+  const stamp = buildStamp(opts);
   const cliPath = opts.cliPath ?? buildPath();
-  return `minter v${version} · ${cliPath}`;
+  const page = opts.page ?? windowPage(opts.root);
+  return `minter ${stamp} · ${cliPath}${page ? `\nwindow page ${page}` : ""}`;
+}
+
+/**
+ * The page the window would load, and its age. `renderer` first, matching the order
+ * `pickRenderer` uses: the copy in dist/ wins, the sources are the fallback.
+ */
+export function windowPage(root: string = buildRoot()): string {
+  const dist = path.join(root, "dist", "gui", "app", "renderer", "index.html");
+  const src = path.join(root, "src", "gui", "app", "renderer", "index.html");
+  for (const [label, file] of [["dist", dist], ["src", src]] as const) {
+    try {
+      const st = fs.statSync(file);
+      const when = new Date(st.mtimeMs).toISOString().replace("T", " ").slice(0, 16);
+      const behind = label === "dist" ? pageBehind(root) : "";
+      return `${path.relative(root, file)} · ${when}${behind}`;
+    } catch (e) {
+      /* try the next */
+    }
+  }
+  return "";
+}
+
+/** How many renderer files in dist/ are older than their source, named. */
+function pageBehind(root: string): string {
+  const srcDir = path.join(root, "src", "gui", "app", "renderer");
+  const distDir = path.join(root, "dist", "gui", "app", "renderer");
+  const read = (dir: string) => {
+    try {
+      return fs.readdirSync(dir).filter((n) => !n.startsWith("."));
+    } catch (e) {
+      return [];
+    }
+  };
+  const names = read(srcDir);
+  if (names.length === 0) return "";
+  const mtime = (p: string) => {
+    try {
+      return fs.statSync(p).mtimeMs;
+    } catch (e) {
+      return 0;
+    }
+  };
+  const behind = names.filter((n) => mtime(path.join(distDir, n)) < mtime(path.join(srcDir, n)) - 1000 || !mtime(path.join(distDir, n)));
+  return behind.length ? ` (stale: ${behind.slice(0, 3).join(", ")}${behind.length > 3 ? ` and ${behind.length - 3} more` : ""})` : "";
 }
 
 /** Compare dotted versions; true when `a` is older than `b`. */

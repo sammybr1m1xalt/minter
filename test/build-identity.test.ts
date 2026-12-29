@@ -9,11 +9,14 @@
 // option names the build it came from and, when the flag exists in a newer
 // release, says which one — so the next step is visible instead of inferred.
 
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ARRIVED_IN,
   buildLine,
+  windowPage,
   buildPath,
   buildRoot,
   buildVersion,
@@ -44,8 +47,13 @@ describe("build identity", () => {
     expect(buildPath(["node"])).toBe(path.join(buildRoot(), "dist", "index.js"));
   });
 
-  it("is one line: version and path", () => {
-    expect(buildLine({ version: "1.7.8", cliPath: "/x/dist/index.js" })).toBe("minter v1.7.8 · /x/dist/index.js");
+  it("is one line: the stamp and the path", () => {
+    // The version alone does not move when you pull, which is the whole reason this
+    // line carries the commit: it is the only part of `--version` that answers "did my
+    // update land?".
+    expect(buildLine({ version: "1.7.8", commit: "abc1234", cliPath: "/x/dist/index.js", page: "" })).toBe(
+      "minter v1.7.8+abc1234 · /x/dist/index.js"
+    );
   });
 });
 
@@ -137,5 +145,45 @@ describe("the commit a build came from", () => {
   it("stamps version and commit together", () => {
     expect(buildStamp({ version: "1.7.14", commit: "3bd415a" })).toBe("v1.7.14+3bd415a");
     expect(buildStamp({ version: "1.7.14", commit: "unknown" })).toBe("v1.7.14+no-commit");
+  });
+});
+
+// The page is the second half of "which build am I looking at": a checkout can be
+// current while the copy of the page in dist/ is not, and that state has produced a
+// window that looked unchanged after a rebuild more than once.
+describe("the page line", () => {
+  it("names the copy in dist/ and says nothing about staleness when it is current", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "minter-page-"));
+    const put = (rel: string, secondsAgo: number) => {
+      const f = path.join(root, rel);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, "x");
+      const t = new Date(Date.now() - secondsAgo * 1000);
+      fs.utimesSync(f, t, t);
+    };
+    put("src/gui/app/renderer/index.html", 10);
+    put("src/gui/app/renderer/app.css", 10);
+    put("dist/gui/app/renderer/index.html", 5);
+    put("dist/gui/app/renderer/app.css", 5);
+    expect(windowPage(root)).toMatch(/^dist\/gui\/app\/renderer\/index\.html · /);
+    expect(windowPage(root)).not.toMatch(/stale/);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("names the files in dist/ that are behind their sources", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "minter-page-"));
+    const put = (rel: string, secondsAgo: number) => {
+      const f = path.join(root, rel);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, "x");
+      const t = new Date(Date.now() - secondsAgo * 1000);
+      fs.utimesSync(f, t, t);
+    };
+    put("src/gui/app/renderer/index.html", 10);
+    put("src/gui/app/renderer/app.css", 10);
+    put("dist/gui/app/renderer/index.html", 5);
+    put("dist/gui/app/renderer/app.css", 900);
+    expect(windowPage(root)).toMatch(/stale: app\.css/);
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });
