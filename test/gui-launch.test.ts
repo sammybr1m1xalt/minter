@@ -49,6 +49,7 @@ describe("planWindowLaunch", () => {
       expect(plan.reason).toMatch(/never ran/i);
       expect(plan.reason).toMatch(/install scripts/i);
       expect(plan.hint).toMatch(/approve-scripts/);
+      expect(plan.hint).toContain("--no-allow-scripts-pin");
       expect(plan.hint).toMatch(/npm rebuild electron/);
       // Not the loop it used to print.
       expect(plan.hint).not.toBe("npm run setup:window");

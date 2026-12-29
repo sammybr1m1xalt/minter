@@ -231,10 +231,20 @@ function classifyProbe(
  * whichever package was being installed at the time. Measured here, before anything is
  * installed, because "npm install X failed" is a misleading place to learn this.
  */
-export function manifestDrift(dirty: string[]): Check {
+export function manifestDrift(dirty: string[], opts: { allowScriptsOnly?: boolean } = {}): Check {
   const manifests = dirty.filter((f) => f === "package.json" || f === "package-lock.json");
   if (manifests.length === 0) {
     return { level: "ok", label: "manifest", detail: "package.json and the lockfile match git HEAD" };
+  }
+  if (opts.allowScriptsOnly && manifests.length === 1 && manifests[0] === "package.json") {
+    // `npm approve-scripts` writes its approvals here, and it is the fix this tool
+    // recommends for a held install script. Warning about it would make the remedy and
+    // the diagnosis fight each other.
+    return {
+      level: "info",
+      label: "manifest — package.json differs only by allowScripts",
+      detail: "install-script approvals recorded locally; the dependency graph is unchanged",
+    };
   }
   const which = manifests.join(" and ");
   return {
@@ -246,6 +256,20 @@ export function manifestDrift(dirty: string[]): Check {
   };
 }
 
+/** Do two manifests differ only by the install-script approvals npm writes for us? */
+export function sameExceptAllowScripts(current: unknown, committed: unknown): boolean {
+  if (typeof current !== "object" || typeof committed !== "object" || !current || !committed) return false;
+  const strip = (o: any) => {
+    const { allowScripts, ...rest } = o;
+    return JSON.stringify(rest);
+  };
+  try {
+    return strip(committed) === strip(current);
+  } catch (e) {
+    return false;
+  }
+}
+
 function checkoutSection(repoRoot: string): Section {
   const checks: Check[] = [];
   try {
@@ -253,13 +277,83 @@ function checkoutSection(repoRoot: string): Section {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-    checks.push(manifestDrift(out.split("\n").map((l: string) => l.trim()).filter(Boolean)));
+    const dirty = out.split("\n").map((l: string) => l.trim()).filter(Boolean);
+    let allowScriptsOnly = false;
+    if (dirty.length === 1 && dirty[0] === "package.json") {
+      try {
+        const committed = JSON.parse(
+          execFileSync("git", ["-C", repoRoot, "show", "HEAD:package.json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+        );
+        const current = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+        allowScriptsOnly = sameExceptAllowScripts(current, committed);
+      } catch (e) {
+        allowScriptsOnly = false;
+      }
+    }
+    checks.push(manifestDrift(dirty, { allowScriptsOnly }));
   } catch (e) {
     // Not a checkout, or git is not installed: say so and move on. A doctor section
     // that fails on a missing optional tool is worse than one that is quiet.
     checks.push({ level: "info", label: "manifest", detail: "not a git checkout here — drift is not checked" });
   }
   return { title: "Checkout", checks };
+}
+
+/**
+ * Why an install script did not run — the three mechanisms, cheapest first.
+ *
+ * The window's engine arrives as a postinstall download. Every "Electron is not
+ * installed" report in this project's history has been one of: npm told never to run
+ * scripts (`ignore-scripts`), npm blocking dependency scripts until they are approved
+ * (the `allowScripts` policy in npm >= 11.16), or the download itself failing. They are
+ * indistinguishable from the outside and identical from the inside — `path.txt` absent —
+ * so the doctor names which one is in force rather than guessing.
+ */
+function installPolicySection(): Section {
+  const checks: Check[] = [];
+  let ignoreScripts = "";
+  let npmVersion = "";
+  try {
+    ignoreScripts = String(
+      execFileSync("npm", ["config", "get", "ignore-scripts"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    ).trim();
+  } catch (e) {
+    ignoreScripts = "";
+  }
+  try {
+    npmVersion = String(
+      execFileSync("npm", ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    ).trim();
+  } catch (e) {
+    npmVersion = "";
+  }
+
+  if (ignoreScripts === "true") {
+    checks.push({
+      level: "warn",
+      label: "install scripts are switched off for this npm",
+      detail:
+        "no dependency postinstall can run, so Electron's program can never download. npm config set ignore-scripts false --location=user",
+    });
+  } else if (ignoreScripts) {
+    checks.push({ level: "ok", label: "install scripts", detail: `not globally disabled (ignore-scripts=${ignoreScripts})` });
+  } else {
+    checks.push({ level: "info", label: "install scripts", detail: "npm not found — cannot say whether scripts run" });
+  }
+
+  if (!npmVersion) return { title: "Install policy", checks };
+  // Dependency scripts are blocked until approved from npm 11.16, and only there does
+  // `approve-scripts` exist. Below that the same symptom has a different fix.
+  const [maj = 0, min = 0] = npmVersion.split(".").map((n) => Number(n.replace(/\D.*$/, "")) || 0);
+  const blocking = maj > 11 || (maj === 11 && min >= 16);
+  checks.push({
+    level: "info",
+    label: `npm ${npmVersion}`,
+    detail: blocking
+      ? "dependency install scripts run only when listed in package.json allowScripts — `npm install-scripts ls` shows what is waiting"
+      : "approve-scripts needs npm >= 11.16; on this version use `npm install --allow-scripts=electron` or `npm config set allow-scripts=electron --location=user`",
+  });
+  return { title: "Install policy", checks };
 }
 
 function configSection(repoRoot: string): Section {
@@ -576,6 +670,7 @@ export async function runDoctor(): Promise<number> {
   // endpoint. Both are awaited before printing so the report is ordered.
   const sections: Section[] = [
     checkoutSection(repoRoot),
+    installPolicySection(),
     configSection(repoRoot),
     walletSection(),
     await keyPoolSection(),

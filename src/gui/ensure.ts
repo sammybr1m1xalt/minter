@@ -24,7 +24,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { electronPackageWithoutBinary, findElectron } from "./launch";
+import { electronPackageWithoutBinary, findElectron, HELD_SCRIPTS_HINT } from "./launch";
 
 /** Set to `1` to leave installation and building to whoever manages the machine. */
 export const PROVISION_ENV = "MINTER_GUI_NO_PROVISION";
@@ -324,7 +324,7 @@ export function planEnsure(
       why: "Electron's program is missing — the package is installed but the download its installer does never ran",
       command: [snap.npm, "rebuild", "electron"],
       label: "downloading Electron's program (npm rebuild electron)",
-      hint: "npm approve-scripts electron esbuild   (this npm holds install scripts; approve, then re-run)",
+      hint: HELD_SCRIPTS_HINT,
     });
   }
   if (cliStale) {
@@ -440,7 +440,7 @@ export function ensureWindow(opts: {
   // where it happened.
   if (result.ok && plannedEngineWork(plan) && !(opts.electronInstalledAfter ?? (() => Boolean(findElectron()))())) {
     warn(`\n  ❌ the window's engine is still missing after ${plan.steps.map((s) => s.id).join(", ")}`);
-    warn("  → npm approve-scripts electron esbuild   (this npm holds install scripts; approve, then re-run)");
+    warn(`  → ${HELD_SCRIPTS_HINT}`);
     warn("  → npm rebuild electron                    (downloads the ~100 MB program)");
     warn("  the window will fall back to the shell menu until that succeeds\n");
     return { ok: false, plan, error: "Electron is still not installed after the repair step" };

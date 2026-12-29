@@ -161,6 +161,21 @@ const hint = (what) => log(`      ${c.dim(what)}`);
 
 const pkg = readJson(path.join(ROOT, "package.json")) || {};
 const { DIST_ARTIFACTS, distBuilt } = require("./lib/dist-artifacts.cjs");
+/**
+ * One wording for the held-install-script state, shared with the CLI: three causes,
+ * three commands.
+ *
+ * Read from dist/ rather than duplicated, because a second copy of advice drifts. When
+ * dist/ has not been built yet the fallback is deliberately the *narrower* sentence — a
+ * true instruction and nothing more — rather than a stale paraphrase of the full one.
+ */
+function heldScriptsHint() {
+  try {
+    return require(path.join(__dirname, "..", "dist", "gui", "launch.js")).HELD_SCRIPTS_HINT;
+  } catch (e) {
+    return "npm rebuild electron --foreground-scripts   (shows why the download did not happen)";
+  }
+}
 
 const FLAGS = new Set(process.argv.slice(2).filter((a) => a.startsWith("--")));
 const WANT_WINDOW = FLAGS.has("--window") || FLAGS.has("--app");
@@ -311,7 +326,7 @@ function stepElectron() {
       // setup:window" would land the operator in exactly this message again.
       bad("Electron's package is installed, but its program never downloaded");
       hint("this npm holds install scripts until approved:");
-      hint("  npm approve-scripts electron esbuild   # or: npm approve-scripts --allow-scripts-pending");
+      hint("  " + heldScriptsHint());
       hint("  npm rebuild electron                   # runs node install.js, ~100 MB");
       problems.push("Electron binary (install scripts held by npm)");
       return false;

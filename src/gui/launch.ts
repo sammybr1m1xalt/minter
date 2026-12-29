@@ -75,6 +75,24 @@ export type LaunchPlan =
  */
 export const MIN_ELECTRON_MAJOR = 22;
 
+/**
+ * What to print when Electron's package is present and its program is not.
+ *
+ * The state has three causes and they look identical from here — `path.txt` absent,
+ * `dist/` empty — so the line names the command that separates them:
+ *
+ *   npm rebuild electron --foreground-scripts   runs it with output, so a download
+ *                                               failure is shown instead of swallowed
+ *   approve-scripts                             npm >= 11.16 blocks dependency install
+ *                                               scripts until they are listed in
+ *                                               package.json allowScripts; `--no-allow-scripts-pin`
+ *                                               matters because a pinned approval
+ *                                               (electron@41.7.1) re-blocks on every bump
+ *   ignore-scripts                              the classic: one setting, no scripts, ever
+ */
+export const HELD_SCRIPTS_HINT =
+  "npm rebuild electron --foreground-scripts   (shows why)   ·   held by the allowScripts policy: npm approve-scripts --no-allow-scripts-pin electron esbuild   ·   held by ignore-scripts: npm config set ignore-scripts false --location=user";
+
 /** Major version of a semver-ish string, or null. */
 export function majorOf(version: string | null | undefined): number | null {
   const m = /^(\d+)/.exec((version ?? "").trim());
@@ -93,7 +111,7 @@ export function planWindowLaunch(input: LaunchInputs): LaunchPlan {
         kind: "menu",
         reason:
           "Electron's package is installed, but the program it downloads afterwards never ran — this npm holds install scripts until they are approved.",
-        hint: "npm approve-scripts electron esbuild   (then: npm rebuild electron)",
+        hint: HELD_SCRIPTS_HINT,
         electronProbe: true,
       };
     }

@@ -30,6 +30,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import chalk from "chalk";
+import { HELD_SCRIPTS_HINT } from "./gui/launch";
 import { planEnsure, runEnsure, windowSnapshot, type EnsureStep } from "./gui/ensure";
 
 export interface GitResult {
@@ -375,7 +376,7 @@ export function planUpdateSteps(opts: {
         why: "Electron's program is missing — the package is installed but the download its installer does never ran",
         command: [opts.npm, "rebuild", "electron"],
         label: "downloading Electron's program (npm rebuild electron)",
-        hint: "npm approve-scripts electron esbuild   (this npm holds install scripts; approve, then re-run)",
+        hint: HELD_SCRIPTS_HINT,
       });
     }
     const compileCli = areas.cli || !exists(cliPath);
@@ -708,7 +709,7 @@ function finishUpdate(o: {
     const after = o.deps.electron();
     if (!after.programPresent) {
       console.error(chalk.red(`\n❌ the code is current but Electron's program is still missing.`));
-      console.error(chalk.gray(`   → npm approve-scripts electron esbuild   (this npm holds install scripts)`));
+      console.error(chalk.gray(`   → ${HELD_SCRIPTS_HINT}`));
       console.error(chalk.gray(`   → npm rebuild electron\n`));
       return 1;
     }

@@ -244,7 +244,10 @@ describe("the Electron program that never downloaded", () => {
     const step = planEnsure(snap as any).steps.find((s) => s.id === "electron-rebuild")!;
     // The one failure this step has is a held install script, so the remedy travels
     // with the step rather than being left to whoever reads the error.
-    expect(step.hint).toMatch(/approve-scripts electron esbuild/);
+    expect(step.hint).toMatch(/approve-scripts/);
+    // A pinned approval re-blocks on the next bump, which is how this recurs.
+    expect(step.hint).toContain("--no-allow-scripts-pin");
+    expect(step.hint).toContain("ignore-scripts");
   });
 
   it("does not plan a rebuild when the package is not there at all", () => {
@@ -305,6 +308,7 @@ describe("an exit code is not an outcome", () => {
     if (result.plan.steps.length === 0) return; // nothing planned here: nothing to verify
     expect(text).not.toContain("window ready");
     expect(result.ok).toBe(false);
-    expect(text).toMatch(/approve-scripts electron esbuild/);
+    expect(text).toMatch(/approve-scripts/);
+    expect(text).toContain("--no-allow-scripts-pin");
   });
 });

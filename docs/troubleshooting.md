@@ -142,3 +142,42 @@ saving, so it can never change the dependency graph that this project tests agai
 npm install --no-save node-gtk
 npm run gui:gtk
 ```
+
+## `Electron is not installed` — and reinstalling does not help
+
+If `node_modules/electron` has a `package.json` but no `path.txt` and no `dist/`, the
+package is installed and **its postinstall never ran**. Reinstalling repeats exactly that
+— same package, same policy, same skipped script — which is why it changes nothing.
+
+There are three mechanisms, and they are indistinguishable from the outside:
+
+```bash
+npm config get ignore-scripts          # true → no dependency script ever runs
+npm --version                          # >= 11.16 → dependency scripts blocked until allowed
+npm install-scripts ls                 # what is waiting for approval (read-only)
+npm rebuild electron --foreground-scripts   # run it with output: shows a *failed* download
+```
+
+Fix, by cause:
+
+```bash
+# 1. never runs scripts
+npm config set ignore-scripts false --location=user
+
+# 2. npm >= 11.16 holds dependency scripts until they are listed in allowScripts.
+#    --no-allow-scripts-pin matters: a pinned approval (electron@41.7.1) blocks again
+#    the moment the dependency is bumped, which is how this comes back.
+npm approve-scripts --no-allow-scripts-pin electron esbuild
+#    …or keep package.json untouched and set the policy for this user:
+npm config set allow-scripts=electron,esbuild --location=user
+
+# 3. the download itself failed (proxy, no network): the --foreground-scripts run says so
+
+# then, whichever it was, fetch the program:
+npm rebuild electron --foreground-scripts
+ls node_modules/electron/dist/electron     # this file is the proof
+```
+
+`npm approve-scripts` writes `allowScripts` into `package.json`. `minter --doctor` reads
+that as an approval (`info`), not as manifest drift, so the remedy never contradicts the
+diagnosis.

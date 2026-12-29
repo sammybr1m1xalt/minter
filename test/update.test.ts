@@ -242,7 +242,7 @@ describe("planUpdateSteps", () => {
     expect(labels(plan)).toEqual(["electron-rebuild", "build"]);
     expect(plan.steps[0].command).toEqual(["/usr/bin/npm", "rebuild", "electron"]);
     // The failure this step has is a held install script; the remedy goes with it.
-    expect(plan.steps[0].hint).toMatch(/approve-scripts electron esbuild/);
+    expect(plan.steps[0].hint).toMatch(/approve-scripts/);
   });
 
   it("leaves a healthy engine alone, and does not pretend to reinstall a missing package", () => {
