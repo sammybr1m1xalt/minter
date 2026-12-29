@@ -113,18 +113,34 @@ What is lost, and must be said rather than glossed:
 - **Native affordances** (file dialogs, clipboard, notifications) are the browser's, not
   the app's. Nothing in this GUI uses them today.
 
-## 5. Options that are not worth it
+## 5. The whole field, and the filter that matters
 
-| Candidate | Verdict |
-|---|---|
-| **Tauri** | Would genuinely fix the download problem (system WebView, ~10 MB binary). But the shell is rewritten **in Rust**, with its own IPC, its own asset protocol and a Rust toolchain + WebKitGTK headers on every machine. That replaces "approve a postinstall" with "install Rust", and rewrites the one part of the app that already works. |
-| **Neutralino / Wails / webview_* bindings** | Same shape as Tauri with less maturity; Wails is Go. Each keeps a per-platform binary and a native toolchain, and each requires porting `main.ts`. |
-| **NodeGUI / Qt bindings** | Not a DOM at all: 3,800 lines of HTML/CSS would be rewritten as widgets. Out of the question. |
-| **Another Chromium wrapper (NW.js, etc.)** | Same 100 MB postinstall problem, smaller ecosystem. |
+Versions checked 2026-12-23. The filter is not "which is popular" but **how the package
+gets its native bits onto the machine**, because that is exactly what failed here: an
+npm that holds install scripts left `node_modules/electron` without its program.
 
-The decisive fact: **every native shell keeps a binary that must be built or downloaded
-per platform**. Browser mode is the only option with no such artefact — and it needs
-nothing from the parts of the app that are unique to this project.
+| Option | Type | Renders our HTML? | App logic in | How the native part arrives | Linux needs | Verdict for minter |
+|---|---|---|---|---|---|---|
+| **Electron 45** | JS/TS npm package | yes, bundled Chromium | Node | **npm postinstall downloads ~100 MB** | GTK, display | works when the policy allows it — that is the failure |
+| **NW.js** | JS/TS npm package | yes, bundled Chromium | Node | same postinstall, bigger | GTK, display | strictly worse than Electron |
+| **node-gtk 4.1.1** | JS/TS npm package | yes, via WebKitGTK `WebKit2.WebView` | **Node, in-process** | prebuilt binaries for Node 22/24/26 | GTK4 + webkitgtk runtime | **closest fit** — no IPC, no HTTP, no 100 MB; caveat: WebKitGTK is not Chromium, and there is an open Node 26 issue (`GApplication` busy-spins) — the operator's node is 26.4.0 |
+| **webview-nodejs 0.5.0** | JS/TS npm package | yes, system webview | Node, in-process | **compiled at install** (CMake + webkitgtk-dev + gcc) | build toolchain | same policy wall, plus a compiler; one maintainer, ~140 downloads/week |
+| **Neutralino 6.11** | JS/TS npm CLI + C++ core | yes, system webview | **any language**, no Node in core | `neu` downloads a ~2 MB prebuilt binary (not an npm script) | webkit2gtk runtime | escapes the npm policy, but its API is its own (WebSocket), so the bridge is rewritten; the driver would run as a child process |
+| **Electrobun 2.0.8** | TS on Bun | yes, system webview | TypeScript | `hutch` downloads a pinned toolchain (~30–60 MB with Bun) | webkit2gtk | keeps TS, adds Bun and a young ecosystem (stable since Aug 2026) |
+| **Tauri 2.13** | Rust core + JS API | yes, system webview | **Rust** (or Node as a sidecar) | rustup + libwebkit2gtk-dev to build | Rust toolchain | best long-term option; the window and the 9 channels are rewritten in Rust |
+| **Wails 3.1** | Go core + JS | yes, system webview | **Go** | Go toolchain | Go + webkit2gtk | same as Tauri with a smaller ecosystem |
+| **NodeGUI** | JS/TS npm package | **no** — Qt widgets | Node | Qt runtime (~100 MB) | Qt | 3,800 lines of HTML/CSS become widgets: out |
+| **Sciter** | npm `sciter-js` | own HTML engine, ~10 MB | Node bindings | binary lib download | — | non-Chromium engine + commercial licence: out |
+| **Flutter 3.50** | Dart SDK | **no** — its own Skia/Impeller engine; desktop webviews are patchy (`webview_flutter` has no Windows/Linux support; `desktop_webview_window` is Flutter 3.44+ and needs WebKitGTK) | **Dart** | Flutter SDK (~1 GB) + toolchain | full desktop toolchain | total rewrite in a different language: out |
+| **`chrome --app` / PWA install** | nothing installed | yes, the machine's browser | Node (the server built here) | nothing | any Chromium-family browser | **a real window — title bar, icon, taskbar, no tabs, no address bar — for zero dependencies** |
+| **Browser tab** | nothing | yes | Node | nothing | any browser | what `gui:web` already does; the fallback that cannot fail |
+
+The one thing every options list leaves out: **the failure mode is the same for all of
+them.** A package whose native part arrives through an npm install script — Electron,
+NW.js, webview-nodejs, NodeGUI — meets the same policy and fails the same way. Switching
+*among those* fixes nothing; it relocates the problem and adds a compiler to it. The
+options that escape the policy are the ones that either need nothing (browser) or fetch
+through their own tool (Neutralino, Electrobun, Tauri).
 
 ## 6. Recommendation
 

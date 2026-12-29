@@ -654,4 +654,8 @@ preload's by a test — with the differences a browser implies: a tab rather tha
 window, a loopback socket rather than an IPC channel, and a token in the URL because
 the server has to be able to tell its own page from any other local caller.
 
-[Why, and what it costs](gui-without-electron.md).
+When a Chromium-family browser is installed it opens as a **window** — `--app`, own
+profile under `~/.minter-window`, no tabs, no address bar — and as a tab otherwise.
+
+The full field, including every other package that creates a window from JavaScript or
+TypeScript, is in [the audit](gui-without-electron.md#5-the-whole-field-and-the-filter-that-matters).
