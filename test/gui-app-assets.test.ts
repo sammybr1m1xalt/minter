@@ -440,6 +440,11 @@ describe("the readout strip and the table tell the truth about themselves", () =
     const renderer = read("src/gui/app/renderer/app.js");
     const preload = read("src/gui/app/preload.ts");
     const channels = read("src/gui/app/channels.ts");
+    // A cell with no answer says so instead of keeping the shipped literal: an old
+    // preload draws a window where every button works and the only wrong thing is the
+    // version, which is why "nothing changed" was reportable three times in a row.
+    expect(renderer).toMatch(/\+no-bridge/);
+    expect(renderer).toMatch(/dataset\.commit = "no-bridge"/);
     expect(preload).toMatch(/identity: \(\) => ipcRenderer\.invoke\("app:identity"\)/);
     expect(channels).toMatch(/case "app:identity":/);
     expect(renderer).toMatch(/await paintIdentity\(\)/);

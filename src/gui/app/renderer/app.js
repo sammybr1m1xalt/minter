@@ -500,12 +500,28 @@
    * tooltip. A bridge without `identity` (an older build) leaves the cell saying just
    * the installed version rather than nothing.
    */
+  // A cell that cannot answer must say so. The shipped literal `v1.7.14` and a build
+  // that could not read its own commit look identical on screen, which is how "the
+  // window did not change" survived three fixes: the page and the preload it talks to
+  // are separate files, and the old ones still draw a working window — every button
+  // there, every action running, the version cell reading exactly what index.html was
+  // shipped with. So: no bridge, or no commit, is printed, not swallowed.
   async function paintIdentity() {
     const node = $("st-version");
-    if (!node || !api.identity) return;
+    if (!node) return;
+    if (!api || !api.identity) {
+      node.textContent = `${node.textContent}+no-bridge`;
+      node.title = "this page cannot reach the program — the window in dist/ is older than its sources. Run: minter --update";
+      node.dataset.commit = "no-bridge";
+      return;
+    }
     try {
       const id = await api.identity();
-      if (!id) return;
+      if (!id) {
+        node.textContent = `${node.textContent}+no-bridge`;
+        node.dataset.commit = "no-bridge";
+        return;
+      }
       node.textContent = id.stamp || `v${id.version}`;
       node.title = `minter ${id.stamp || `v${id.version}`}${id.commit && id.commit !== "unknown" ? ` · commit ${id.commit}` : ""}${id.cliPath ? `\n${id.cliPath}` : ""}`;
       node.dataset.commit = id.commit || "unknown";

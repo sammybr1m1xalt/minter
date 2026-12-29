@@ -86,7 +86,10 @@ export function buildPath(argv: string[] = process.argv): string {
 export function buildStamp(opts: { version?: string; commit?: string; root?: string } = {}): string {
   const version = opts.version ?? buildVersion(opts.root);
   const commit = opts.commit ?? buildCommit(opts.root);
-  return commit && commit !== "unknown" ? `v${version}+${commit}` : `v${version}`;
+  // `unknown` is printed rather than dropped: a copy with no readable `.git` and a page
+  // built before this code both showed a bare version, and a bare version is the one
+  // thing that cannot tell them apart.
+  return commit && commit !== "unknown" ? `v${version}+${commit}` : `v${version}+no-commit`;
 }
 
 /** One line: `minter v1.7.7 · /path/to/dist/index.js`. */

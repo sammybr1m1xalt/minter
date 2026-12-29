@@ -127,12 +127,15 @@ describe("the commit a build came from", () => {
   it("says unknown rather than guessing — an installed copy has no .git", () => {
     const dir = mk({ "package.json": '{"version":"1.7.14"}' });
     expect(buildCommit(dir)).toBe("unknown");
-    expect(buildStamp({ root: dir })).toBe("v1.7.14");
+    // Printed, not dropped. A bare `v1.7.14` is also what the page was shipped with, so
+    // a copy that cannot read its commit was indistinguishable from a page built before
+    // the commit was ever asked for — a distinction worth the two syllables.
+    expect(buildStamp({ root: dir })).toBe("v1.7.14+no-commit");
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("stamps version and commit together", () => {
     expect(buildStamp({ version: "1.7.14", commit: "3bd415a" })).toBe("v1.7.14+3bd415a");
-    expect(buildStamp({ version: "1.7.14", commit: "unknown" })).toBe("v1.7.14");
+    expect(buildStamp({ version: "1.7.14", commit: "unknown" })).toBe("v1.7.14+no-commit");
   });
 });
