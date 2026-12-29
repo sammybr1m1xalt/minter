@@ -453,6 +453,16 @@ describe("the readout strip and the table tell the truth about themselves", () =
     // placeholder, replaced at boot.
     expect(renderer).toMatch(/dataset\.commit = id\.commit/);
     expect(html).toMatch(/id="st-version"/);
+    // The literal the page ships with is a fallback drawn before the program answers,
+    // so it is stamped from package.json at copy time: typed by hand it is a number
+    // that can disagree with the build carrying it, and a stale page then reads as a
+    // current one. A stale page should read as the version it was built at.
+    const pkg = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8"));
+    const literal = /id="st-version">v([^<]*)</.exec(html)?.[1];
+    expect(literal).toBe(pkg.version);
+    const copier = fs.readFileSync(path.join(repo, "scripts", "copy-renderer.cjs"), "utf8");
+    expect(copier).toMatch(/id="st-version">/);
+    expect(copier).toMatch(/pkgVersion/);
   });
 
   it("reopens the screen the window was last on", () => {

@@ -340,7 +340,7 @@ checkout says `ico MISSING — run: npm run icons` instead of showing nothing.
 | **Middle** | The form for the selected action — labels, help text, `required`, conditional fields, select options and validation, all generated from the action registry. One field per ruled row: `Contract or site  required  --target` in the margin, the control on the value side. Fields are grouped into **Details / Limits / Timing**, with the rare ones folded under **More options**. Under it the **total line**: how many tokens, across how many wallets, against what ceiling, and how long until it fires. Then the exact command line, then the **press**. Nothing runs on its own. |
 | **Right** | The run, live: the child's real output with its colours, a `filter` box that reports how many lines matched, `follow`, `copy`, and a **Table** view that turns `--selectors` / `--lp-inspect` output into columns (and widens itself to make room). Every finished run is **stamped** where it ended (`exit 0, 12.4s`). Addresses and hashes are click-to-copy, and scrolling up out of the newest lines offers a way back rather than moving the view for you. **Runs** lists past jobs; click one to replay it. |
 
-![A run in progress](img/gui-run.png)
+![A finished run](img/gui-run.png)
 
 The **Table** view of the same run — parsed from the raw output, columns taken from
 the header line, and it widens itself to make room:
@@ -527,7 +527,7 @@ a box without GTK:
 
 ```bash
 npm run gui:shot:headless                      # -> shot-form.png
-SHOT_SCENARIO=run SHOT_OUT=docs/img/gui-run.png npm run gui:shot:headless
+SHOT_SCENARIO=run SHOT_END=0 SHOT_OUT=docs/img/gui-run.png npm run gui:shot:headless
 ```
 
 Every image in this document is one of those runs, and this is the list — a
