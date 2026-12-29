@@ -489,6 +489,31 @@
   // printing a number nobody can stand behind.
 
   /** The instrument's readouts. Cheap to repaint, so they are always current. */
+  /**
+   * Which build this is.
+   *
+   * The strip's build cell was a literal in index.html, so it read `v1.7.14` whether
+   * the window was the commit that added this comment or a copy from last month — and
+   * a pull plus `--update` left it identical, which made "is my update live?" a
+   * question with no answer on screen. Now it is the program's own answer: version and
+   * the commit it was built from, with the full line (and the path it runs from) in the
+   * tooltip. A bridge without `identity` (an older build) leaves the cell saying just
+   * the installed version rather than nothing.
+   */
+  async function paintIdentity() {
+    const node = $("st-version");
+    if (!node || !api.identity) return;
+    try {
+      const id = await api.identity();
+      if (!id) return;
+      node.textContent = id.stamp || `v${id.version}`;
+      node.title = `minter ${id.stamp || `v${id.version}`}${id.commit && id.commit !== "unknown" ? ` · commit ${id.commit}` : ""}${id.cliPath ? `\n${id.cliPath}` : ""}`;
+      node.dataset.commit = id.commit || "unknown";
+    } catch (e) {
+      /* the cell keeps the version it was shipped with; a label is not worth a crash */
+    }
+  }
+
   function paintStrip() {
     const action = state.selected;
     const plan = state.plan;
@@ -1057,7 +1082,28 @@
 
   // ── actions ────────────────────────────────────────────────────────────────
 
+  const LAST_KEY = "minter.last-action.v1";
+
+  /** The screen the operator was on, so the window opens where they left it. */
+  function rememberAction(id) {
+    try {
+      localStorage.setItem(LAST_KEY, JSON.stringify({ id }));
+    } catch (e) {
+      /* a window that cannot remember is still a working window */
+    }
+  }
+
+  function lastActionId() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LAST_KEY) || "null");
+      return saved && typeof saved.id === "string" ? saved.id : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function selectAction(action) {
+    rememberAction(action.id);
     state.selected = action;
     state.values = {};
     state.touched = new Set();
@@ -1510,8 +1556,17 @@
     // because the label is state ("hold to run") and this is a hint.
     $("run").querySelector("kbd").textContent = `${mod}enter`;
     initLayout();
+    await paintIdentity();
     state.actions = await api.listActions();
     renderSidebar();
+    // Reopen the screen this window was last on. The strip, the form and the total
+    // line only mean anything once an action is chosen, so a window that forgot made
+    // every launch start as an empty docket — which is what "the UI looks empty" was.
+    // The *values* are never restored: an address or a price is not saved state, and a
+    // remembered one would be a filled form nobody typed.
+    const last = lastActionId();
+    const reopen = last ? state.actions.find((a) => a.id === last) : null;
+    if (reopen) selectAction(reopen);
     renderExamples();
     await refreshWallet();
     wire();

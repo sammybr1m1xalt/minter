@@ -38,6 +38,39 @@ export function buildVersion(root: string = buildRoot()): string {
 }
 
 /**
+ * The commit this build was made from, short form — or "unknown".
+ *
+ * Read out of `.git` rather than by running git: the window asks for this at boot,
+ * and a UI that shells out to git to label itself is a UI that can hang. Both layouts
+ * are handled — a loose ref (`refs/heads/main` as a file) and the packed form.
+ */
+export function buildCommit(root: string = buildRoot()): string {
+  try {
+    const gitDir = path.join(root, ".git");
+    const head = fs.readFileSync(path.join(gitDir, "HEAD"), "utf8").trim();
+    if (/^[0-9a-f]{40}$/i.test(head)) return head.slice(0, 7);
+    const ref = /^ref:\s*(.+)$/.exec(head)?.[1];
+    if (!ref) return "unknown";
+    try {
+      const sha = fs.readFileSync(path.join(gitDir, ref), "utf8").trim();
+      if (/^[0-9a-f]{40}$/i.test(sha)) return sha.slice(0, 7);
+    } catch (e) {
+      /* packed below */
+    }
+    // Packed refs: `packed-refs` holds `<sha> <ref>` lines; `^` lines are peel lines.
+    const packed = fs.readFileSync(path.join(gitDir, "packed-refs"), "utf8");
+    for (const line of packed.split("\n")) {
+      if (line.startsWith("#") || line.startsWith("^")) continue;
+      const [sha, name] = line.trim().split(/\s+/);
+      if (name === ref && /^[0-9a-f]{40}$/i.test(sha)) return sha.slice(0, 7);
+    }
+    return "unknown";
+  } catch (e) {
+    return "unknown";
+  }
+}
+
+/**
  * The script this process is running.
  *
  * `process.argv[1]` is the real answer to "which minter am I executing" — it is a
@@ -47,6 +80,13 @@ export function buildVersion(root: string = buildRoot()): string {
 export function buildPath(argv: string[] = process.argv): string {
   const script = argv[1];
   return script ? path.resolve(script) : path.join(buildRoot(), "dist", "index.js");
+}
+
+/** `v1.7.14+3bd415a` — the version, and the commit when there is one. */
+export function buildStamp(opts: { version?: string; commit?: string; root?: string } = {}): string {
+  const version = opts.version ?? buildVersion(opts.root);
+  const commit = opts.commit ?? buildCommit(opts.root);
+  return commit && commit !== "unknown" ? `v${version}+${commit}` : `v${version}`;
 }
 
 /** One line: `minter v1.7.7 · /path/to/dist/index.js`. */

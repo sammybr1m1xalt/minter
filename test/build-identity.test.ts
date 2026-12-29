@@ -17,6 +17,8 @@ import {
   buildPath,
   buildRoot,
   buildVersion,
+  buildCommit,
+  buildStamp,
   olderThan,
   unknownOptionMessage,
 } from "../src/build-identity";
@@ -90,5 +92,47 @@ describe("unknownOptionMessage", () => {
   it("knows which flags are newest, and says so for --check too", () => {
     expect(ARRIVED_IN["--update"]).toBe("1.7.5");
     expect(unknownOptionMessage("--check", { version: "1.7.0" })).toMatch(/arrived in v1\.7\.5/);
+  });
+});
+
+describe("the commit a build came from", () => {
+  const fs = require("node:fs") as typeof import("node:fs");
+  const os = require("node:os") as typeof import("node:os");
+  const mk = (files: Record<string, string>) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "minter-commit-"));
+    for (const [rel, body] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), body);
+    }
+    return dir;
+  };
+  const SHA = "3bd415ae7b43b6fb7c83cec8742fd61a2c8f1ea3";
+
+  it("reads a loose ref — the ordinary checkout", () => {
+    const dir = mk({ ".git/HEAD": "ref: refs/heads/main\n", ".git/refs/heads/main": `${SHA}\n` });
+    expect(buildCommit(dir)).toBe("3bd415a");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reads a packed ref, and a detached HEAD", () => {
+    const packed = mk({ ".git/HEAD": "ref: refs/heads/main\n", ".git/packed-refs": `# pack-refs\n${SHA} refs/heads/main\n` });
+    expect(buildCommit(packed)).toBe("3bd415a");
+    fs.rmSync(packed, { recursive: true, force: true });
+
+    const detached = mk({ ".git/HEAD": `${SHA}\n` });
+    expect(buildCommit(detached)).toBe("3bd415a");
+    fs.rmSync(detached, { recursive: true, force: true });
+  });
+
+  it("says unknown rather than guessing — an installed copy has no .git", () => {
+    const dir = mk({ "package.json": '{"version":"1.7.14"}' });
+    expect(buildCommit(dir)).toBe("unknown");
+    expect(buildStamp({ root: dir })).toBe("v1.7.14");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("stamps version and commit together", () => {
+    expect(buildStamp({ version: "1.7.14", commit: "3bd415a" })).toBe("v1.7.14+3bd415a");
+    expect(buildStamp({ version: "1.7.14", commit: "unknown" })).toBe("v1.7.14");
   });
 });

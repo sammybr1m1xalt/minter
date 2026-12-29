@@ -13,6 +13,8 @@ import type { GuiDriver } from "./driver";
 
 export function handleChannel(d: GuiDriver, channel: string, args: unknown[]): unknown {
   switch (channel) {
+    case "app:identity":
+      return d.identity();
     case "actions:list":
       return d.listActions();
     case "actions:preview":

@@ -431,6 +431,36 @@ describe("the readout strip and the table tell the truth about themselves", () =
     expect(strip, "the strip is painted after the early return, so it stays blank").toBeLessThan(earlyReturn);
   });
 
+  it("names the build it is running, not a literal", () => {
+    // The build cell was `<span class="v" id="st-version">v1.7.14</span>` in the HTML,
+    // so it said the same thing before and after a pull and rebuild: "did my update
+    // land?" had no answer on screen. It is the program's answer now, over the same
+    // bridge as everything else.
+    const html = read("src/gui/app/renderer/index.html");
+    const renderer = read("src/gui/app/renderer/app.js");
+    const preload = read("src/gui/app/preload.ts");
+    const channels = read("src/gui/app/channels.ts");
+    expect(preload).toMatch(/identity: \(\) => ipcRenderer\.invoke\("app:identity"\)/);
+    expect(channels).toMatch(/case "app:identity":/);
+    expect(renderer).toMatch(/await paintIdentity\(\)/);
+    expect(renderer).toMatch(/node\.textContent = id\.stamp/);
+    // And the static value cannot go stale again: whatever the HTML ships with is a
+    // placeholder, replaced at boot.
+    expect(renderer).toMatch(/dataset\.commit = id\.commit/);
+    expect(html).toMatch(/id="st-version"/);
+  });
+
+  it("reopens the screen the window was last on", () => {
+    // A window that always booted to "Choose an action" gave every launch the empty
+    // docket: no action in the strip, no total line, nothing but an invitation.
+    const renderer = read("src/gui/app/renderer/app.js");
+    expect(renderer).toMatch(/minter\.last-action\.v1/);
+    expect(renderer).toMatch(/const reopen = last \? state\.actions\.find/);
+    expect(renderer).toMatch(/if \(reopen\) selectAction\(reopen\)/);
+    // The values are not remembered: a filled form nobody typed is a lie.
+    expect(renderer).not.toMatch(/localStorage\.setItem\(LAST_KEY, JSON\.stringify\(\{\s*id[^}]*values/);
+  });
+
   it("says when the table is wider than its pane", () => {
     // A table whose last two columns sit past the right edge is not a table with two
     // columns, and the window does not let you guess which. It measures and says so.

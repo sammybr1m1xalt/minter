@@ -83,6 +83,7 @@ export function bridgeSource(token: string): string {
   }
 
   const bridge = {
+    identity: () => call("app:identity"),
     listActions: () => call("actions:list"),
     preview: (actionId, values) => call("actions:preview", actionId, values),
 

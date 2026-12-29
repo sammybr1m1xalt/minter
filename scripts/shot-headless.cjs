@@ -49,13 +49,25 @@ const LINES = [
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
 
-  await page.addInitScript(({ actions, lines, scenario }) => {
+  // The build cell is the program's own answer, so the screenshot asks the program:
+  // the version from package.json and the commit this checkout is on. A stub would
+  // print whatever string it was given and go stale in a way the docs could not show.
+  let identity = { version: "unknown", commit: "unknown", stamp: "vunknown", cliPath: "" };
+  try {
+    const id = require(path.join(ROOT, "dist/build-identity.js"));
+    identity = { version: id.buildVersion(ROOT), commit: id.buildCommit(ROOT), stamp: id.buildStamp({ root: ROOT }), cliPath: "dist/index.js" };
+  } catch (e) {
+    /* built below dist/? then the cell says vunknown, which is honest */
+  }
+
+  await page.addInitScript(({ actions, lines, scenario, identity }) => {
     const lineSubs = [], endSubs = [];
     // `held` is what the bridge would report: a run scenario starts unlocked, the
     // wallet scenario starts locked and the stub remembers the unlock it accepted.
     let held = scenario === "run" || scenario === "table";
     const locked = scenario === "wallet-locked";
     window.minter = {
+      identity: async () => identity,
       listActions: async () => actions,
       preview: async () => ({ ok: true, argv: [], warnings: [] }),
       walletState: async () => held
@@ -92,7 +104,7 @@ const LINES = [
       _emit: (stream, line) => lineSubs.forEach((fn) => fn({ stream, line })),
       _end: (exitCode) => endSubs.forEach((fn) => fn({ exitCode, endedAt: Date.now() })),
     };
-  }, { actions: ACTIONS, lines: LINES, scenario });
+  }, { actions: ACTIONS, lines: LINES, scenario, identity });
 
   await page.goto("file://" + path.join(ROOT, "src/gui/app/renderer/index.html"));
   await page.waitForTimeout(450);

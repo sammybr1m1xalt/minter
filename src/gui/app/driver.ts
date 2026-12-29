@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import { ACTIONS, actionById, buildArgv, type GuiAction } from "../actions";
 import { checkWalletPassphrase, type WalletPassCheck } from "../wallet-check";
 import { WALLET_LOCKED_EXIT } from "../../wallet-gate";
+import { buildCommit, buildStamp, buildVersion } from "../../build-identity";
 
 export interface JobLine {
   stream: "out" | "err";
@@ -166,6 +167,18 @@ export class GuiDriver {
   }
 
   // ── registry ───────────────────────────────────────────────────────────────
+
+  /**
+   * Which build is answering. The window prints this in its strip, because "did my
+   * update land?" is unanswerable from a version number that only moves at releases —
+   * a pull plus a rebuild leaves it identical, so the window looked unchanged even
+   * when it was not.
+   */
+  identity(): { version: string; commit: string; stamp: string; cliPath: string } {
+    const version = buildVersion();
+    const commit = buildCommit();
+    return { version, commit, stamp: buildStamp({ version, commit }), cliPath: this.scriptPath };
+  }
 
   listActions(): GuiAction[] {
     return ACTIONS;

@@ -540,7 +540,7 @@ current one rather than kept from whenever it was drawn:
 | `gui-run.png` | `SHOT_SCENARIO=run SHOT_HEIGHT=1000 SHOT_END=0` — a finished Mints run |
 | `gui-table.png` | `SHOT_SCENARIO=table SHOT_HEIGHT=1000 SHOT_END=0` — the same run, Table view |
 | `gui-wallet.png` | `SHOT_SCENARIO=wallet-locked SHOT_HEIGHT=940` — the passphrase panel, wallet locked |
-| `gui-reveal.png` | `--reveal-scan` with **Score rarity** ticked and **More options** open |
+| `gui-reveal.png` | `--reveal-scan` with **Score rarity** ticked and **More options** open: `SHOT_SCENARIO=window SHOT_HEIGHT=980` plus `SHOT_EVAL` clicking that action, its rarity switch and the options toggle |
 
 `npm run gui:shot` captures the window to `shot.png` — useful on a headless box
 (`xvfb-run -a npm run gui:shot`) where "it compiles" is not the same as "it renders".

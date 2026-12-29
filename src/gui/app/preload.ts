@@ -16,6 +16,8 @@ type Line = { stream: "out" | "err"; line: string };
 type Unsubscribe = () => void;
 
 export interface MinterBridge {
+  /** Version and commit of the build behind the window. */
+  identity: () => Promise<{ version: string; commit: string; stamp: string; cliPath: string }>;
   listActions: () => Promise<unknown[]>;
   preview: (actionId: string, values: Record<string, unknown>) => Promise<unknown>;
   unlock: (passphrase: string) => Promise<unknown>;
@@ -32,6 +34,7 @@ export interface MinterBridge {
 }
 
 const bridge: MinterBridge = {
+  identity: () => ipcRenderer.invoke("app:identity"),
   listActions: () => ipcRenderer.invoke("actions:list"),
   preview: (actionId, values) => ipcRenderer.invoke("actions:preview", actionId, values),
 

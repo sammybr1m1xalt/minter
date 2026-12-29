@@ -119,6 +119,7 @@ function registerIpc(): void {
     });
   };
 
+  ipcHandle("app:identity", () => d.identity());
   ipcHandle("actions:list", () => d.listActions());
   ipcHandle("actions:preview", (actionId: string, values: Record<string, unknown>) => {
     try {
