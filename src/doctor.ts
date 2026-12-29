@@ -21,6 +21,7 @@
 
 import chalk from "chalk";
 import fs from "fs";
+import { execFileSync } from "node:child_process";
 import path from "path";
 import { CHAINS, type ChainProfile } from "./chains";
 import { resolveRpcsForChain, isBenignProbeError, isTransportProbeError } from "./rpc-resolver";
@@ -220,6 +221,46 @@ function classifyProbe(
 }
 
 // ── Sections ────────────────────────────────────────────────────────────────
+
+/**
+ * A manifest that differs from the commit is a support case waiting to happen.
+ *
+ * `npm audit fix` rewrites `package.json` — majors on dev dependencies, and the whole
+ * file re-serialised — and a rewritten manifest is a *different dependency graph* to
+ * resolve. Installs that worked start failing with `ERESOLVE`, and the error blames
+ * whichever package was being installed at the time. Measured here, before anything is
+ * installed, because "npm install X failed" is a misleading place to learn this.
+ */
+export function manifestDrift(dirty: string[]): Check {
+  const manifests = dirty.filter((f) => f === "package.json" || f === "package-lock.json");
+  if (manifests.length === 0) {
+    return { level: "ok", label: "manifest", detail: "package.json and the lockfile match git HEAD" };
+  }
+  const which = manifests.join(" and ");
+  return {
+    level: "warn",
+    label: `manifest — ${which} differ${manifests.length === 1 ? "s" : ""} from git HEAD`,
+    detail:
+      "a modified manifest is a different dependency graph: installs can start failing with ERESOLVE. " +
+      "git checkout -- package.json package-lock.json && npm ci",
+  };
+}
+
+function checkoutSection(repoRoot: string): Section {
+  const checks: Check[] = [];
+  try {
+    const out = execFileSync("git", ["-C", repoRoot, "diff", "--name-only", "--", "package.json", "package-lock.json"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    checks.push(manifestDrift(out.split("\n").map((l: string) => l.trim()).filter(Boolean)));
+  } catch (e) {
+    // Not a checkout, or git is not installed: say so and move on. A doctor section
+    // that fails on a missing optional tool is worse than one that is quiet.
+    checks.push({ level: "info", label: "manifest", detail: "not a git checkout here — drift is not checked" });
+  }
+  return { title: "Checkout", checks };
+}
 
 function configSection(repoRoot: string): Section {
   const checks: Check[] = [];
@@ -534,6 +575,7 @@ export async function runDoctor(): Promise<number> {
   // The key-pool section probes one key live; the RPC sections probe every
   // endpoint. Both are awaited before printing so the report is ordered.
   const sections: Section[] = [
+    checkoutSection(repoRoot),
     configSection(repoRoot),
     walletSection(),
     await keyPoolSection(),

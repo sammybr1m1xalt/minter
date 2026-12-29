@@ -109,3 +109,36 @@ The site may only publish proofs once the allowlist phase is live. Schedule with
 from the site in a browser and pass it with `--proof`.
 
 ---
+
+## `npm install <anything>` fails with `ERESOLVE`
+
+The versions in the message are almost never the ones in this repository. Check first:
+
+```bash
+git status --short          # is package.json modified?
+git diff --stat -- package.json package-lock.json
+```
+
+`npm audit fix` (and `npm audit fix --force`) rewrites `package.json`: majors on dev
+dependencies that nobody chose, plus the whole file re-serialised. That is a **different
+dependency graph** to resolve, so an install that worked yesterday can fail today — and
+the error blames whichever package was being installed at the time, which is the
+misleading part.
+
+```bash
+git checkout -- package.json package-lock.json   # take the repository's versions
+npm ci                                           # install exactly the lockfile (what CI does)
+```
+
+`minter --doctor` now reports this as the first line of its report, so it is visible
+before an install rather than after one.
+
+## Installing something that is not a dependency
+
+`node-gtk` (the GTK window) is deliberately not in `package.json`. Install it without
+saving, so it can never change the dependency graph that this project tests against:
+
+```bash
+npm install --no-save node-gtk
+npm run gui:gtk
+```
