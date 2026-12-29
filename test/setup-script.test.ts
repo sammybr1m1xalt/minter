@@ -5,7 +5,9 @@
 // that the soname→package table has no holes and that the commands it prints are
 // the ones an operator can paste.
 
+import * as fs from "node:fs";
 import { createRequire } from "node:module";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const requireCjs = createRequire(import.meta.url);
@@ -18,6 +20,37 @@ describe("node version gate", () => {
     expect(setup.nodeOk("v22.1.0")).toBe(true);
     expect(setup.nodeOk("v16.20.2")).toBe(false);
     expect(setup.nodeMajor("20.20.2")).toBe(20);
+  });
+});
+
+describe("the Electron step leaves the checkout clean", () => {
+  it("pins the version the lockfile has, not whatever npm resolves to", () => {
+    // `>=41.0.0` in package.json + `npm install --save-dev electron` resolves to the
+    // newest major and writes that spec back into package.json. That made every pull
+    // afterwards a merge over a tracked file. The lockfile's version is the one to
+    // install, and --no-save keeps both manifests untouched.
+    expect(setup.pinnedElectron()).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it("never passes a save flag to npm", () => {
+    const src = fs.readFileSync(path.join(__dirname, "..", "scripts", "setup.cjs"), "utf8");
+    // Every command the script runs, as written: runNpm([...]) is the only way it
+    // invokes npm. (The prose above the code mentions the flags it must not use, so
+    // this reads the calls, not the comments.)
+    const calls = [
+      ...src.matchAll(/runNpm\(\[([^\]]*)\]/g),
+      ...src.matchAll(/const args = \[([^\]]*)\]/g),
+    ].map((m) => m[1]);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const args of calls) {
+      for (const flag of ["--save-dev", "--save-prod", "--save-peer", "--save\"", "-D\"", "-S\""]) {
+        expect(args, `runNpm([${args}]) must not rewrite package.json`).not.toContain(flag);
+      }
+    }
+    // And the Electron step is the one this was about: locked version, no save.
+    const electron = calls.find((a) => a.includes("electron"));
+    expect(electron).toBeDefined();
+    expect(electron).toContain("--no-save");
   });
 });
 

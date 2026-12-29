@@ -19,9 +19,11 @@ None of these block a mint.
 3. **Sell-after-mint broadcast is unverified.** See [Sell-after-mint](sell-after-mint.md#sell-after-mint).
 4. **Soneium ABI lookups depend on Sourcify alone** — Etherscan V2 rejects chain
    ID 1868.
-5. **No test suite on `main`.** Tests live on the `test` branch only and `package.json`
-   defines no `test` script. `npm run typecheck`, `npm run build` and
-   `npm audit --omit=dev` are the gates on `main`; see [Verification scripts](verification.md#verification-scripts).
+5. **The suite is offline by design.** `npm test` runs the whole suite on `main`
+   (46 files), and CI builds before it runs, because some tests read `dist/`. Nothing
+   in it reaches a chain or an API: those paths take injected providers, and the ones
+   that cannot run here (Electron) are guarded and skip. See
+   [Verification scripts](verification.md#verification-scripts).
 
 ---
 
@@ -72,6 +74,29 @@ wallet, or accept the fire-time re-probe when scheduling.
 `CHROME_PATH=/path/to/chrome`. The tool prints this instead of failing silently.
 WalletConnect-only sites are detected but not driven — they need a relay
 handshake, so supply the proof manually.
+
+**`git pull` wants to commit `package.json`, or refuses to pull over it**
+Provisioning the window used to run `npm install --save-dev electron`. npm 7+ writes
+the version it resolved into `package.json` — replacing the `>=41.0.0` range with a
+concrete `^42.…` — and rewrites `package-lock.json` as well. Because the lockfile pins
+the version, "newest" is never the one already there, so every run of that step left a
+tracked file modified; the next pull then had to reconcile it, and either declined
+over local changes or folded it into a merge commit.
+
+The setup step now runs `npm install --no-save electron@<the version in
+package-lock.json>`, which touches neither manifest (`test/setup-script.test.ts` keeps
+it that way).
+
+If your checkout is already in that state, the change is only the pin — check with
+`git diff package.json`, then:
+
+```bash
+git checkout -- package.json package-lock.json   # accept the repository's versions
+git pull --ff-only
+```
+
+If you made real edits and want to keep them while pulling, `git pull --rebase
+--autostash` puts them back on top instead of merging.
 
 **No proof from a custom site even though the wallet is allowlisted**
 The site may only publish proofs once the allowlist phase is live. Schedule with

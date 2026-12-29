@@ -271,6 +271,32 @@ function systemElectron() {
   return null;
 }
 
+/**
+ * The Electron version this checkout pins in package-lock.json.
+ *
+ * Why this exists: `npm install electron` (and `npm install --save-dev electron`)
+ * resolves the `>=41.0.0` range in package.json to the newest published major and
+ * **writes that resolved spec back into package.json**, plus a new
+ * package-lock.json. The lockfile pins 41.7.1, so "newest" is never the same
+ * version — which means every run of this step left package.json modified in the
+ * working tree, and the next `git pull` had a tracked file to reconcile: git either
+ * refuses ("local changes would be overwritten") or folds it into a merge commit.
+ *
+ * Installing the *locked* version with --no-save leaves both manifests exactly as
+ * the repository declares them. Verified: with --no-save, npm touches neither
+ * package.json nor package-lock.json.
+ */
+function pinnedElectron() {
+  try {
+    const lock = JSON.parse(fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8"));
+    const v = lock && lock.packages && lock.packages["node_modules/electron"] && lock.packages["node_modules/electron"].version;
+    if (typeof v === "string" && /^\d+\.\d+\.\d+/.test(v)) return v;
+  } catch (e) {
+    /* no lockfile, or unreadable: fall through to the plain name */
+  }
+  return null;
+}
+
 function stepElectron() {
   if (missingModules(["electron"]).length === 0) {
     ok("Electron present (the window)");
@@ -284,14 +310,20 @@ function stepElectron() {
   warn("Electron is not installed — only the window needs it");
   if (AUTO) {
     log(c.dim("  ~100 MB download; the CLI does not need it"));
-    if (runNpm(["install", "--save-dev", "electron"], "installing Electron")) {
+    // --no-save, pinned to the lockfile: this step must not edit a tracked file.
+    const pinned = pinnedElectron();
+    const args = ["install", "--no-save", pinned ? `electron@${pinned}` : "electron"];
+    const why = pinned ? `installing Electron ${pinned} (the version the lockfile pins)` : "installing Electron";
+    if (runNpm(args, why)) {
       if (missingModules(["electron"]).length === 0) {
         ok("Electron installed");
         return true;
       }
     }
   }
-  hint("npm install -D electron     # or: npm install (it is a devDependency)");
+  // Not `npm install -D electron`: that rewrites package.json and the next pull
+  // has a conflict to resolve. --no-save keeps the checkout clean.
+  hint(`npm install --no-save electron${pinnedElectron() ? `@${pinnedElectron()}` : ""}   # the window needs it; the CLI does not`);
   problems.push("Electron");
   return false;
 }
@@ -471,6 +503,7 @@ if (require.main === module) main();
 module.exports = {
   nodeMajor,
   nodeOk,
+  pinnedElectron,
   missingLibs,
   packageFor,
   packagesForLibs,
