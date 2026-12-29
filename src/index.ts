@@ -425,6 +425,7 @@ async function main(): Promise<void> {
       // Which Electron, and where it came from: the first question anyone asks when
       // a window misbehaves on a machine someone else set up.
       const where = plan.source && plan.source !== "this project" ? ` from ${plan.source}` : "";
+      if (plan.note) console.log(chalk.gray(`  ${plan.note}`));
       const version = plan.version ? ` (Electron ${plan.version}${where})` : "";
       console.log(chalk.gray(`  opening the minter window…${version}`));
       // The window owns the terminal until it closes; its exit code is ours.

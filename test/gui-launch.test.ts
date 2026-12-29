@@ -271,8 +271,8 @@ describe("diagnoseElectron — the evidence behind the claim", () => {
       const diag = diagnoseElectron({ packageDirs: [empty, withPkg], pathDirs: [] });
       expect(diag.found).toBeNull();
       expect(diag.candidates).toEqual([
-        { dir: empty, packageJson: false, pathTxt: null, binary: null },
-        { dir: withPkg, packageJson: true, pathTxt: "electron", binary: null },
+        { dir: empty, packageJson: false, version: null, pathTxt: null, binary: null },
+        { dir: withPkg, packageJson: true, version: "41.7.1", pathTxt: "electron", binary: null },
       ]);
       const lines = electronProbeLines(diag).join("\n");
       // The two facts that tell "not installed" from "installed but held".
@@ -307,5 +307,49 @@ describe("diagnoseElectron — the evidence behind the claim", () => {
     // …and not when the reason is something else entirely.
     const display = planWindowLaunch({ ...base, display: undefined });
     if (display.kind === "menu") expect(display.electronProbe).toBeUndefined();
+  });
+});
+
+describe("the search list says each place once", () => {
+  // Reported: the probe printed the project's node_modules/electron three times and
+  // each global prefix twice, because three project candidates collapse to one path
+  // and the prefix list had a copy-pasted line. Nine lines for five places.
+  it("publishes no duplicate directories on this checkout", () => {
+    const diag = diagnoseElectron();
+    const dirs = diag.candidates.map((c) => c.dir);
+    expect(new Set(dirs).size).toBe(dirs.length);
+    expect(dirs.some((d) => d.endsWith(path.join("node_modules", "electron")))).toBe(true);
+    // The global prefixes are still searched: dropping repeats, not candidates.
+    expect(dirs.length).toBeGreaterThan(1);
+  });
+
+  it("names the version of any package it finds there", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "electron-ver-"));
+    try {
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "electron", version: "30.0.9" }));
+      const diag = diagnoseElectron({ packageDirs: [dir], pathDirs: [] });
+      expect(diag.candidates[0].version).toBe("30.0.9");
+      expect(electronProbeLines(diag).join("\n")).toContain("package ✓ 30.0.9");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("says when a global copy is standing in for the project's own", () => {
+    const plan = planWindowLaunch({
+      ...base,
+      electronSource: "global npm",
+      electronVersion: "30.0.9",
+      electronPackageWithoutBinary: { dir: "/repo/node_modules/electron", version: "41.7.1" },
+    });
+    expect(plan.kind).toBe("window");
+    if (plan.kind === "window") {
+      expect(plan.source).toBe("global npm");
+      expect(plan.note).toMatch(/no program \(npm rebuild electron\)/);
+      expect(plan.note).toMatch(/global npm copy v30\.0\.9/);
+    }
+    // The project's own copy, working: nothing to explain.
+    const own = planWindowLaunch({ ...base, electronSource: "this project", electronVersion: "41.7.1" });
+    if (own.kind === "window") expect(own.note).toBeUndefined();
   });
 });

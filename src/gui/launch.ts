@@ -47,6 +47,8 @@ export type LaunchPlan =
       version?: string | null;
       source?: string;
       warn?: string;
+      /** Which Electron is standing in, when it is not this project's own. */
+      note?: string;
     }
   | {
       kind: "menu";
@@ -136,6 +138,20 @@ export function planWindowLaunch(input: LaunchInputs): LaunchPlan {
   };
   if (input.electronVersion) plan.version = input.electronVersion;
   if (input.electronSource) plan.source = input.electronSource;
+  // A window opened by someone else's Electron is a real fallback and worth doing —
+  // but the project's copy is the one the app is built and tested against, so when it
+  // is present-but-empty and a global copy is standing in, say which is which. A
+  // version mismatch here is the same class of failure as no window at all.
+  if (
+    input.electronSource &&
+    input.electronSource !== "this project" &&
+    input.electronPackageWithoutBinary
+  ) {
+    const v = input.electronVersion ? ` v${input.electronVersion}` : "";
+    plan.note =
+      `this project's own Electron has no program (npm rebuild electron) — ` +
+      `running the ${input.electronSource} copy${v}, which may differ from the one the window is built against`;
+  }
   if (warn) plan.warn = warn;
   return plan;
 }
@@ -172,10 +188,10 @@ function globalPackageDirs(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, ex
 
   if (env.npm_config_prefix) dirs.push(path.join(prefixLib(env.npm_config_prefix), "electron"));
   if (env.NPM_CONFIG_PREFIX) dirs.push(path.join(prefixLib(env.NPM_CONFIG_PREFIX), "electron"));
-  // Where the running node lives is the best guess for the prefix it came with.
+  // Where the running node lives is the best guess for the prefix it came with
+  // (/usr/bin/node → /usr/lib/node_modules, /opt/node/bin/node → /opt/node/lib/…).
   dirs.push(path.join(prefixLib(path.dirname(execPath)), "electron"));
-  // A node from a distro package: /usr/bin/node → /usr/lib/node_modules.
-  dirs.push(path.join(prefixLib(path.dirname(execPath)), "electron"));
+  // The prefixes a distro or a plain `make install` leaves behind.
   dirs.push(
     path.join(prefixLib("/usr/local"), "electron"),
     path.join(prefixLib("/usr"), "electron"),
@@ -259,6 +275,8 @@ export interface ElectronCandidate {
   dir: string;
   /** Is there a package.json there at all? */
   packageJson: boolean;
+  /** Its version, when there is a package. A global copy may not be the one we build for. */
+  version: string | null;
   /** What `path.txt` says, if it exists — Electron's own answer to "where is the program". */
   pathTxt: string | null;
   /** The program, if one was found in that directory. */
@@ -303,7 +321,13 @@ export function diagnoseElectron(opts: FindElectronOptions = {}): ElectronDiagno
     } catch (e) {
       pathTxt = null;
     }
-    candidates.push({ dir, packageJson, pathTxt, binary: binaryInPackage(dir, platform, exists) });
+    candidates.push({
+      dir,
+      packageJson,
+      version: packageJson ? readPackageVersion(dir) : null,
+      pathTxt,
+      binary: binaryInPackage(dir, platform, exists),
+    });
   }
 
   const found = findElectron({ ...opts, packageDirs: candidates.map((c) => c.dir) });
@@ -319,7 +343,7 @@ export function electronProbeLines(diagnosis: ElectronDiagnosis): string[] {
   const lines = ["Electron was not found. Every place it was looked for:"];
   for (const c of diagnosis.candidates) {
     const marks = [
-      c.packageJson ? "package ✓" : "package ✗",
+      c.packageJson ? `package ✓${c.version ? ` ${c.version}` : ""}` : "package ✗",
       c.pathTxt ? `path.txt "${c.pathTxt}"` : "path.txt ✗",
       c.binary ? "program ✓" : "program ✗",
     ].join("  ");
@@ -340,7 +364,11 @@ function defaultPackageDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): 
   dirs.push(path.join(__dirname, "..", "..", "node_modules", "electron"));
   dirs.push(path.join(process.cwd(), "node_modules", "electron"));
   dirs.push(...globalPackageDirs(platform, env, process.execPath));
-  return dirs;
+  // The three project candidates above collapse to one directory whenever
+  // `__dirname/../..` and the cwd are the same checkout, which is the normal case.
+  // Repeats are not wrong, but they are not information either: they made a five-place
+  // search read as a nine-place one, and a report that repeats itself reads as a bug.
+  return [...new Set(dirs.map((d) => path.resolve(d)))];
 }
 
 /** `<pkg>/path.txt` names the executable inside `<pkg>/dist`. */
