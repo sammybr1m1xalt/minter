@@ -87,6 +87,11 @@ The setup step now runs `npm install --no-save electron@<the version in
 package-lock.json>`, which touches neither manifest (`test/setup-script.test.ts` keeps
 it that way).
 
+`minter --update` repairs the window's engine as part of the rebuild: when the
+`electron` package is installed but its program is not, it runs
+`npm rebuild electron` (and names `npm approve-scripts` if that is what holds it),
+so a pull does not leave you with a window that cannot open.
+
 If your checkout is already in that state, the change is only the pin — check with
 `git diff package.json`, then:
 

@@ -320,6 +320,15 @@ export function planUpdateSteps(opts: {
   ensure?: () => EnsureStep[];
   /** Does this file exist? Injectable for tests. */
   exists?: (p: string) => boolean;
+  /**
+   * The window's engine, as `windowSnapshot` just saw it.
+   *
+   * Passed in rather than probed here so the diff-driven path can plan the same
+   * repair the staleness-driven one does — an npm that holds install scripts leaves
+   * the electron package installed and its program absent, and a pull is exactly
+   * when someone wants that fixed rather than reported.
+   */
+  electron?: { packagePresent: boolean; programPresent: boolean };
 }): { steps: EnsureStep[]; skipped: string | null } {
   const areas = changedAreas(opts.changed);
   const exists = opts.exists ?? fs.existsSync;
@@ -339,6 +348,15 @@ export function planUpdateSteps(opts: {
   // never built (dist/ is gitignored, so a fresh clone has neither) is still
   // built, because "not stale" is not the same as "there".
   if (opts.changed.length > 0 && !opts.ensure) {
+    if (!opts.electron?.programPresent && opts.electron?.packagePresent && opts.npm) {
+      steps.push({
+        id: "electron-rebuild",
+        why: "Electron's program is missing — the package is installed but the download its installer does never ran",
+        command: [opts.npm, "rebuild", "electron"],
+        label: "downloading Electron's program (npm rebuild electron)",
+        hint: "npm approve-scripts electron esbuild   (this npm holds install scripts; approve, then re-run)",
+      });
+    }
     const compileCli = areas.cli || !exists(cliPath);
     const compileApp = areas.app || !exists(appPath);
     if (compileCli && opts.npm) {
@@ -573,7 +591,13 @@ export async function runUpdateCli(
 
   // The report is written; the rebuild decision is the same one the up-to-date
   // path makes, so both go through it.
-  return finishUpdate({ root, snap: after, changed, check: false, deps });
+  // The engine probe belongs here rather than inside finishUpdate: this is the real
+  // run, on a real checkout, where `npm rebuild electron` can actually help.
+  const electron = () => {
+    const win = windowSnapshot({ root, npm: after.npm });
+    return { packagePresent: win.electronPackage, programPresent: win.electronInstalled };
+  };
+  return finishUpdate({ root, snap: after, changed, check: false, deps: { ...deps, electron } });
 }
 
 /**
@@ -587,10 +611,25 @@ function finishUpdate(o: {
   snap: RepoSnapshot;
   changed: string[];
   check: boolean;
-  deps: { run?: RunStep; ensure?: () => EnsureStep[] };
+  deps: {
+    run?: RunStep;
+    ensure?: () => EnsureStep[];
+    /**
+     * The window's engine, probed from disk. Left out by the tests (a suite must not
+     * depend on whether Electron happens to be installed on the machine); passed by
+     * the real entry point, which is where the repair has to happen.
+     */
+    electron?: () => { packagePresent: boolean; programPresent: boolean };
+  };
 }): number {
   if (o.check) return 0;
-  const plan = planUpdateSteps({ root: o.root, changed: o.changed, npm: o.snap.npm, ensure: o.deps.ensure });
+  const plan = planUpdateSteps({
+    root: o.root,
+    changed: o.changed,
+    npm: o.snap.npm,
+    ensure: o.deps.ensure,
+    electron: o.deps.electron?.(),
+  });
   if (plan.skipped) {
     console.log(chalk.gray(`  ${o.changed.length > 0 ? "the update is done" : "nothing was rebuilt"}; the build is yours: ${plan.skipped}\n`));
     return 0;
@@ -622,6 +661,7 @@ function finishUpdate(o: {
   });
   if (!result.ok) {
     console.error(chalk.red(`\n❌ the code is current but the rebuild failed: ${result.error}`));
+    if (result.failed?.hint) console.error(chalk.gray(`   → ${result.failed.hint}`));
     console.error(chalk.gray(`   → ${result.failed?.command.join(" ")}`));
     console.error(chalk.gray(`   dist/ is older than the sources now — run that command, then: npm start\n`));
     return 1;

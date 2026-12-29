@@ -24,7 +24,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { findElectron } from "./launch";
+import { electronPackageWithoutBinary, findElectron } from "./launch";
 
 /** Set to `1` to leave installation and building to whoever manages the machine. */
 export const PROVISION_ENV = "MINTER_GUI_NO_PROVISION";
@@ -46,6 +46,15 @@ export interface WindowSnapshot {
   nodeModules: boolean;
   /** Is Electron resolvable (locally or globally)? See findElectron. */
   electronInstalled: boolean;
+  /**
+   * Is the electron *package* in node_modules, regardless of its program?
+   *
+   * Package present + program absent is its own state, and the one an npm that holds
+   * install scripts leaves behind: `npm install` is satisfied, so it prints "up to
+   * date", and the ~100 MB program the package downloads in its postinstall is
+   * never fetched. Nothing to install — `npm rebuild electron` is the repair.
+   */
+  electronPackage: boolean;
   /** The version range package.json asks for, for a machine-wide install. */
   electronSpec: string;
   /** Are the TypeScript sources here at all? A packaged app ships without them. */
@@ -59,12 +68,19 @@ export interface WindowSnapshot {
 }
 
 export interface EnsureStep {
-  id: "install" | "build" | "build:app";
+  id: "install" | "electron-rebuild" | "build" | "build:app";
   /** One sentence for the terminal: why this is happening now. */
   why: string;
   command: string[];
   /** What the label says while it runs. */
   label: string;
+  /**
+   * The command that fixes the usual cause, printed if this step fails.
+   *
+   * `npm rebuild electron` cannot run an install script the npm is holding, so the
+   * failure of that step is exactly where the approval belongs.
+   */
+  hint?: string;
 }
 
 export interface EnsurePlan {
@@ -86,6 +102,8 @@ export function windowSnapshot(opts: {
   root?: string;
   distRoot?: string;
   electronInstalled?: boolean;
+  /** Is the electron package in node_modules, whatever state its program is in? */
+  electronPackage?: boolean;
   npm?: string | null;
   insideElectron?: boolean;
   exists?: (p: string) => boolean;
@@ -110,6 +128,9 @@ export function windowSnapshot(opts: {
     sourceMtime: newestSourceMtime(root, mtime),
     nodeModules: exists(path.join(root, "node_modules")),
     electronInstalled: opts.electronInstalled ?? Boolean(findElectron()),
+    electronPackage:
+      opts.electronPackage ??
+      (Boolean(electronPackageWithoutBinary()) || exists(path.join(root, "node_modules", "electron", "package.json"))),
     electronSpec: readElectronSpec(root),
     hasSources: exists(path.join(root, "src")),
     insideElectron: opts.insideElectron ?? Boolean((process.versions as Record<string, string | undefined>).electron),
@@ -282,7 +303,9 @@ export function planEnsure(
     return { steps: [], blocked: null, skipped: null };
   }
 
-  if (!snap.nodeModules || !snap.electronInstalled) {
+  // A missing *program* is not a missing package: when the package is there, an
+  // install is a no-op ("up to date") and the repair is the rebuild planned below.
+  if (!snap.nodeModules || (!snap.electronInstalled && !snap.electronPackage)) {
     steps.push({
       id: "install",
       why: !snap.nodeModules
@@ -290,6 +313,18 @@ export function planEnsure(
         : "Electron (the window's engine) is not installed",
       command: [snap.npm, "install", "--include=dev", "--no-audit", "--no-fund"],
       label: "installing dependencies",
+    });
+  }
+  if (!snap.electronInstalled && snap.electronPackage) {
+    // The package is there and its program is not: installing again changes nothing
+    // (`npm install` already believes the tree is complete), so the repair is to
+    // re-run the package's own installer.
+    steps.push({
+      id: "electron-rebuild",
+      why: "Electron's program is missing — the package is installed but the download its installer does never ran",
+      command: [snap.npm, "rebuild", "electron"],
+      label: "downloading Electron's program (npm rebuild electron)",
+      hint: "npm approve-scripts electron esbuild   (this npm holds install scripts; approve, then re-run)",
     });
   }
   if (cliStale) {
@@ -392,6 +427,7 @@ export function ensureWindow(opts: {
   const result = runEnsure(plan, { cwd: snap.root, run: opts.run, log: (label) => log(`  ${label}…`) });
   if (!result.ok) {
     warn(`\n  ❌ ${result.error}`);
+    if (result.failed?.hint) warn(`  → ${result.failed.hint}`);
     warn(`  → ${result.failed?.command.join(" ")}`);
     warn(`  the window will fall back to the shell menu until that succeeds\n`);
     return { ok: false, plan, error: result.error };

@@ -205,3 +205,55 @@ describe("the --gui entry point uses it", () => {
     expect(doc).toContain(PROVISION_ENV);
   });
 });
+
+describe("the Electron program that never downloaded", () => {
+  // Reported: `minter --gui` printed "installing dependencies… up to date in 653ms",
+  // then "Electron is not installed" — because an npm that holds install scripts
+  // leaves the package present and its ~100 MB program absent. Installing again is
+  // a no-op, so the plan has to name the repair.
+  const snap = {
+    root: "/repo",
+    cliPath: "/repo/dist/index.js",
+    cliBuilt: true,
+    cliMtime: 2_000,
+    mainPath: "/repo/dist/gui/app/main.js",
+    mainBuilt: true,
+    mainMtime: 2_000,
+    sourceMtime: 1_000,
+    nodeModules: true,
+    electronInstalled: false,
+    electronPackage: true, // ← the distinction this is about
+    electronSpec: ">=41.0.0",
+    hasSources: true,
+    insideElectron: false,
+    writable: true,
+    npm: "/usr/bin/npm",
+  };
+
+  it("plans npm rebuild electron, not another install", () => {
+    const plan = planEnsure(snap as any);
+    const rebuild = plan.steps.find((s) => s.id === "electron-rebuild");
+    expect(rebuild).toBeDefined();
+    expect(rebuild!.command).toEqual(["/usr/bin/npm", "rebuild", "electron"]);
+    // Not "install the dependencies again": npm would print "up to date" and stop.
+    expect(plan.steps.some((s) => s.id === "install" && s.why.includes("Electron"))).toBe(false);
+  });
+
+  it("says what to do when the rebuild itself is held back", () => {
+    const step = planEnsure(snap as any).steps.find((s) => s.id === "electron-rebuild")!;
+    // The one failure this step has is a held install script, so the remedy travels
+    // with the step rather than being left to whoever reads the error.
+    expect(step.hint).toMatch(/approve-scripts electron esbuild/);
+  });
+
+  it("does not plan a rebuild when the package is not there at all", () => {
+    const plan = planEnsure({ ...snap, nodeModules: false, electronPackage: false } as any);
+    expect(plan.steps.some((s) => s.id === "electron-rebuild")).toBe(false);
+    expect(plan.steps.some((s) => s.id === "install")).toBe(true);
+  });
+
+  it("does not plan a rebuild when the program is there", () => {
+    const plan = planEnsure({ ...snap, electronInstalled: true } as any);
+    expect(plan.steps.some((s) => s.id === "electron-rebuild")).toBe(false);
+  });
+});

@@ -228,6 +228,44 @@ describe("planUpdateSteps", () => {
     expect(labels(plan)).toEqual(["install", "build", "build:app"]);
   });
 
+  it("repairs the window's engine when its program is missing, before compiling", () => {
+    // A pull is when someone wants the checkout fixed, not just reported on: this is
+    // the state an npm that holds install scripts leaves (package installed, program
+    // absent), and `npm install` prints "up to date" for it forever.
+    const plan = planUpdateSteps({
+      root: "/r",
+      changed: ["src/mints-cli.ts"],
+      npm: "/usr/bin/npm",
+      exists: () => true,
+      electron: { packagePresent: true, programPresent: false },
+    });
+    expect(labels(plan)).toEqual(["electron-rebuild", "build"]);
+    expect(plan.steps[0].command).toEqual(["/usr/bin/npm", "rebuild", "electron"]);
+    // The failure this step has is a held install script; the remedy goes with it.
+    expect(plan.steps[0].hint).toMatch(/approve-scripts electron esbuild/);
+  });
+
+  it("leaves a healthy engine alone, and does not pretend to reinstall a missing package", () => {
+    const healthy = planUpdateSteps({
+      root: "/r",
+      changed: ["src/mints-cli.ts"],
+      npm: "/usr/bin/npm",
+      exists: () => true,
+      electron: { packagePresent: true, programPresent: true },
+    });
+    expect(labels(healthy)).toEqual(["build"]);
+
+    // Package absent: that is an install, which the dependency half already plans.
+    const absent = planUpdateSteps({
+      root: "/r",
+      changed: ["package.json"],
+      npm: "/usr/bin/npm",
+      exists: () => true,
+      electron: { packagePresent: false, programPresent: false },
+    });
+    expect(labels(absent)).toEqual(["install"]);
+  });
+
   it("plans nothing when the diff is docs-only and the build is current", () => {
     expect(planUpdateSteps({ root: "/r", changed: ["README.md"], npm: "/usr/bin/npm", ensure: () => [] }).steps).toEqual([]);
   });
