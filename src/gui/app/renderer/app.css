@@ -1,17 +1,24 @@
 /* ── minter window ────────────────────────────────────────────────────────────
-   The assay office: a docket about metal, not a dashboard.
+   A console for one job: minting, and the checks that come before it.
 
-   The window is a printed document. Paper, hairlines, one ink, one stamp. The
-   machine's own voice — the CLI's output, ANSI and all — is a transcript on the
-   same paper, re-inked so it is readable here. The single heavy black object in
-   the whole thing is the Run bar: the press handle.
+   The look is a corporate operations console — the register of a tool that belongs
+   to a desk, not a document that belongs to a printer. Four surfaces, one accent:
+
+     canvas   #f4f6f9   the desk the panels sit on
+     panel    #ffffff   the work surfaces, one border, one shadow, 10px corners
+     ink      #0f172a   text, and the bar at the top
+     accent   #1d4ed8   the one colour that means "this is the active thing"
+
+   Colour still means state and never decoration: red = this spends, refused or
+   stopped; green = finished cleanly; amber = a caveat worth reading before the
+   press. Those are the only three hues that carry meaning, and the accent is the
+   only other one in the window.
 
    Rules that keep it honest:
-   - colour means state, never decoration. stamp red = this spends / refused /
-     stopped. seal green = finished cleanly. everything else is ink or paper.
-   - a rule is a real boundary or it is not there. no cards, no shadows, no glow,
-     no gradients, no eyebrow labels.
-   - two typefaces, both vendored: Archivo for the document, IBM Plex Mono for
+   - every pane is a bordered surface on the canvas, so a pane boundary is visible
+     without drawing a rule through the page.
+   - the form is a table of attributes: label left, control right, one row each.
+   - two typefaces, both vendored: Archivo for the interface, IBM Plex Mono for
      anything a machine said or that you could type.
 
    No network, no images, no inline style: the window loads from file:// under
@@ -62,27 +69,48 @@
 }
 
 :root {
-  /* the sheet */
-  --paper: #e8e9e2;
-  --paper-2: #e4e5dc;
-  --paper-3: #d1d3c6;
+  /* the desk and the panels on it */
+  --canvas: #f4f6f9;
+  --panel: #ffffff;
+  --panel-2: #f8fafc;
+  --panel-3: #eef2f7;
 
-  /* ink */
-  --ink: #1b211a;
-  --ink-2: #59614f;
-  --ink-3: #616958;
+  /* the ink */
+  --ink: #0f172a;
+  --ink-2: #475569;
+  --ink-3: #64748b;
 
-  /* rules */
-  --rule: #c2c4b6;
-  --rule-2: #9ca091;
+  /* borders, two weights */
+  --line: #dbe2ea;
+  --line-2: #c3ccd9;
+
+  /* the accent: the active thing, and nothing else */
+  --accent: #1d4ed8;
+  --accent-ink: #1e40af;
+  --accent-wash: #eef2ff;
 
   /* state, and only state */
-  --stamp: #a83a1b;
-  --stamp-soft: rgba(168, 58, 27, 0.08);
-  --seal: #2e5b44;
+  --stamp: #b42318;
+  --stamp-soft: rgba(180, 35, 24, 0.07);
+  --seal: #067647;
+  --seal-soft: rgba(6, 118, 71, 0.08);
+  --warn: #b54708;
+  --warn-soft: #fffaeb;
 
-  --ui: "Archivo", ui-sans-serif, system-ui, sans-serif;
+  /* kept for the names the rest of this file already uses — as literals, not
+     var() aliases, because the contrast test reads these six-digit values */
+  --paper: #ffffff;
+  --paper-2: #f8fafc;
+  --paper-3: #eef2f7;
+  --rule: #dbe2ea;
+  --rule-2: #cbe0ea;
+
+  --ui: "Archivo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --radius: 10px;
+  --radius-sm: 6px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.04);
 
   --ease: cubic-bezier(0.25, 0.8, 0.25, 1);
 }
@@ -1805,4 +1833,1109 @@ body.resizing .splitter::before {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* ══ corporate console layer ═══════════════════════════════════════════════════
+   Everything above this line is the document this window used to be. Below it is
+   the console it is now: panes are surfaces on a canvas, controls are controls,
+   and the type scale is the one a desk instrument uses — 11px labels, 13px body,
+   12px machine voice.
+
+   Written as one layer rather than by editing 1800 rules in place, so there is a
+   single place to read when asking "what makes it look like that", and so the
+   layout can be judged against the old one by deleting this block.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+html,
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font: 400 13px/1.45 var(--ui);
+}
+
+/* ── the bar ─────────────────────────────────────────────────────────────── */
+
+.topbar {
+  height: 54px;
+  padding: 0 18px;
+  gap: 18px;
+  background: var(--ink);
+  border-bottom: 1px solid #0b1220;
+}
+
+.plate {
+  gap: 10px;
+  padding-right: 18px;
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.plate-name {
+  font: 600 17px/1 var(--ui);
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  text-transform: none;
+}
+
+.plate-kind {
+  font: 500 10px/1 var(--ui);
+  letter-spacing: 0.12em;
+  color: #94a3b8;
+}
+
+.palette-btn {
+  flex: 0 1 380px;
+  height: 32px;
+  gap: 9px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font: 400 12.5px/1 var(--ui);
+}
+.palette-btn:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.palette-btn kbd {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+
+/* ── the readout strip ───────────────────────────────────────────────────── */
+
+.strip {
+  height: 62px;
+  padding: 0 18px;
+  gap: 0;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.readout {
+  gap: 7px;
+  padding: 0 22px 0 0;
+  margin-right: 22px;
+  border-right: 1px solid var(--panel-3);
+}
+.readout:first-child {
+  padding-left: 2px;
+}
+.readout .k {
+  font: 600 9.5px/1 var(--ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.readout .v {
+  font: 500 13px/1.1 var(--ui);
+  letter-spacing: -0.005em;
+  color: var(--ink);
+}
+.readout.end .v {
+  font: 500 12px/1.1 var(--mono);
+  color: var(--ink-2);
+}
+.readout.handle {
+  cursor: pointer;
+  border-right: 1px solid var(--panel-3);
+}
+.readout.handle:hover .k {
+  color: var(--accent);
+}
+.readout .v.ok {
+  color: var(--seal);
+}
+.readout .v.hazard {
+  color: var(--stamp);
+}
+.readout .v.busy {
+  color: var(--accent);
+}
+
+/* ── the three panes, as surfaces on the desk ─────────────────────────────── */
+
+main {
+  --rail-w: 254px;
+  --console-w: 41%;
+  padding: 12px 14px 14px;
+  gap: 0;
+}
+
+.sidebar,
+.center,
+.console {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.splitter::before {
+  background: transparent;
+}
+
+/* ── the rail ─────────────────────────────────────────────────────────────── */
+
+.side-head {
+  align-items: center;
+  padding: 13px 14px 11px;
+  font: 600 10.5px/1 var(--ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+}
+.side-head .count {
+  font: 500 11px/1 var(--mono);
+  color: var(--ink-3);
+  padding: 2px 7px;
+  border-radius: 20px;
+  background: var(--panel-3);
+}
+
+.side-scroll {
+  padding: 8px 8px 16px;
+}
+
+.group-label {
+  padding: 14px 8px 6px;
+  font: 600 10px/1 var(--ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.g-line {
+  background: var(--panel-3);
+}
+.g-count {
+  font: 500 10.5px/1 var(--mono);
+  color: var(--ink-3);
+}
+
+.act {
+  gap: 9px;
+  padding: 7px 9px;
+  border: 0;
+  border-left: 0;
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  font: 400 13px/1.35 var(--ui);
+}
+.act:hover {
+  background: var(--panel-2);
+  color: var(--ink);
+}
+.act.sel {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.act.sel .glyph {
+  color: var(--accent);
+}
+.act .glyph {
+  color: var(--ink-3);
+}
+.act .bolt,
+.pal-item .bolt {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--stamp);
+}
+
+/* ── the work surface ─────────────────────────────────────────────────────── */
+
+.center {
+  padding: 20px 26px 16px;
+}
+
+.action-head {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.icon-tile {
+  border-radius: 8px;
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+.crumbs {
+  font: 500 10.5px/1 var(--ui);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.crumbs .sep {
+  color: var(--line-2);
+}
+#a-label {
+  font: 600 23px/1.2 var(--ui);
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+#a-summary {
+  font: 400 13px/1.55 var(--ui);
+  color: var(--ink-2);
+  max-width: 78ch;
+}
+.badge-send {
+  border: 1px solid rgba(180, 35, 24, 0.28);
+  border-radius: 20px;
+  background: var(--stamp-soft);
+  color: var(--stamp);
+  font: 600 10px/1 var(--ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 5px 10px;
+}
+
+/* the form: one attribute per row, label against the control */
+.fields {
+  padding-top: 4px;
+}
+.sec {
+  border-bottom: 1px solid var(--panel-3);
+  padding: 4px 0 2px;
+}
+.sec-head {
+  padding: 14px 0 8px;
+}
+.sec-head .label,
+.sec-head span {
+  font: 600 10px/1 var(--ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.sec-head .line {
+  background: var(--panel-3);
+}
+.field {
+  padding: 7px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+.field > label {
+  color: var(--ink);
+  font: 500 12.5px/1.35 var(--ui);
+}
+.field .req,
+.field label .required {
+  color: var(--stamp);
+}
+.field .flag,
+.field label .flag {
+  color: var(--ink-3);
+  font: 400 11px/1.35 var(--mono);
+}
+.field .hint,
+.field .help {
+  color: var(--ink-3);
+  font: 400 11.5px/1.45 var(--ui);
+}
+
+.field input[type="text"],
+.field input[type="number"],
+.field input[type="password"],
+.field select,
+.field textarea {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--ink);
+  font: 400 12.5px/1 var(--mono);
+  transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+.field select {
+  font-family: var(--ui);
+  font-size: 13px;
+}
+.field input:hover,
+.field select:hover,
+.field textarea:hover {
+  border-color: var(--ink-3);
+}
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+}
+.field input.bad,
+.field select.bad {
+  border-color: var(--stamp);
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.12);
+}
+
+/* the switch */
+.sw {
+  border-radius: 20px;
+}
+.sw-text {
+  font: 500 12px/1 var(--ui);
+  color: var(--ink-2);
+}
+
+/* ── the action bar: what it will do, then the press ─────────────────────── */
+
+.action-bar {
+  padding-top: 14px;
+}
+
+.hazard-tape {
+  height: 3px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(45deg, var(--warn) 0 6px, #fdb022 6px 12px);
+  opacity: 0.9;
+}
+
+.total {
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.total .cell {
+  padding-right: 22px;
+  margin-right: 22px;
+  border-right: 1px solid var(--line);
+}
+.total .cell .k {
+  font: 600 9.5px/1 var(--ui);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.total .cell .v {
+  font: 600 19px/1.15 var(--ui);
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.total .cell .sub {
+  font: 400 11px/1.2 var(--mono);
+  color: var(--ink-3);
+}
+
+.preview {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+}
+.preview .prompt {
+  color: var(--accent);
+  font-weight: 600;
+}
+.preview code {
+  font: 400 12px/1.5 var(--mono);
+  color: var(--ink-2);
+}
+.preview .copy-cmd {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--ink-3);
+}
+.preview .copy-cmd:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+#run.btn.run {
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #ffffff;
+  font: 600 12px/1 var(--ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  box-shadow: 0 1px 2px rgba(29, 78, 216, 0.28);
+  transition: background 120ms var(--ease), box-shadow 120ms var(--ease), transform 60ms var(--ease);
+}
+#run.btn.run:hover {
+  background: var(--accent-ink);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(29, 78, 216, 0.34);
+}
+#run.btn.run:active {
+  transform: translateY(1px);
+}
+#run.btn.run kbd {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+#run.btn.run[disabled],
+#run.btn.run.is-busy {
+  background: #e2e8f0;
+  color: var(--ink-3);
+  box-shadow: none;
+}
+#run.btn.run[disabled] kbd,
+#run.btn.run.is-busy kbd {
+  border-color: var(--line-2);
+  background: #ffffff;
+  color: var(--ink-3);
+}
+
+.run-note {
+  font: 400 11.5px/1.5 var(--ui);
+  color: var(--ink-2);
+}
+.warnings {
+  font: 400 12px/1.5 var(--ui);
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid rgba(181, 71, 8, 0.22);
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
+  margin-top: 10px;
+}
+
+/* ── the console ─────────────────────────────────────────────────────────── */
+
+.console-head {
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: 8px 12px;
+}
+.tabs {
+  gap: 4px;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--panel-3);
+}
+.tab {
+  padding: 6px 13px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 12px/1 var(--ui);
+  cursor: pointer;
+}
+.tab:hover {
+  color: var(--ink);
+}
+.tab.on {
+  background: #ffffff;
+  color: var(--accent-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.1);
+}
+
+.console-tools {
+  gap: 6px;
+}
+.filter-wrap {
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--ink-3);
+  padding: 0 8px;
+  height: 28px;
+}
+.filter-wrap input {
+  font: 400 12px/1 var(--ui);
+  color: var(--ink);
+}
+.btn.tiny {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--ink-2);
+  font: 500 11.5px/1 var(--ui);
+}
+.btn.tiny:hover {
+  border-color: var(--ink-3);
+  color: var(--ink);
+}
+.btn.tiny.on {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.console-body {
+  background: #ffffff;
+}
+#out,
+.out {
+  font: 400 12px/1.62 var(--mono);
+  color: #1e293b;
+  padding: 10px 12px;
+}
+.out .ln {
+  padding: 0 2px;
+}
+.out .ln.hit {
+  background: rgba(29, 78, 216, 0.06);
+  border-radius: 3px;
+}
+.out .ln.err {
+  color: var(--stamp);
+}
+.stamp {
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+  font: 500 11px/1 var(--mono);
+}
+.console-foot {
+  border-top: 1px solid var(--line);
+  background: var(--panel-2);
+  padding: 6px 12px;
+  font: 500 11px/1 var(--mono);
+  color: var(--ink-3);
+}
+
+.job-head {
+  background: var(--accent-wash);
+  border-bottom: 1px solid #dbe4ff;
+  color: var(--accent-ink);
+  font: 500 11.5px/1 var(--mono);
+}
+.job-state {
+  font-weight: 600;
+}
+.run-progress span {
+  background: var(--accent);
+}
+
+/* the table view */
+.tablev table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font: 400 11.5px/1.5 var(--mono);
+}
+.tablev thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+  font: 600 10px/1 var(--ui);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  padding: 8px 12px;
+  text-align: left;
+}
+.tablev tbody td {
+  border-bottom: 1px solid #f1f5f9;
+  padding: 7px 12px;
+  color: var(--ink);
+}
+.tablev tbody tr:hover td {
+  background: var(--panel-2);
+}
+
+/* the runs list */
+.runs .run-row {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  padding: 9px 12px;
+}
+.runs .run-row:hover {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+.r-label {
+  font: 500 12px/1.4 var(--mono);
+  color: var(--ink);
+}
+.r-time,
+.r-sub {
+  font: 400 11px/1.4 var(--mono);
+  color: var(--ink-3);
+}
+
+.out-empty {
+  color: var(--ink-3);
+}
+.out-empty p {
+  font: 400 12.5px/1.6 var(--ui);
+}
+.out-empty .dim {
+  color: var(--ink-3);
+}
+
+.empty h2 {
+  font: 600 19px/1.3 var(--ui);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.empty p {
+  color: var(--ink-2);
+  font: 400 13px/1.6 var(--ui);
+}
+
+/* ── overlays: search, wallet, toasts ─────────────────────────────────────── */
+
+.palette-box,
+.wallet-pop {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #ffffff;
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.18);
+}
+.pop-head h3 {
+  font: 600 14px/1 var(--ui);
+  color: var(--ink);
+}
+.pop-note,
+.pop-path {
+  font: 400 11.5px/1.5 var(--ui);
+  color: var(--ink-3);
+}
+.wallet-pop input {
+  height: 32px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  font: 400 13px/1 var(--mono);
+}
+.wallet-pop input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+}
+.palette-input {
+  border-bottom: 1px solid var(--line);
+}
+.palette-input input {
+  font: 400 13.5px/1 var(--ui);
+  color: var(--ink);
+}
+.pal-item.sel,
+.pal-item:hover {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+.palette-foot {
+  border-top: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--ink-3);
+  font: 400 11px/1 var(--ui);
+}
+
+.btn {
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--ink);
+  height: 32px;
+  padding: 0 13px;
+  font: 500 12.5px/1 var(--ui);
+}
+.btn:hover {
+  border-color: var(--ink-3);
+  background: var(--panel-2);
+}
+.btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+.btn.primary:hover {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+}
+.icon-btn {
+  border-radius: var(--radius-sm);
+  color: var(--ink-3);
+}
+.icon-btn:hover {
+  background: var(--panel-3);
+  color: var(--ink);
+}
+
+kbd,
+.palette-foot kbd {
+  border: 1px solid var(--line-2);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--ink-2);
+  font: 500 10.5px/1 var(--mono);
+  padding: 3px 5px;
+}
+
+.toasts .toast {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.16);
+  color: var(--ink);
+  font: 400 12.5px/1.4 var(--ui);
+  padding: 9px 13px;
+}
+.toasts .toast.bad {
+  border-left-color: var(--stamp);
+}
+.toasts .toast.ok {
+  border-left-color: var(--seal);
+}
+
+/* ── scrollbars, so a dense pane does not look like a 1998 list box ──────── */
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+  background-clip: content-box;
+}
+
+/* ── fit pass ─────────────────────────────────────────────────────────────── *
+ * The console is the pane with the widest content (the CLI's own table), so the
+ * split is set from that: the rail gives back what the accumulator pill added, and
+ * the console takes enough that a 74-column line lands without a horizontal scroll.
+ * The work surface is tightened so the whole docket — fields, total, press — is
+ * visible at 1440×1000 without scrolling, which is the size the docs are shot at.
+ * -------------------------------------------------------------------------- */
+
+main {
+  --rail-w: 236px;
+  --console-w: 43%;
+  padding: 12px 12px 12px;
+}
+
+.console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 12px;
+  padding: 8px 10px;
+}
+.console-tools {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.tabs {
+  flex: 0 0 auto;
+}
+
+.center {
+  padding: 16px 22px 12px;
+}
+
+.action-head {
+  padding-bottom: 12px;
+}
+#a-label {
+  font-size: 21px;
+}
+#a-summary {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.fields {
+  padding-top: 0;
+}
+.sec-head {
+  padding: 11px 0 6px;
+}
+.field {
+  padding: 5px 0;
+}
+.field input[type="text"],
+.field input[type="number"],
+.field select {
+  height: 30px;
+}
+.action-bar {
+  padding-top: 12px;
+}
+.total {
+  padding: 10px 14px;
+}
+.total .cell .v {
+  font-size: 17px;
+}
+#run.btn.run {
+  height: 42px;
+}
+
+/* ── density pass ─────────────────────────────────────────────────────────── *
+ * A console at 1440×1000 has to show the whole docket and a full output line at
+ * once: a form you have to scroll to find the press in is a form that hides the
+ * one control that matters. Row height 34, machine voice 11.5px — the two numbers
+ * that buy both.
+ * -------------------------------------------------------------------------- */
+
+.field {
+  padding: 4px 0;
+}
+.field input[type="text"],
+.field input[type="number"],
+.field select {
+  height: 28px;
+}
+.field .help,
+.field .hint {
+  font-size: 11px;
+  line-height: 1.35;
+  margin-top: 3px;
+}
+.sec-head {
+  padding: 9px 0 5px;
+}
+.sec-head .line {
+  height: 1px;
+}
+#a-summary {
+  max-width: 92ch;
+}
+.action-head {
+  padding-bottom: 10px;
+}
+.icon-tile {
+  width: 34px;
+  height: 34px;
+}
+
+#out,
+.out {
+  font-size: 11.5px;
+  line-height: 1.6;
+  padding: 9px 11px;
+}
+.console-foot {
+  padding: 5px 11px;
+  font-size: 10.5px;
+}
+
+.action-bar {
+  padding-top: 10px;
+}
+.total {
+  padding: 9px 13px;
+}
+.total .cell .v {
+  font-size: 16px;
+}
+.preview {
+  padding: 7px 9px;
+}
+.preview code {
+  font-size: 11.5px;
+}
+#run.btn.run {
+  height: 40px;
+}
+.run-note {
+  font-size: 11px;
+  line-height: 1.4;
+  margin-top: 7px;
+}
+.warnings {
+  font-size: 11.5px;
+  padding: 7px 10px;
+  margin-top: 8px;
+}
+
+/* ── the split, final ─────────────────────────────────────────────────────── *
+ * The rail holds names, the console holds 74-column machine output, the work
+ * surface is what is left. Set from the widest content rather than by taste: the
+ * rail needs 220 for "Scatter.art collection" plus its accumulator, and the console
+ * needs 74 monospace columns at 11.5px plus its padding.
+ * -------------------------------------------------------------------------- */
+
+main {
+  --rail-w: 220px;
+  --console-w: 44%;
+}
+#out,
+.out {
+  padding: 9px 10px;
+}
+.console-foot {
+  padding: 5px 10px;
+}
+.console-head {
+  padding: 8px 9px;
+}
+
+/* ── the fold ─────────────────────────────────────────────────────────────── *
+ * At 1440×1000 the docket fits without scrolling; on a shorter window the field
+ * list scrolls under the total. Tighten the rhythm so the common case is the one
+ * that fits, and let the rare case scroll.
+ * -------------------------------------------------------------------------- */
+
+.field {
+  padding: 3px 0;
+}
+.sec-head {
+  padding: 8px 0 4px;
+}
+.field .help,
+.field .hint {
+  font-size: 10.5px;
+  margin-top: 2px;
+}
+#a-summary {
+  line-height: 1.45;
+}
+.action-head {
+  padding-bottom: 8px;
+}
+
+/* ── last 30 pixels ───────────────────────────────────────────────────────── *
+ * Three things compete for the work surface's height: the docket heading, the
+ * fields, and the press. The heading gives back a couple of pixels, the summary
+ * block gives back the rest, and the field list gets a fade at the fold so a
+ * clipped row reads as "there is more" instead of "the layout is broken" — on a
+ * shorter window that row can never be shown without scrolling.
+ * -------------------------------------------------------------------------- */
+
+.center {
+  position: relative;
+}
+#a-label {
+  font-size: 19.5px;
+}
+.icon-tile {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+}
+.crumbs {
+  font-size: 9.5px;
+}
+.fields {
+  position: relative;
+}
+.fields::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 26px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0), #ffffff);
+}
+.total {
+  padding: 8px 12px;
+}
+.total .cell .v {
+  font-size: 15.5px;
+}
+#run.btn.run {
+  height: 38px;
+}
+.warnings {
+  padding: 6px 9px;
+  font-size: 11px;
+}
+#out,
+.out {
+  padding-right: 8px;
+}
+
+/* One more row at 1440×1000: 26px controls on a 3px rhythm. Dense, not cramped —
+   this is the density the CLI's own table sets, and it is the density of every
+   enterprise console anyone has used on purpose. */
+.field {
+  padding: 2px 0;
+}
+.field input[type="text"],
+.field input[type="number"],
+.field select {
+  height: 26px;
+}
+.sec-head {
+  padding: 6px 0 3px;
+}
+
+/* ── the empty state ──────────────────────────────────────────────────────── *
+ * A pane with nothing in it should say what to do next, centred, not pin its text
+ * to the top-left corner and leave a page of white below it. The examples become
+ * bordered chips: they are the shortest path to a first run.
+ * -------------------------------------------------------------------------- */
+
+.center > .empty {
+  justify-content: center;
+  align-items: flex-start;
+  padding-bottom: 8vh;
+}
+.empty svg {
+  color: #b9c6d8;
+  margin-bottom: 6px;
+}
+.empty h2 {
+  margin: 10px 0 8px;
+}
+.empty p {
+  max-width: 52ch;
+  color: var(--ink-2);
+}
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 18px;
+}
+.examples button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--ink);
+  font: 500 12.5px/1 var(--ui);
+  cursor: pointer;
+  transition: border-color 120ms var(--ease), background 120ms var(--ease), color 120ms var(--ease);
+}
+.examples button:hover {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+.examples button svg {
+  color: var(--accent);
+}
+.empty-keys {
+  color: var(--ink-3);
+  font: 400 11.5px/1 var(--ui);
+  gap: 10px;
+}
+.out-empty {
+  justify-content: center;
+  text-align: center;
+  align-items: center;
+}
+.out-empty .out-empty-mark {
+  color: #b9c6d8;
+  margin-bottom: 4px;
 }

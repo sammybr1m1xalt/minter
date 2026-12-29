@@ -577,52 +577,62 @@ identical because both faces read `src/gui/actions.ts`.
 
 ## Design notes
 
-The direction is **an assay office**: the window is a printed docket about metal,
-not a dashboard. Paper, hairlines, one ink, one stamp, and the machine's own output
-printed on the same sheet. The full reasoning, tokens and rejected directions are
-in [the design note](design.md); the rules it is built on:
+The direction is **a corporate operations console**: the window is a tool on a
+desk, not a document on a page. A light canvas, white panes with one border and one
+shadow, a single accent for the active thing, and state colour reserved for state.
+The full token list lives at the top of `src/gui/app/renderer/app.css`, which is the
+only place the look is defined; what it is built on:
 
-- **The readouts are the panel.** Seven cells, always visible, one fact each. Two of
-  them are controls as well as readouts, because a gauge you can turn is a switch —
-  and the wallet popover opens under its cell rather than in a corner of the window.
-- **The press is a hold.** Irreversible work takes continuous pressure: 400 ms, a
-  stamp fill from the left, `keep holding` while you keep it. Let go early and
-  nothing leaves. Lookups keep the click, because ceremony on a read is friction;
-  and the bar says which it is (`hold to run` vs `Run`) before you touch it.
-- **Hazard tape only where money can move.** A 45° stamp stripe marks the top of the
-  commit panel only for actions that can send, and `mode` says `▲ can spend` in the
+- **Four surfaces, one accent.** Canvas `#f4f6f9`, panels `#ffffff`, ink `#0f172a`,
+  accent `#1d4ed8`. The accent means *active* and nothing else: the selected action,
+  the focused field, the press. Everything else is structure.
+
+- **Three panes, each a surface.** The action list, the work surface and the console
+  are bordered cards on the canvas, separated by a resizable gutter rather than by a
+  rule drawn through the page. Every pane remembers its width.
+
+- **The readouts are the panel.** Seven cells across the top of the window — action,
+  chain, wallet, mode, clock, run, build — each a label over a value, in the order a
+  person checks them. Two are controls as well as readouts, because a gauge you can
+  turn is a switch; the wallet popover opens under its own cell.
+
+- **The form is a table of attributes.** Label left with the flag it becomes in mono,
+  control right, one row each, grouped Details / Limits / Timing with the rare fields
+  folded under More options. 26px controls on a 3px rhythm: dense enough that the
+  whole docket and the press fit at 1440×1000 without scrolling, which is the size
+  the images below are shot at.
+
+- **The press is a hold.** Irreversible work takes continuous pressure — 400 ms, a
+  fill from the left, `keep holding` while you keep it. Let go early and nothing
+  leaves. Lookups keep the click, because ceremony on a read is friction; the label
+  says which it is before you touch it.
+
+- **Money gets a second colour, and a stripe.** Amber hazard tape sits on top of the
+  commit panel only for actions that can send, and `mode` reads `▲ can spend` in the
   strip. Colour never travels alone: there is always a glyph or a word with it.
-- **The frame is yours.** Every vertical segment is resizable, by mouse or by
-  keyboard, and remembered. The sheet reacts to the pane it is in rather than to the
-  window, so a narrow console never squeezes the form into unreadable columns.
-- **The press panel is part of the frame.** The terms scroll in their own box that
-  ends at the panel's rule — the actuator is always in the same place.
-- **One black object.** The press is the only solid ink in the window — the actuating
-  handle. Everything else is paper, ink and a 1px rule. Buttons are hairline boxes;
-  nothing has a shadow, a gradient or a glow.
-- **Rules are structure.** A line on the page is a real boundary (masthead, section,
-  the gutter between docket and transcript) or it is not drawn. No cards, no
-  rounded corners on surfaces, no fills standing in for hierarchy.
-- **Colour means state, never decoration.** Stamp red = this spends / refused /
-  stopped. Seal green = finished cleanly. Everything else is ink on paper, which is
-  why a red line in the transcript is impossible to miss.
-- **The transcript is paper, re-inked.** The CLI's ANSI colours are mapped to inks
-  that work on a light sheet (red→stamp, green→seal, yellow→ochre, blue→indigo,
-  magenta→plum, cyan→teal), and lines are kept whole — the output's own columns are
-  never wrapped, so the tape scrolls sideways like a terminal rather than reflowing
-  a table into porridge.
-- **Two typefaces, both shipped.** Archivo (400/500/600) for the document, IBM Plex
-  Mono (400/500/600) for anything a machine said or you could type. Vendored as
-  woff2 in the renderer, ~90 KB with their OFL licences.
-- **Each field says which flag it becomes.** `--max-price` sits beside the label in
-  mono. The window is a driver over the CLI, so the flag is the honest name for the
-  input, and it teaches the command line as you go.
-- **Sentence case, no eyebrows.** Section heads are words, not tracked-out capitals;
-  no `mint / mints` crumb, no `·`-joined meta strings. An action's title is its name
-  and the sentence after the dash is the summary's job.
-- **Motion answers an action.** A spinning mark and a sweep while a child runs, a
-  140 ms toast entrance, a 110 ms button transition. Nothing animates on load. All
-  of it is off under `prefers-reduced-motion: reduce`.
+
+- **The console is a tool, not a transcript.** Tabs are a segmented control
+  (Output / Table / Runs), the machine's own voice is set at 11.5px mono on white so
+  a 74-column line lands without a horizontal scroll, and ANSI is re-mapped to inks
+  that work on a light surface (red→`#b42318`, green→`#067647`, yellow→`#b54708`,
+  blue→`#1d4ed8`, magenta→plum, cyan→teal). Lines are never wrapped.
+
+- **State colour is three colours.** Red = this spends, refused or stopped. Green =
+  finished cleanly. Amber = a caveat worth reading before the press. Nothing else in
+  the window is coloured for emphasis.
+
+- **Two typefaces, both shipped.** Archivo (400–700) for the interface, IBM Plex Mono
+  (400–600) for anything a machine said or you could type. Vendored as woff2 in the
+  renderer with their OFL licences: no network, and a font that fails to load is a
+  design that silently disappears.
+
+- **Every colour is checked, not chosen.** `test/gui-app-assets.test.ts` computes the
+  contrast ratio of every ink against every surface and fails below 4.5:1, so the
+  palette cannot drift into unreadable with a hand-picked hex.
+
+- **Motion answers an action.** A sweep while a child runs, a 140 ms toast entrance, a
+  120 ms control transition. Nothing animates on load, and all of it is off under
+  `prefers-reduced-motion: reduce`.
 
 ## Type and colour without a network
 
