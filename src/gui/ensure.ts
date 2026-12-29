@@ -129,15 +129,23 @@ export function windowSnapshot(opts: {
     opts.electronPackage ??
     (Boolean(electronPackageWithoutBinary()) || exists(path.join(root, "node_modules", "electron", "package.json")));
   const mainPath = path.join(distRoot, "gui", "app", "main.js");
-
+  // The window is main.js *and* the page it renders. Asking only about main.js said
+  // "the window is current" whenever the compile was newer than the sources, even if
+  // the page in dist/gui/app/renderer had never been copied — and `build:app` is what
+  // copies it, so the one step that would have fixed the window was the one step the
+  // plan left out. The oldest of the window's own outputs is the window's age.
+  const pageDir = path.join(distRoot, "gui", "app", "renderer");
+  const pageFiles = ["index.html", "app.js", "view-model.js", "app.css"].map((n) => path.join(pageDir, n));
+  const windowOutputs = [mainPath, ...pageFiles];
+  const builtOutputs = windowOutputs.filter((p) => exists(p));
   return {
     root,
     cliPath,
     cliBuilt: exists(cliPath),
     cliMtime: mtime(cliPath),
     mainPath,
-    mainBuilt: exists(mainPath),
-    mainMtime: mtime(mainPath),
+    mainBuilt: builtOutputs.length === windowOutputs.length,
+    mainMtime: builtOutputs.length ? Math.min(...builtOutputs.map((p) => mtime(p))) : 0,
     sourceMtime: newestSourceMtime(root, mtime),
     nodeModules: exists(path.join(root, "node_modules")),
     electronInstalled,

@@ -10,6 +10,7 @@
 // snapshot of the disk, and the runner is injected.
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -186,6 +187,74 @@ describe("windowSnapshot", () => {
     expect(s.mainBuilt).toBe(false);
     const plan = planEnsure(s, { disabled: false });
     expect(ids(plan)).toContain("build:app");
+  });
+});
+
+// ── what counts as "the window" ─────────────────────────────────────────────
+//
+// `minter --update` has one job: pull, rebuild what the pull touched, leave a window
+// that works. It missed one case — the compile was newer than the sources, so "the
+// window is stale" was false, while the page in dist/gui/app/renderer had never been
+// copied. The window then rendered last week's page and nothing said so. The fix is
+// in the rule, not in another command: the window is main.js *and* the page, and its
+// age is the older of the two.
+
+describe("the window includes the page it renders", () => {
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "minter-window-"));
+  const write = (root: string, rel: string, secondsAgo: number) => {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, "x");
+    const t = new Date(Date.now() - secondsAgo * 1000);
+    fs.utimesSync(full, t, t);
+  };
+  const PAGES = ["index.html", "app.js", "view-model.js", "app.css"];
+
+  /** A checkout whose sources were pulled a minute ago, then compiled. */
+  const checkout = (pageSecondsAgo: number) => {
+    const root = tmp();
+    write(root, "src/gui/app/renderer/app.css", 30); // the pull
+    write(root, "src/index.ts", 300);
+    write(root, "src/gui/app/main.ts", 300);
+    write(root, "dist/index.js", 200); // compiled after it
+    write(root, "dist/gui/app/main.js", 20);
+    for (const page of PAGES) write(root, `dist/gui/app/renderer/${page}`, pageSecondsAgo);
+    return root;
+  };
+  const planFor = (root: string) =>
+    planEnsure(windowSnapshot({ root, electronInstalled: true, npm: "/usr/bin/npm", insideElectron: false }), { disabled: false });
+
+  it("rebuilds when the page is older than the sources, even though main.js is newer", () => {
+    const root = checkout(900);
+    const snap = windowSnapshot({ root, electronInstalled: true, npm: "/usr/bin/npm", insideElectron: false });
+    // main.js is newer than every source: the old rule stopped here.
+    expect(snap.mainMtime).toBeLessThan(snap.sourceMtime);
+    expect(ids(planFor(root))).toContain("build:app");
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("does nothing when the page matches the sources", () => {
+    const root = checkout(10);
+    expect(ids(planFor(root))).not.toContain("build:app");
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("does not call a window built when the page was never copied", () => {
+    const root = checkout(10);
+    fs.rmSync(path.join(root, "dist/gui/app/renderer"), { recursive: true, force: true });
+    const snap = windowSnapshot({ root, electronInstalled: true, npm: "/usr/bin/npm", insideElectron: false });
+    expect(snap.mainBuilt).toBe(false);
+    expect(ids(planFor(root))).toContain("build:app");
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("copies the page before it checks for Electron", () => {
+    // `build:app` used to run preflight-electron first and stop there when Electron was
+    // missing — so the copy never happened, on the machines least likely to notice.
+    const pkg = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8"));
+    const script: string = pkg.scripts["build:app"];
+    expect(script.indexOf("copy-renderer")).toBeGreaterThan(-1);
+    expect(script.indexOf("copy-renderer")).toBeLessThan(script.indexOf("preflight-electron"));
   });
 });
 

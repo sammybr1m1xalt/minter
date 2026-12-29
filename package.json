@@ -21,7 +21,7 @@
     "gui:shot:headless": "npm run build && node scripts/shot-headless.cjs",
     "window:doctor": "electron scripts/window-doctor.cjs",
     "gui:shot": "npm run build:app && electron scripts/screenshot.cjs",
-    "build:app": "node scripts/preflight-electron.cjs && tsc -p tsconfig.gui.json && node scripts/copy-renderer.cjs",
+    "build:app": "tsc -p tsconfig.gui.json && node scripts/copy-renderer.cjs && node scripts/preflight-electron.cjs",
     "gui:web": "npm run build && node scripts/copy-renderer.cjs && node scripts/gui-web.cjs",
     "gui:gtk": "npm run build && node scripts/copy-renderer.cjs && node scripts/gui-gtk.cjs",
     "icons": "node scripts/make-icons.cjs",
