@@ -2,45 +2,62 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { appWindowArgs, findAppBrowser, openAppWindow, profileDir, searchPaths } from "../src/gui/app/browser";
+import { appWindowArgs, findAppBrowser, knownLocations, openAppWindow, profileDir, searchDirs } from "../src/gui/app/browser";
 
 // "Is there a window on this machine without Electron?" — the answer is yes if a
 // Chromium-family browser is installed, and these are the facts that decide it.
 
 describe("finding a browser that can open a window", () => {
-  const bin = (names: string[]) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "browsers-"));
-    for (const n of names) fs.writeFileSync(path.join(dir, n), "");
-    return { dir, env: { PATH: dir } as NodeJS.ProcessEnv };
+  // `exists` is injected, not read from the machine: an assertion about which browsers
+  // are installed is an assertion about the host, and CI runs on a runner that has
+  // Chrome in /usr/bin while this sandbox has none. The discovery order is the thing
+  // under test, so it is given a filesystem instead of asking for one.
+  const withFiles = (...files: string[]) => {
+    const set = new Set(files);
+    return (f: string) => set.has(f);
   };
 
   it("prefers Chrome, and knows what to call it", () => {
-    const { env } = bin(["chromium", "google-chrome-stable"]);
-    const found = findAppBrowser(env, "linux");
+    const found = findAppBrowser(
+      { PATH: "/usr/bin" } as NodeJS.ProcessEnv,
+      "linux",
+      withFiles("/usr/bin/chromium", "/usr/bin/google-chrome-stable")
+    );
     expect(found?.name).toBe("Chrome");
-    expect(found?.bin.endsWith("google-chrome-stable")).toBe(true);
+    expect(found?.bin).toBe("/usr/bin/google-chrome-stable");
   });
 
   it("takes Chromium when that is what is installed", () => {
-    const { env } = bin(["chromium"]);
-    expect(findAppBrowser(env, "linux")?.name).toBe("Chromium");
+    const found = findAppBrowser({ PATH: "/usr/bin" } as NodeJS.ProcessEnv, "linux", withFiles("/usr/bin/chromium"));
+    expect(found?.name).toBe("Chromium");
+  });
+
+  it("finds one that is not on PATH — a snap, a flatpak, an Applications bundle", () => {
+    expect(findAppBrowser({ PATH: "" } as NodeJS.ProcessEnv, "linux", withFiles("/snap/bin/chromium"))?.name).toBe("Chromium");
+    expect(
+      findAppBrowser(
+        { PATH: "", HOME: "/home/x" } as NodeJS.ProcessEnv,
+        "darwin",
+        withFiles("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+      )?.name
+    ).toBe("Chrome");
   });
 
   it("never offers Firefox: it has no --app, so it cannot give a window", () => {
-    const { env } = bin(["firefox"]);
-    expect(findAppBrowser(env, "linux")).toBeNull();
+    expect(findAppBrowser({ PATH: "/usr/bin" } as NodeJS.ProcessEnv, "linux", withFiles("/usr/bin/firefox"))).toBeNull();
   });
 
-  it("says nothing rather than guessing when there is no browser", () => {
-    expect(findAppBrowser({ PATH: "/nonexistent" } as NodeJS.ProcessEnv, "linux")).toBeNull();
+  it("says nothing rather than guessing when there is no browser at all", () => {
+    expect(findAppBrowser({ PATH: "/nonexistent" } as NodeJS.ProcessEnv, "linux", () => false)).toBeNull();
   });
 
-  it("looks where a distro or an AppImage actually puts things", () => {
-    const dirs = searchPaths("linux", { PATH: "/usr/bin" } as NodeJS.ProcessEnv);
-    expect(dirs).toContain("/snap/bin/chromium");
-    // macOS browsers are apps, not PATH entries.
-    const mac = searchPaths("darwin", { PATH: "/usr/bin" } as NodeJS.ProcessEnv);
-    expect(mac.some((d) => d.includes("Google Chrome.app/Contents/MacOS"))).toBe(true);
+  it("treats a snap, a flatpak and an .app as files, not as directories to append to", () => {
+    // The bug this pins: appending a name to `/snap/bin/chromium` looks for a directory
+    // called chromium, so an installed snap was invisible to the search.
+    expect(knownLocations("linux", {} as NodeJS.ProcessEnv)).toContain("/snap/bin/chromium");
+    const mac = knownLocations("darwin", { HOME: "/home/x" } as NodeJS.ProcessEnv);
+    expect(mac.some((p) => p.includes("Google Chrome.app/Contents/MacOS"))).toBe(true);
+    expect(searchDirs({ PATH: "/usr/bin:/usr/local/bin" } as NodeJS.ProcessEnv)).toEqual(["/usr/bin", "/usr/local/bin"]);
   });
 });
 

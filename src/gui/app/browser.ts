@@ -43,6 +43,7 @@ const PRETTY: Record<string, string> = {
   "Brave Browser": "Brave",
   "Microsoft Edge": "Edge",
   Vivaldi: "Vivaldi",
+  "com.google.Chrome": "Chrome",
   "chrome.exe": "Chrome",
   "msedge.exe": "Edge",
   "brave.exe": "Brave",
@@ -53,29 +54,35 @@ function platformKey(platform: NodeJS.Platform): string {
   return platform === "darwin" ? "darwin" : platform === "win32" ? "win32" : "linux";
 }
 
-/** Where a browser installed by a package manager or a drag-to-Applications lands. */
-export function searchPaths(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
-  const dirs = (env.PATH ?? "").split(path.delimiter).filter(Boolean);
-  const extra: string[] = [];
+/** Directories to look for a browser by name: PATH, which is where installs land. */
+export function searchDirs(env: NodeJS.ProcessEnv): string[] {
+  return (env.PATH ?? "").split(path.delimiter).filter(Boolean);
+}
+
+/**
+ * Exact files that are browsers, for the places that are not "a directory with a name
+ * in it": a snap, a flatpak export, a macOS .app bundle, a Windows Program Files path.
+ */
+export function knownLocations(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
+  const out: string[] = [];
   if (platform === "darwin") {
     for (const name of NAMES.darwin ?? []) {
-      extra.push(`/Applications/${name}.app/Contents/MacOS/${name}`);
-      if (env.HOME) extra.push(path.join(env.HOME, "Applications", `${name}.app`, "Contents", "MacOS", name));
+      out.push(`/Applications/${name}.app/Contents/MacOS/${name}`);
+      if (env.HOME) out.push(path.join(env.HOME, "Applications", `${name}.app`, "Contents", "MacOS", name));
     }
   }
   if (platform === "win32") {
     const roots = [env["PROGRAMFILES"], env["PROGRAMFILES(X86)"], env.LOCALAPPDATA].filter(Boolean) as string[];
     for (const root of roots) {
-      extra.push(
+      out.push(
         path.join(root, "Google", "Chrome", "Application", "chrome.exe"),
         path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
         path.join(root, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
       );
     }
   }
-  // A snap or flatpak keeps its binary outside PATH's usual places.
-  if (platform === "linux") extra.push("/snap/bin/chromium", "/var/lib/flatpak/exports/bin/com.google.Chrome");
-  return [...dirs, ...extra];
+  if (platform === "linux") out.push("/snap/bin/chromium", "/var/lib/flatpak/exports/bin/com.google.Chrome");
+  return out;
 }
 
 /**
@@ -97,15 +104,22 @@ export function findAppBrowser(
 ): AppBrowser | null {
   const key = platformKey(platform);
   const names = NAMES[key] ?? [];
-  const dirs = searchPaths(platform, env);
 
-  // By name, in preference order, over every directory — so a Chrome in ~/.local/bin
-  // is chosen over a Chromium in /usr/bin.
+  // By name, in preference order, over PATH — so a Chrome in ~/.local/bin is chosen
+  // over a Chromium in /usr/bin.
   for (const name of names) {
-    for (const dir of dirs) {
+    for (const dir of searchDirs(env)) {
       const candidate = path.join(dir, name);
       if (exists(candidate)) return { bin: candidate, name: PRETTY[name] ?? name };
     }
+  }
+  // Then the exact places that are files rather than "name in a directory". These are
+  // absolute paths on purpose: appending a name to `/snap/bin/chromium` looks for a
+  // directory called chromium, which is why a snap install used to be invisible.
+  for (const candidate of knownLocations(platform, env)) {
+    if (!exists(candidate)) continue;
+    const base = path.basename(candidate);
+    return { bin: candidate, name: PRETTY[base] ?? PRETTY[base.replace(/\.desktop$/, "")] ?? base };
   }
   return null;
 }
