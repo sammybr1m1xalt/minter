@@ -299,14 +299,7 @@ function pinnedElectron() {
 
 /** Is the electron *program* there, not just its package? Its postinstall fetches it. */
 function electronBinaryPresent() {
-  const dir = path.join(ROOT, "node_modules", "electron");
-  try {
-    const rel = fs.readFileSync(path.join(dir, "path.txt"), "utf8").trim();
-    if (rel) return fs.existsSync(path.join(dir, "dist", rel));
-  } catch (e) {
-    /* no path.txt yet: fall back to the directory it would live in */
-  }
-  return fs.existsSync(path.join(dir, "dist"));
+  return electronProgram().bin !== null;
 }
 
 function stepElectron() {
@@ -352,11 +345,37 @@ function stepElectron() {
   return false;
 }
 
-function electronBinary() {
-  const dir = path.join(ROOT, "node_modules", "electron", "dist");
-  if (!fs.existsSync(dir)) return null;
-  if (process.platform === "linux") return path.join(dir, "electron");
-  return dir; // existence is all that matters elsewhere
+/**
+ * Where Electron's *program* is, asked the way Electron itself asks.
+ *
+ * `path.txt` (written by electron's `install.js`) names the executable inside
+ * `dist/`; guessing `dist/electron` is only right on some platforms. Reporting
+ * "cannot inspect Electron's libraries" while the step above has just said
+ * "Electron present" is the worst of both: the reader cannot tell whether the
+ * window will open. So both questions are answered by this one function.
+ */
+function electronProgram(root = ROOT) {
+  const dir = path.join(root, "node_modules", "electron");
+  const dist = path.join(dir, "dist");
+  let rel = null;
+  try {
+    rel = fs.readFileSync(path.join(dir, "path.txt"), "utf8").trim() || null;
+  } catch (e) {
+    /* no path.txt: fall back to the platform's conventional name */
+  }
+  const conventional =
+    process.platform === "win32"
+      ? ["electron.exe"]
+      : process.platform === "darwin"
+        ? ["Electron.app/Contents/MacOS/Electron", "electron"]
+        : ["electron"];
+  const tried = [];
+  for (const name of [rel, ...conventional].filter(Boolean)) {
+    const candidate = path.join(dist, name);
+    tried.push(candidate);
+    if (fs.existsSync(candidate)) return { bin: candidate, tried };
+  }
+  return { bin: null, tried };
 }
 
 function detectPm() {
@@ -369,10 +388,14 @@ function stepSystemLibs() {
     ok(`system libraries (${process.platform}: none needed)`);
     return true;
   }
-  const bin = electronBinary();
-  if (!bin || !fs.existsSync(bin)) {
-    warn("cannot inspect Electron's libraries yet");
-    return true; // reported by stepElectron
+  const { bin, tried } = electronProgram();
+  if (!bin) {
+    // Name what was looked for: "cannot inspect" with no paths leaves the reader
+    // with nothing to check and no way to tell this from a broken install.
+    warn("no Electron program to inspect");
+    hint(`looked for: ${tried.join(", ") || path.join(ROOT, "node_modules", "electron", "dist")}`);
+    hint("npm rebuild electron   # its postinstall is what downloads it");
+    return true;
   }
   const ldd = spawnSync("ldd", [bin], { encoding: "utf8" });
   const missing = missingLibs(ldd.stdout || "");
@@ -528,6 +551,7 @@ module.exports = {
   nodeMajor,
   nodeOk,
   pinnedElectron,
+  electronProgram,
   missingLibs,
   packageFor,
   packagesForLibs,

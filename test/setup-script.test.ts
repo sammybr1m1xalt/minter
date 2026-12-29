@@ -6,6 +6,7 @@
 // the ones an operator can paste.
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -51,6 +52,60 @@ describe("the Electron step leaves the checkout clean", () => {
     const electron = calls.find((a) => a.includes("electron"));
     expect(electron).toBeDefined();
     expect(electron).toContain("--no-save");
+  });
+});
+
+describe("electronProgram", () => {
+  const mk = (files: Record<string, string>) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "electron-root-"));
+    for (const [rel, body] of Object.entries(files)) {
+      const file = path.join(root, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, body);
+    }
+    return root;
+  };
+
+  it("follows path.txt, which is what Electron itself uses", () => {
+    // The reported symptom: "Electron present" from one check and "cannot inspect"
+    // from the next, because the second guessed `dist/electron` instead of reading
+    // the name Electron recorded.
+    const root = mk({
+      "node_modules/electron/package.json": "{}",
+      "node_modules/electron/path.txt": "electron-custom",
+      "node_modules/electron/dist/electron-custom": "",
+    });
+    try {
+      expect(setup.electronProgram(root).bin).toBe(path.join(root, "node_modules/electron/dist/electron-custom"));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to the platform's conventional name when there is no path.txt", () => {
+    const name = process.platform === "win32" ? "electron.exe" : "electron";
+    const root = mk({
+      "node_modules/electron/package.json": "{}",
+      [`node_modules/electron/dist/${name}`]: "",
+    });
+    try {
+      expect(setup.electronProgram(root).bin).toBe(path.join(root, "node_modules/electron/dist", name));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("says which paths it tried when there is no program", () => {
+    const root = mk({ "node_modules/electron/package.json": "{}" });
+    try {
+      const found = setup.electronProgram(root);
+      expect(found.bin).toBeNull();
+      // Never an empty list: the message in stepSystemLibs prints exactly this.
+      expect(found.tried.length).toBeGreaterThan(0);
+      expect(found.tried[0]).toContain(path.join("node_modules", "electron"));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
