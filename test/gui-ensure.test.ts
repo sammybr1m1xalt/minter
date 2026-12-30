@@ -379,12 +379,13 @@ describe("an exit code is not an outcome", () => {
     npm: "/usr/bin/npm",
   };
 
-  const run = () => {
+  const run = (installPolicy?: () => any) => {
     const lines: string[] = [];
     const result = ensureWindow({
       root: "/repo",
       electronInstalled: false,
       electronPackage: true,
+      installPolicy,
       electronInstalledAfter: () => false, // the rebuild "succeeded" and changed nothing
       run: () => ({ status: 0 }),
       log: (l: string) => lines.push(l),
@@ -393,15 +394,37 @@ describe("an exit code is not an outcome", () => {
     return { result, text: lines.join("\n") };
   };
 
+  const held = () => ({
+    npmVersion: "11.17.0",
+    ignoreScripts: false,
+    supportsApprove: true,
+    pending: ["electron"],
+  });
+  const allowed = () => ({
+    npmVersion: "11.17.0",
+    ignoreScripts: false,
+    supportsApprove: true,
+    pending: [],
+  });
+
   it("does not claim the window is ready when the engine is still missing", () => {
     // (The snapshot is injected through planEnsure's own inputs in the unit above;
     // here the point is the verdict, so the real snapshot is allowed to say what it
     // says about this machine.)
-    const { result, text } = run();
+    const { result, text } = run(held);
     if (result.plan.steps.length === 0) return; // nothing planned here: nothing to verify
     expect(text).not.toContain("window ready");
     expect(result.ok).toBe(false);
     expect(text).toMatch(/approve-scripts/);
     expect(text).toContain("--no-allow-scripts-pin");
+  });
+
+  it("names the silent postinstall failure when scripts are already allowed", () => {
+    const { result, text } = run(allowed);
+    if (result.plan.steps.length === 0) return;
+    expect(result.ok).toBe(false);
+    expect(text).not.toMatch(/approve-scripts/);
+    expect(text).toMatch(/silent postinstall failure/);
+    expect(text).toMatch(/yauzl/);
   });
 });

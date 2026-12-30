@@ -24,7 +24,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { electronPackageWithoutBinary, findElectron, HELD_SCRIPTS_HINT } from "./launch";
+import { electronPackageWithoutBinary, findElectron, HELD_SCRIPTS_HINT, POSTINSTALL_SILENT_HINT } from "./launch";
 import { approveArgs, electronHeldBy, type InstallPolicy } from "./install-policy";
 
 /** Set to `1` to leave installation and building to whoever manages the machine. */
@@ -476,8 +476,12 @@ export function ensureWindow(opts: {
   // lines later. So the thing we asked for is checked, and the failure is reported
   // where it happened.
   if (result.ok && plannedEngineWork(plan) && !(opts.electronInstalledAfter ?? (() => Boolean(findElectron()))())) {
+    // npm returns 0 when a script is held AND when a script ran and silently
+    // failed to extract. Ask which one it was before naming a fix: telling an
+    // operator to approve scripts that are already allowed wastes their time.
+    const held = electronHeldBy(snap.installPolicy);
     warn(`\n  ❌ the window's engine is still missing after ${plan.steps.map((s) => s.id).join(", ")}`);
-    warn(`  → ${HELD_SCRIPTS_HINT}`);
+    warn(`  → ${held ? HELD_SCRIPTS_HINT : POSTINSTALL_SILENT_HINT}`);
     warn("  → npm rebuild electron                    (downloads the ~100 MB program)");
     warn("  the window will fall back to the shell menu until that succeeds\n");
     return { ok: false, plan, error: "Electron is still not installed after the repair step" };

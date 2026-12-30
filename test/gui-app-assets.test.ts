@@ -271,6 +271,26 @@ describe("app assets", () => {
     expect(csp).toContain("script-src 'self'");
     expect(csp).not.toContain("unsafe-inline");
     expect(csp).toContain("default-src 'none'");
+    // Browser mode's bridge talks to its own loopback server; without
+    // connect-src 'self', default-src 'none' blocks fetch/EventSource and the
+    // window shows "This window could not talk to minter".
+    expect(csp).toContain("connect-src 'self'");
+  });
+
+  it("asks for the encrypted wallet's passphrase in the console after a locked run", () => {
+    const html = fs.readFileSync(path.join(RENDERER_DIR, "index.html"), "utf8");
+    const js = fs.readFileSync(path.join(RENDERER_DIR, "app.js"), "utf8");
+    const css = fs.readFileSync(path.join(RENDERER_DIR, "app.css"), "utf8");
+    // Docked in the console body, under the run's own output.
+    expect(html).toMatch(/id="out"[\s\S]*id="wallet-ask"[\s\S]*id="ask-pass"[\s\S]*id="ask-unlock"/);
+    expect(html).toMatch(/id="ask-pass"[^>]*type="password"/);
+    expect(css).toMatch(/\.wallet-ask \{[^}]*position: absolute/);
+    // Exit 3 opens the console ask (not the popover), and a verified unlock
+    // re-runs the same action once without a second hold.
+    expect(js).toMatch(/if \(walletLocked\) \{[\s\S]*?openWalletAsk\(/);
+    expect(js).toMatch(/applyUnlock\(res, "console"\)/);
+    expect(js).toMatch(/void run\(true\)/);
+    expect(js).toMatch(/state\.autoRerunUsed/);
   });
 });
 

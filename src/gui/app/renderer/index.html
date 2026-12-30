@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; base-uri 'none'">
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
 <title>minter</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -202,6 +202,17 @@
     </div>
     <div class="console-body">
       <div id="out" class="out"></div>
+      <div id="wallet-ask" class="wallet-ask" role="group" aria-label="Encrypted wallet passphrase" hidden>
+        <div class="ask-head">
+          <span>encrypted wallet · passphrase needed to re-run</span>
+          <button id="ask-cancel" class="btn tiny" type="button">cancel</button>
+        </div>
+        <div class="ask-row">
+          <input id="ask-pass" type="password" placeholder="passphrase for wallets.json" autocomplete="off" spellcheck="false">
+          <button id="ask-unlock" class="btn tiny" type="button">unlock &amp; run</button>
+        </div>
+        <div id="ask-note" class="ask-note"></div>
+      </div>
       <button id="jump-latest" class="jump" type="button" hidden>jump to latest</button>
       <div id="tablev" class="tablev" hidden></div>
       <div id="runs" class="runs" hidden></div>

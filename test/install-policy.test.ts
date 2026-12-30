@@ -33,6 +33,9 @@ describe("reading what npm says is pending", () => {
     expect(pendingFromListing('["electron","esbuild"]')).toEqual(["electron", "esbuild"]);
     expect(pendingFromListing('{"pending":[{"name":"electron","version":"41.7.1"}]}')).toEqual(["electron"]);
     expect(pendingFromListing('{"allowScriptsPending":["Electron"]}')).toEqual(["electron"]);
+    // npm 11.17's `approve-scripts --allow-scripts-pending --json` spelling.
+    expect(pendingFromListing('{"allowScripts":["electron@41.7.1"]}')).toEqual(["electron@41.7.1"]);
+    expect(pendingFromListing('{"allowScripts":[]}')).toEqual([]);
   });
 
   it("takes plain lines when it is not JSON at all", () => {

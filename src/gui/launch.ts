@@ -105,6 +105,19 @@ export const MIN_ELECTRON_MAJOR = 22;
 export const HELD_SCRIPTS_HINT =
   "npm rebuild electron --foreground-scripts   (shows why)   ·   held by the allowScripts policy: npm approve-scripts --no-allow-scripts-pin electron esbuild   ·   held by ignore-scripts: npm config set ignore-scripts false --location=user";
 
+/**
+ * When the install script is NOT held but the binary is still absent, the script
+ * ran and silently failed to extract. Verified 2026-12-30 on Node 26.4.0:
+ * electron@41.7.1's postinstall (`extract-zip@2.0.1` → `yauzl@2.10.0`) stalls
+ * mid-stream on the first zip entry and exits 0, leaving only `dist/locales/`
+ * and no `path.txt`. npm therefore reports "rebuilt dependencies successfully"
+ * while the window's engine never appears. `overrides.yauzl = 3.4.0` fixes it.
+ */
+export const POSTINSTALL_SILENT_HINT =
+  "npm rebuild electron --foreground-scripts   (check whether install.js actually extracts)   ·   " +
+  "silent postinstall failure on Node >= 24 (yauzl 2.10.0 stalls inside extract-zip): npm install, then npm rebuild electron   ·   " +
+  "check ELECTRON_SKIP_BINARY_DOWNLOAD is unset";
+
 /** Major version of a semver-ish string, or null. */
 export function majorOf(version: string | null | undefined): number | null {
   const m = /^(\d+)/.exec((version ?? "").trim());
@@ -122,7 +135,7 @@ export function planWindowLaunch(input: LaunchInputs): LaunchPlan {
       return {
         kind: "menu",
         reason:
-          "Electron's package is installed, but the program it downloads afterwards never ran — this npm holds install scripts until they are approved.",
+          "Electron's package is installed, but the program it downloads afterwards never ran — this npm holds install scripts until they are approved, or its postinstall exited without extracting the binary.",
         hint: HELD_SCRIPTS_HINT,
         electronProbe: true,
         browserFallback: true,

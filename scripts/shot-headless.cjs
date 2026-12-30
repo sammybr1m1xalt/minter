@@ -102,7 +102,7 @@ const LINES = [
       onEnd: (cb) => { endSubs.push(cb); return () => {}; },
       // Test hooks, not part of the real bridge: let a screenshot end the run.
       _emit: (stream, line) => lineSubs.forEach((fn) => fn({ stream, line })),
-      _end: (exitCode) => endSubs.forEach((fn) => fn({ exitCode, endedAt: Date.now() })),
+      _end: (exitCode) => endSubs.forEach((fn) => fn({ exitCode, endedAt: Date.now(), walletLocked: exitCode === 3 })),
     };
   }, { actions: ACTIONS, lines: LINES, scenario, identity });
 
@@ -165,6 +165,13 @@ const LINES = [
   }
   if (scenario === "table") {
     await page.click('.tab[data-view="table"]');
+    await page.waitForTimeout(350);
+  }
+  if (scenario === "wallet-ask") {
+    await page.locator("button.act").filter({ hasText: /^Mints/ }).first().click();
+    await fillMints();
+    await press();
+    await page.evaluate(() => window.minter._end(3));
     await page.waitForTimeout(350);
   }
   if (scenario === "runs") {

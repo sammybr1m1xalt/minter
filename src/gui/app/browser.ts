@@ -136,6 +136,9 @@ export function appWindowArgs(url: string, profileDir: string): string[] {
     `--app=${url}`,
     `--user-data-dir=${profileDir}`,
     "--class=minter",
+    // Open at the window's designed width (the same 1440x1000 frame as the
+    // screenshots), so the three-column layout is there on first paint.
+    "--window-size=1440,1000",
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-features=Translate",

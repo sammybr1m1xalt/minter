@@ -81,7 +81,7 @@ export function pendingFromListing(out: string | null | undefined): string[] | n
   };
   if (Array.isArray(parsed)) take(parsed);
   else if (parsed && typeof parsed === "object") {
-    const keys = ["pending", "allowScriptsPending", "packages", "pendingScripts", "dependencies"];
+    const keys = ["pending", "allowScripts", "allowScriptsPending", "packages", "pendingScripts", "dependencies"];
     let found = false;
     for (const k of keys) {
       if (k in parsed) {

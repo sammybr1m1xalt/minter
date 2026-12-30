@@ -2939,3 +2939,57 @@ main {
   color: #b9c6d8;
   margin-bottom: 4px;
 }
+
+/* The passphrase asked in the console after a run stopped at exit 3. Docked at
+   the bottom of the readout, so the run's own output stays visible above it. */
+.wallet-ask {
+  position: absolute;
+  inset: auto 10px 10px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--stamp);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.16);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 4;
+}
+.wallet-ask[hidden] {
+  display: none;
+}
+.wallet-ask .ask-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink);
+  font: 600 12px/1.4 var(--ui);
+}
+.wallet-ask .ask-row {
+  display: flex;
+  gap: 8px;
+}
+.wallet-ask input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--ink);
+  padding: 0 10px;
+  font: 400 13px/1 var(--mono);
+}
+.wallet-ask input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+.wallet-ask .ask-note {
+  font: 400 11.5px/1.5 var(--ui);
+  color: var(--stamp);
+}
+.wallet-ask .ask-note:empty {
+  display: none;
+}

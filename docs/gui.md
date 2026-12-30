@@ -470,10 +470,14 @@ What that looks like in the window:
 
 1. the ranking / selector report / listing prices are printed in full — the run's work
    is not wasted;
-2. the run ends with `wallet locked`, the passphrase popover opens under the wallet
-   readout, and the note under the press says so;
-3. type the passphrase; the popover closes and the cursor goes to the bar. Nothing
-   starts on its own — sending is still a held press.
+2. the run ends with `wallet locked`, and a passphrase prompt opens **in the console
+   pane**, directly under that output (the note under the press says so too);
+3. type the passphrase there; it is checked against the wallet file before it is
+   kept. A wrong passphrase is refused inline with no re-run; a verified one closes
+   the prompt and **re-runs the same action** with `WALLETS_PASSPHRASE` passed to
+   the child. Cancel or `Esc` leaves the output and the bar ready instead.
+   The wallet readout's popover still works for volunteering the passphrase before
+   a run.
 
 Every refusal that happens **at the wallet** carries that code — not just the ones the
 loaders report — because the window has no other way to know that this particular
@@ -486,10 +490,10 @@ its own code and gets no passphrase panel, since unlocking would not have helped
 The TUI can: it owns a terminal, so a hidden prompt can be read and the keys are in hand
 before anything is planned. The window cannot — so it asks at the two moments where the
 answer is actually needed: **when you volunteer it** (click the wallet readout, checked
-against the file immediately) and **when a run stops for it** (exit 3, popover opens by
-itself, focus in the field). It deliberately does not ask before the press: most runs
-never reach a transaction, and a passphrase demanded up front for a report-only action is
-a question with no consequence.
+against the file immediately) and **when a run stops for it** (exit 3, the console's
+passphrase prompt opens itself with focus in the field). It deliberately does not ask
+before the press: most runs never reach a transaction, and a passphrase demanded up front
+for a report-only action is a question with no consequence.
 
 The strip says it before you press, too: with no passphrase held, a spend-capable action
 reads *"can spend, wallet locked — the run does its reading first, then asks for the key"*,
@@ -541,6 +545,9 @@ current one rather than kept from whenever it was drawn:
 | `gui-table.png` | `SHOT_SCENARIO=table SHOT_HEIGHT=1000 SHOT_END=0` — the same run, Table view |
 | `gui-wallet.png` | `SHOT_SCENARIO=wallet-locked SHOT_HEIGHT=940` — the passphrase panel, wallet locked |
 | `gui-reveal.png` | `--reveal-scan` with **Score rarity** ticked and **More options** open: `SHOT_SCENARIO=window SHOT_HEIGHT=980` plus `SHOT_EVAL` clicking that action, its rarity switch and the options toggle |
+
+The after-run console passphrase prompt can be captured with
+`SHOT_SCENARIO=wallet-ask SHOT_HEIGHT=1000 npm run gui:shot:headless`.
 
 `npm run gui:shot` captures the window to `shot.png` — useful on a headless box
 (`xvfb-run -a npm run gui:shot`) where "it compiles" is not the same as "it renders".

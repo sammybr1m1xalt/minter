@@ -36,8 +36,10 @@
     /** When the fire time was last set — the clock measures from here. */
     armedAt: 0,
     plan: null,
-    /** A run stopped at the locked wallet; the next unlock is the answer to it. */
+    /** A run stopped at the locked wallet; the console asks for the passphrase. */
     awaitingWallet: false,
+    /** True on the automatic re-run after an unlock, so a second lock cannot loop. */
+    autoRerunUsed: false,
   };
 
   let timer = null;
@@ -877,6 +879,24 @@
     $("pass").focus();
   }
 
+  /**
+   * The passphrase asked in the console after a run stopped at exit 3. It sits
+   * below the run's own output, not in a popover under the strip: the operator is
+   * looking at the console when the run ends, and the answer belongs right there.
+   */
+  function openWalletAsk(note = "") {
+    $("wallet-ask").hidden = false;
+    $("ask-note").textContent = note;
+    $("ask-pass").value = "";
+    $("ask-pass").focus();
+  }
+
+  function closeWalletAsk() {
+    $("wallet-ask").hidden = true;
+    $("ask-note").textContent = "";
+    $("ask-pass").value = "";
+  }
+
   function paintWallet() {
     // The strip cell is the readout and the handle at once, so there is no second
     // place for the wallet's state to disagree with itself.
@@ -1198,7 +1218,7 @@
         : !action.canSend
           ? "read-only, nothing is signed"
           : state.awaitingWallet
-            ? "that run stopped at the locked wallet — unlock it and hold again"
+            ? "that run stopped at the locked wallet — type the passphrase in the console to re-run"
             : !state.wallet.held
               ? "can spend, wallet locked — the run does its reading first, then asks for the key"
               : VM.isReady(action, state.values)
@@ -1229,6 +1249,8 @@
   function onPress(event) {
     const action = state.selected;
     if (!action) return;
+    // A deliberate press clears the one auto-retry granted by the last unlock.
+    state.autoRerunUsed = false;
     if (!action.canSend) {
       void run();
       return;
@@ -1237,9 +1259,10 @@
     beginHold(event);
   }
 
-  async function run() {
+  async function run(afterUnlock = false) {
     const action = state.selected;
     if (!action) return;
+    if (afterUnlock) state.autoRerunUsed = true;
     state.attempted = true;
     paintValidation();
     if (!VM.isReady(action, state.values)) {
@@ -1317,16 +1340,17 @@
     if (walletLocked) {
       // The one ending that is not a failure: the run reached the point where it
       // needs a key, found the wallet locked, and said so. The screening output is
-      // above and stands — ask for the passphrase here, after the run, where there
-      // is someone to answer. Nothing is auto-run on unlock: a spend is still a
-      // deliberate hold.
+      // above and stands — ask for the passphrase IN THE CONSOLE, right under that
+      // output, and re-run the same action once the file actually opens.
       state.awaitingWallet = true;
       paintRunNote(); // the note is the run's own explanation of where it stopped
-      openWalletPop();
-      $("wallet-note").className = "pop-note bad";
-      $("wallet-note").textContent =
-        "That run stopped here: the wallet is locked and it needed a key. Unlock it, then hold the bar to send.";
-      toast("Stopped where it needed the wallet. Its output is above; unlock and hold again.", "warn", "wallet locked");
+      appendLine("err", "  wallet locked — type the passphrase in the console to unlock and re-run");
+      setView("console");
+      openWalletAsk(
+        state.autoRerunUsed
+          ? "That passphrase did not open the wallet file — nothing was re-run."
+          : ""
+      );
     } else if (stopped) {
       // Deliberate: nothing was cancelled mid-flight that we can name, and the log
       // above says what had already happened.
@@ -1416,6 +1440,38 @@
       if (pop.contains(e.target) || $("wallet-chip").contains(e.target)) return;
       closeWalletPop();
     });
+    /**
+     * Both unlock surfaces (the wallet readout's popover and the console's
+     * after-run ask) go through one verdict. A verified unlock that answered a
+     * locked run re-runs that same action once; nothing is retried on a refusal.
+     */
+    async function applyUnlock(res, source) {
+      await refreshWallet();
+      // The note under the press names the wallet's state ("…wallet locked…"), so
+      // it has to be repainted the moment that state changes.
+      paintRunNote();
+      if (!res.held) {
+        if (source === "console") $("ask-note").textContent = res.note;
+        else $("wallet-note").textContent = res.note;
+        return;
+      }
+      closeWalletAsk();
+      closeWalletPop();
+      if (state.awaitingWallet) {
+        state.awaitingWallet = false;
+        paintRunNote();
+        // The console itself shows the new `$ …` line, so no toast is needed over
+        // the pane the operator is reading.
+        if (!state.autoRerunUsed) {
+          void run(true);
+          return;
+        }
+      } else {
+        toast(res.note, "ok", "unlocked");
+      }
+      $("run").focus();
+    }
+
     $("unlock").addEventListener("click", async () => {
       const pass = $("pass").value;
       if (!pass) return toast("Type the passphrase first.", "warn");
@@ -1423,30 +1479,33 @@
       $("pass").value = "";
       $("wallet-note").textContent = res.note;
       $("wallet-note").className = `pop-note ${res.held ? "ok" : "bad"}`;
-      await refreshWallet();
-      // The note under the press names the wallet's state ("…wallet locked…"), so it
-      // has to be repainted the moment that state changes — otherwise an unlocked
-      // window still claims to be locked, which is the one thing it must not do.
-      paintRunNote();
-      // A refusal is already written in the popover a few pixels away; repeating it
-      // in a toast is just noise. A success closes the popover, so it needs one.
-      if (res.held) {
-        closeWalletPop();
-        toast(res.note, "ok", "unlocked");
-        // The run that stopped at the gate is still on screen with all its output;
-        // hand the bar back with the cursor on it rather than starting anything.
-        if (state.awaitingWallet) {
-          state.awaitingWallet = false;
-          $("run").focus();
-          paintRunNote();
-          toast("Wallet unlocked. Hold the bar to run it again.", "ok", "ready");
-        }
-      } else {
-        $("wallet-note").classList.add("bad");
-      }
+      await applyUnlock(res, "popover");
     });
     $("pass").addEventListener("keydown", (e) => {
       if (e.key === "Enter") $("unlock").click();
+    });
+
+    async function unlockFromConsole() {
+      const pass = $("ask-pass").value;
+      if (!pass) {
+        $("ask-note").textContent = "Type the passphrase first.";
+        return;
+      }
+      $("ask-note").textContent = "";
+      const res = await api.unlock(pass);
+      $("ask-pass").value = "";
+      await applyUnlock(res, "console");
+    }
+    $("ask-unlock").addEventListener("click", () => void unlockFromConsole());
+    $("ask-pass").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") void unlockFromConsole();
+    });
+    $("ask-cancel").addEventListener("click", () => {
+      closeWalletAsk();
+      state.awaitingWallet = false;
+      paintRunNote();
+      $("run").focus();
+      toast("Unlock cancelled — nothing was sent.", "warn", "cancelled");
     });
     $("forget").addEventListener("click", async () => {
       await api.forget();
@@ -1501,6 +1560,7 @@
       if (e.key === "Escape") {
         if (state.palette.open) closePalette();
         closeWalletPop();
+        if (!$("wallet-ask").hidden) $("ask-cancel").click();
       }
     });
 
