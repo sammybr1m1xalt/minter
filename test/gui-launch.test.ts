@@ -56,6 +56,34 @@ describe("planWindowLaunch", () => {
     }
   });
 
+  // Every way the engine can fail has the same second answer, and it is not "go and
+  // fix your machine": the window is a renderer over a driver, and both can be served
+  // over loopback HTTP. Reported as "the electron module issue has persisted again,
+  // disabling the window from opening" — the window was the thing that should not
+  // have been disabled.
+  it("offers the browser window when the program never downloaded", () => {
+    const plan = planWindowLaunch({ ...base, binary: null, electronPackageWithoutBinary: true });
+    expect(plan.kind).toBe("menu");
+    if (plan.kind === "menu") expect(plan.browserFallback).toBe(true);
+  });
+
+  it("offers the browser window when Electron is not installed at all", () => {
+    const plan = planWindowLaunch({ ...base, binary: null });
+    expect(plan.kind).toBe("menu");
+    if (plan.kind === "menu") expect(plan.browserFallback).toBe(true);
+  });
+
+  it("does not offer it for the two reasons a browser would not help", () => {
+    // No display: a browser window needs one too. No build: the browser mode serves
+    // the same dist/, so it would fail in exactly the same way.
+    const noDisplay = planWindowLaunch({ ...base, platform: "linux", display: undefined });
+    expect(noDisplay.kind).toBe("menu");
+    if (noDisplay.kind === "menu") expect(noDisplay.browserFallback).toBeUndefined();
+    const noBuild = planWindowLaunch({ ...base, mainBuilt: false });
+    expect(noBuild.kind).toBe("menu");
+    if (noBuild.kind === "menu") expect(noBuild.browserFallback).toBeUndefined();
+  });
+
   it("falls back to the menu, with the fix, when Electron is not installed", () => {
     const plan = planWindowLaunch({ ...base, binary: null });
     expect(plan.kind).toBe("menu");

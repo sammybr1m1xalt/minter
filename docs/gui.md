@@ -575,6 +575,36 @@ terminal attached — so its prompts (including the wallet passphrase) work nati
 It opens no port either. See the menu's own notes in the section above; the rules are
 identical because both faces read `src/gui/actions.ts`.
 
+## When Electron will not run
+
+The window is a renderer over a driver, and neither needs Electron: `dist/gui/app/web.js`
+serves the same interface against the same driver over loopback HTTP. So every way the
+engine can fail ends in a window anyway, and `--gui` says why before it switches:
+
+```
+  Electron's package is installed, but the program it downloads afterwards never ran
+  → npm rebuild electron --foreground-scripts · npm approve-scripts electron · …
+
+  the same window, served locally (no Electron):
+  http://127.0.0.1:33023/?t=…
+```
+
+Two cases fall back, and they are the two that actually happen:
+
+| what happened | what it looks like | what `--gui` does |
+|---|---|---|
+| the package is installed, its postinstall never ran (an npm holding install scripts, a proxy that ate the ~100 MB download) | `path.txt` absent, `dist/` empty | prints the repair, opens the browser window |
+| the program is there but cannot execute — `libgtk-3.so.0` missing, the wrong architecture, a truncated download | the loader's own error, then a process that is gone | prints the loader error, opens the browser window |
+
+It does **not** fall back when there is no display (a browser window needs one too) or
+when the window was never built (the browser mode serves the same `dist/`, so it would
+fail the same way). `MINTER_GUI_WEB_TAB=1` leaves it in a normal browser tab instead of
+opening an app window.
+
+The repair is still offered rather than hidden: an Electron window is the better
+window, and the fallback is there so that not having it is not the same as not having
+the tool.
+
 ## Design notes
 
 The direction is **a corporate operations console**: the window is a tool on a

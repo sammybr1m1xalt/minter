@@ -318,6 +318,52 @@ function validateFlags(flags: CliFlags): string | null {
   return null;
 }
 
+
+/**
+ * The same window, without Electron.
+ *
+ * `dist/gui/app/web.js` serves the identical renderer against the identical driver
+ * over loopback HTTP: same rail, same form, same readouts, same runs. It exists for
+ * machines that cannot install Electron, and it is the right fallback for every way
+ * the engine can fail — a held install script, a proxy that eats the release
+ * download, a container with no libgtk, an arch with no build. None of those are
+ * reasons for a person to be told they cannot look at their own tool.
+ *
+ * Returns false when even that cannot start, so the caller can still fall back to
+ * the shell menu.
+ */
+async function openBrowserWindow(): Promise<boolean> {
+  try {
+    const [web, browser] = await Promise.all([import("./gui/app/web"), import("./gui/app/browser")]);
+    const gui = await web.startWebGui({ host: process.env.MINTER_GUI_WEB_HOST || "127.0.0.1" });
+    console.log("");
+    console.log(chalk.gray("  the same window, served locally (no Electron):"));
+    console.log(`  ${gui.url}`);
+    const found = process.env.MINTER_GUI_WEB_TAB === "1" ? null : browser.findAppBrowser();
+    if (found) {
+      try {
+        browser.openAppWindow(gui.url, { browser: found, profileDir: browser.profileDir() });
+        console.log(chalk.gray(`  opened as a window in ${found.name} — no tabs, no address bar.`));
+      } catch (e: any) {
+        console.log(chalk.gray(`  (could not open a browser window: ${e?.message ?? e}; paste the URL above)`));
+      }
+    }
+    return true;
+  } catch (e: any) {
+    console.log(chalk.gray(`  (the browser window could not start either: ${e?.message ?? e})`));
+    return false;
+  }
+}
+
+/** Hold the process open while the browser window is in use; the server owns it. */
+function waitForSignal(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const stop = () => resolve();
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  });
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
 
@@ -446,6 +492,8 @@ async function main(): Promise<void> {
       // shape on the way past; everything else — a missing library, a GPU
       // refusal, a crash — still prints. stdout is untouched.
       const noise = createNoiseFilter({ show: process.env.MINTER_GUI_STDERR === "all" });
+      const startedAt = Date.now();
+      let startFailed = false;
       const code = await new Promise<number>((resolve) => {
         const child = spawn(plan.binary, plan.args, { stdio: ["inherit", "inherit", "pipe"] });
         child.stderr?.setEncoding("utf8");
@@ -453,6 +501,7 @@ async function main(): Promise<void> {
           for (const line of noise.push(chunk)) process.stderr.write(`${line}\n`);
         });
         child.on("error", (e: Error) => {
+          startFailed = true;
           console.error(chalk.red(`\n❌ the window failed to start: ${e.message}\n`));
           resolve(1);
         });
@@ -465,17 +514,48 @@ async function main(): Promise<void> {
       });
       if (code !== 0) {
         console.log(
-          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command\n")
+          chalk.gray("\n  if that was a missing system library, `npm run setup:window` prints the install command")
         );
+        // An engine that cannot execute its own program — a missing libgtk-3, the
+        // wrong architecture, a truncated download — is not a crash to report and
+        // walk away from. If the window never became a window (it failed to spawn,
+        // or it died within a few seconds), open the same one without Electron.
+        const neverOpened = startFailed || Date.now() - startedAt < 5000;
+        if (neverOpened && (await openBrowserWindow())) {
+          console.log(chalk.gray("  → the Electron repair is optional: that is the same window\n"));
+          await waitForSignal();
+          closePrompts();
+          process.exit(0);
+        }
+        console.log("");
       }
       closePrompts();
       process.exit(code);
     }
-    // No window on this machine: say why, then give them the menu instead of a
-    // dead end. Both faces read the same registry, so nothing is lost.
+    // Say why first: a fallback that arrives without a reason is a mystery, and the
+    // reason is the whole content of the repair instructions below it.
     console.log("");
     console.log(chalk.yellow(`  ${plan.reason}`));
     console.log(chalk.gray(`  → ${plan.hint}`));
+
+    // No engine: open the same window without it.
+    //
+    // The browser mode is the same renderer and the same driver behind HTTP — every
+    // action, every readout, every run. Dropping straight to the shell menu because a
+    // 100 MB binary did not download is a worse answer than the window the person
+    // asked for, one launch path over.
+    if (plan.browserFallback) {
+      const opened = await openBrowserWindow();
+      if (opened) {
+        console.log(chalk.gray("  → the Electron repair is optional: that is the same window\n"));
+        // The server holds the event loop; the window closes when this process stops.
+        await waitForSignal();
+        closePrompts();
+        process.exit(0);
+      }
+    }
+    // No window on this machine: give them the menu instead of a dead end. Both
+    // faces read the same registry, so nothing is lost.
     if (plan.electronProbe) {
       // The claim above is only worth as much as its evidence: name every directory
       // that was tried and what was in it. This is what reconciles "--gui says no"

@@ -55,6 +55,18 @@ export type LaunchPlan =
       reason: string;
       hint: string;
       /**
+       * The engine is what is missing, so the same window can still be opened
+       * without it: the browser mode (`dist/gui/app/web.js`) is the same renderer,
+       * the same driver, over HTTP instead of IPC.
+       *
+       * This is the difference between "the window will not open" and "the window
+       * opens in a browser". A person who cannot install Electron — a held script
+       * policy, a proxy that eats the release download, a container without libgtk —
+       * is not a person who should be told to go and fix their machine before they
+       * can look at their own tool.
+       */
+      browserFallback?: boolean;
+      /**
        * Print the Electron search, path by path, when falling back.
        *
        * "Electron is not installed" is an assertion; on a machine where the setup
@@ -113,13 +125,15 @@ export function planWindowLaunch(input: LaunchInputs): LaunchPlan {
           "Electron's package is installed, but the program it downloads afterwards never ran — this npm holds install scripts until they are approved.",
         hint: HELD_SCRIPTS_HINT,
         electronProbe: true,
+        browserFallback: true,
       };
     }
     return {
       kind: "menu",
-      reason: "Electron is not installed, so there is no window to open.",
+      reason: "Electron is not installed, so there is no desktop window to open.",
       hint: "npm run setup:window",
       electronProbe: true,
+      browserFallback: true,
     };
   }
   if (!input.mainBuilt) {

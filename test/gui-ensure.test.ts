@@ -258,6 +258,30 @@ describe("the window includes the page it renders", () => {
   });
 });
 
+describe("the window that opens without Electron", () => {
+  it("opens the browser window before it drops to the shell menu", () => {
+    const src = fs.readFileSync(path.join(repo, "src/index.ts"), "utf8");
+    const block = src.slice(src.indexOf("if (plan.browserFallback)"), src.indexOf("falling back to the shell menu"));
+    // The order is the whole point: reason, then the window, then — only if that
+    // failed — the menu.
+    expect(block).toMatch(/openBrowserWindow\(\)/);
+    expect(src).toMatch(/async function openBrowserWindow/);
+    expect(src).toMatch(/startWebGui/);
+    const fallbackAt = src.indexOf("if (plan.browserFallback)");
+    const menuAt = src.indexOf("falling back to the shell menu");
+    expect(fallbackAt).toBeGreaterThan(-1);
+    expect(menuAt).toBeGreaterThan(fallbackAt);
+  });
+
+  it("also catches an engine that starts and dies on a missing library", () => {
+    const src = fs.readFileSync(path.join(repo, "src/index.ts"), "utf8");
+    // libgtk-3 missing is the commonest real cause: spawn succeeds, the loader
+    // fails, the process is gone before a window exists.
+    expect(src).toMatch(/startFailed/);
+    expect(src).toMatch(/Date\.now\(\) - startedAt < 5000/);
+  });
+});
+
 describe("the --gui entry point uses it", () => {
   it("provisions before it tries to import the window's code", () => {
     const src = fs.readFileSync(path.join(repo, "src/index.ts"), "utf8");
