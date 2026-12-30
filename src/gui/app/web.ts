@@ -145,21 +145,24 @@ export async function startWebGui(opts: WebGuiOptions = {}): Promise<WebGui> {
   const indexHtml = fs.readFileSync(path.join(dir, "index.html"), "utf8");
   // Injected, not edited: the renderer keeps its two script tags and its ordering,
   // and the bridge lands before them the way a preload script would.
-  const page = indexHtml
-    .replace(
-      '<script src="view-model.js"></script>',
-      `<script src="bridge.js?t=${encodeURIComponent(token)}"></script>\n<script src="view-model.js"></script>`
-    )
-    // The file:// page is `default-src 'none'` because it has no network at all, and
-    // that is still true here — but the bridge has to reach /api/call and /api/events
-    // on this page's own origin, which `default-src 'none'` forbids. So this transport
-    // grants the page exactly one permission and nothing else. Without it the window
-    // boots to "Failed to fetch" with a correct-looking page behind it.
-    // Only if the page does not already grant it: index.html now carries
-    // `connect-src 'self'` itself, and a second copy makes Chromium log
-    // "Ignoring duplicate Content-Security-Policy directive 'connect-src'" on a page
-    // that is otherwise fine.
-    .replace(/default-src 'none';(?!\s*connect-src)/, "default-src 'none'; connect-src 'self';");
+  let page = indexHtml.replace(
+    '<script src="view-model.js"></script>',
+    `<script src="bridge.js?t=${encodeURIComponent(token)}"></script>\n<script src="view-model.js"></script>`
+  );
+
+  // The file:// page is `default-src 'none'` because it has no network at all, and that
+  // is still true here — but the bridge has to reach /api/call and /api/events on this
+  // page's own origin, which `default-src 'none'` forbids. So this transport grants the
+  // page exactly one permission and nothing else; without it the window boots to
+  // "Failed to fetch" with a correct-looking page behind it.
+  //
+  // Only if the page does not already grant it: index.html carries `connect-src 'self'`
+  // itself now, and a second copy makes Chromium ignore the repeat and log "Ignoring
+  // duplicate Content-Security-Policy directive 'connect-src'" on every launch. A
+  // directive inside a longer policy counts, so this checks the page, not the neighbour.
+  if (!page.includes("connect-src")) {
+    page = page.replace("default-src 'none';", "default-src 'none'; connect-src 'self';");
+  }
 
   // One driver, one set of listeners, many connections — the same arrangement the
   // window has with its single webContents, and it keeps the driver's listener list
