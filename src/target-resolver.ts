@@ -50,6 +50,7 @@ const CHAIN_ALIASES: Record<string, string> = {
   "robinhood-chain": "robinhood", robinhood: "robinhood", rhoc: "robinhood",
   "arc-network": "arc", arc: "arc", circle: "arc",
   soneium: "soneium",
+  xlayer: "xlayer", "x-layer": "xlayer",
 };
 
 export function chainSlug(s: string | null | undefined): string {

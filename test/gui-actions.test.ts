@@ -4,6 +4,7 @@
 // never reaches argv.
 
 import { describe, expect, it } from "vitest";
+import { CHAINS } from "../src/chains";
 import { ACTIONS, COMMAND_FLAG, actionById, buildArgv } from "../src/gui/actions";
 
 const get = (id: string) => {
@@ -53,6 +54,20 @@ function requiredValues(action: ReturnType<typeof get>): Record<string, unknown>
   }
   return values;
 }
+
+  it("offers every chain in the table, X Layer included, with its id in the label", () => {
+    // The menu is derived from CHAINS, so this fails if a chain is added to the
+    // table without reaching the window — the reported defect the first time.
+    const mints: any = ACTIONS.find((a) => a.id === "mints");
+    const chain = mints.fields.find((f: any) => f.key === "chain");
+    const values = chain.options.map((o: any) => o.value);
+    expect(values).toContain("xlayer");
+    for (const c of CHAINS) expect(values).toContain(c.key);
+    const xlayer = chain.options.find((o: any) => o.value === "xlayer");
+    expect(xlayer.label).toBe("X Layer (196)");
+    // Still no implicit default: the first option is the empty "choose" entry.
+    expect(values[0]).toBe("");
+  });
 
 describe("buildArgv", () => {
   it("puts the subcommand first, then the fields in declaration order", () => {

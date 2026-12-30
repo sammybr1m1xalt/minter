@@ -25,6 +25,24 @@ describe("chain table", () => {
     expect(resolveChain(763373)?.name).toBe("Ink Sepolia");
   });
 
+  it("lists X Layer once, by key, by id, by alias and by pasted chain word", () => {
+    expect(CHAINS.filter((c) => c.key === "xlayer")).toHaveLength(1);
+    expect(resolveChain("xlayer")?.chainId).toBe(196);
+    expect(resolveChain("x-layer")?.key).toBe("xlayer");   // CHAIN_KEY_ALIASES
+    expect(resolveChain("X-Layer")?.key).toBe("xlayer");   // case-insensitive
+    expect(chainKeyFromId(196)).toBe("xlayer");
+    const x = resolveChain(196)!;
+    expect(x.nativeSymbol).toBe("OKB");
+    expect(x.explorer).toBe("https://www.oklink.com/xlayer");
+    // Every endpoint must be https and must have been reachable when the entry was
+    // written; a plain-http or wss endpoint here would be skipped by the provider
+    // builder and silently shrink the pool.
+    expect(x.rpc.public.length).toBeGreaterThanOrEqual(3);
+    for (const url of x.rpc.public) expect(url.startsWith("https://")).toBe(true);
+    // OKLink tx links are /<chain>/tx/<hash>, not /tx/<hash>.
+    expect(x.explorer).toContain("/xlayer");
+  });
+
   it("keeps mainnet Ink separate from Ink Sepolia", () => {
     expect(resolveChain("ink")?.chainId).toBe(57073);
     expect(CHAINS.filter((c) => c.chainId === 57073)).toHaveLength(1);

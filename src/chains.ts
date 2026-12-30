@@ -214,6 +214,51 @@ export const CHAINS: ChainProfile[] = [
       ],
     },
   },
+  {
+    // X Layer (OKX) mainnet — verified live 2026-12-23: eth_chainId 0xc4 = 196,
+    // OKB is the gas token (18 decimals), OKLink is the explorer. OpenSea's live
+    // /api/v2/chains does NOT list it, so only the chain-agnostic paths apply here
+    // (RPC, explorer links, generic mint probing, --hot, --classify, LP with an
+    // explicit --factory); do not claim OpenSea stage/payload support.
+    //
+    // Endpoints come from chainlist.org/chain/196 (the canonical list) and are
+    // ordered by probes taken from this machine, not by chainlist's own ranking —
+    // three of its eleven entries never answered, and one answered only once:
+    //   • rpc.ankr.com/xlayer 403 · lb.routeme.sh/rpc/evm/196 429 ·
+    //     endpoints.omniatech.io/v1/xlayer/… 521            — dropped, unusable
+    //   • 196.rpc.thirdweb.com gives eth_chainId then 429s everything else
+    //   • api.blockvectra.com gateway needs a key for eth_getLogs and has no
+    //     past-state eth_call, so it cannot be read from
+    //   • rpc.nodeflare.app/xlayer/public answers curl and then 403s the JSON-RPC
+    //     probe ethers sends ("non-JSON response"), so `minter doctor` reported it
+    //     as a blocker — a flaky entry in the pool is worse than a shorter pool
+    // The four kept below all answered eth_chainId, eth_blockNumber, a 20-block
+    // eth_getLogs and an eth_call 5,000 blocks back, through ethers and through
+    // `--doctor`. cold → warm latency: 102→51ms sentio · 151→89ms drpc ·
+    // 257→208ms okx · 690→244ms xlayer.tech
+    key: "xlayer",
+    chainId: 196,
+    name: "X Layer",
+    explorer: "https://www.oklink.com/xlayer",
+    nativeSymbol: "OKB",
+    // Wrapped OKB totalSupply(): 291,376…e18 200,000 blocks back against 289,633…e18
+    // at latest. It moves in both directions as OKB is wrapped and unwrapped, which
+    // is all the canary needs — an endpoint that answers past-state reads from
+    // latest returns the same number twice and must be caught.
+    historyCanary: {
+      to: "0xe538905cf8410324e03a5a23c1c177a474d59b2b",
+      data: "0x18160ddd",
+      label: "WOKB totalSupply()",
+    },
+    rpc: {
+      public: [
+        "https://xlayer-mainnet.rpc.sentio.xyz", // fastest of the five; eth_getLogs 129ms
+        "https://xlayer.drpc.org",               // 151ms cold; logs 298ms
+        "https://xlayerrpc.okx.com",             // official; 257ms cold, logs 356ms
+        "https://rpc.xlayer.tech",               // official; slow cold, 244ms warm
+      ],
+    },
+  },
 ];
 
 
@@ -228,6 +273,7 @@ const DEFAULT_EXPLORER = "https://basescan.org";
 const CHAIN_KEY_ALIASES: Record<string, string> = {
   bsc: "bnb",
   "ink-testnet": "ink-sepolia",
+  "x-layer": "xlayer",
 };
 
 // Resolve a chain by its numeric chainId (from the live network) or by its

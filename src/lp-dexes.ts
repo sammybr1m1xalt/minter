@@ -3,7 +3,7 @@
 // Every address below was verified LIVE on its chain's RPC (eth_chainId +
 // eth_getCode + selector / feeAmountTickSpacing / getPair / factory() checks)
 // before being recorded here. Never invent a factory for a chain: where no
-// verified deployment exists (arc, ink, soneium, longyu, and the V3 position
+// verified deployment exists (arc, ink, soneium, longyu, xlayer, and the V3 position
 // manager on robinhood), --lp-create refuses and requires an explicit
 // --factory / --version / --npm (or --router), still verified at runtime.
 

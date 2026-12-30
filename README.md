@@ -300,7 +300,7 @@ target. Aliases are in parentheses; `npm start -- --help` prints the short list.
 | `--wallets <spec>` (`-w`) | `all`, `N`, or `1,3,4` (1-based) | wizard, `--fcfs`, `--mints`, `--hot`, `--snipe`, `--tokens-hot`, `--tokens-ape`, `--token-buy`, `--lp-create` | Choose which loaded wallets send. An unknown spec, `0`, an out-of-range index or a duplicate is **refused** by name, not clamped. Interactive token flows also print a numbered wallet list and prompt for the choice (encrypted `wallets.json` asks for its passphrase once). `--mints` assigns wallets round-robin to selected selectors, `--hot` to targets, and `--tokens-hot`/`--tokens-ape` to picked tokens. |
 | `--quantity <n>` (`-q`, `--amount`) | integer `1..10000`, default `1` | wizard, `--fcfs`, `--mints` | NFTs per wallet. `--mints` also accepts `1:2,3:4` to set a quantity per **table rank** (unlisted ranks stay at 1). Checked against `walletLimit()` / `allowlistLimit()` / `mintedBy()` **before** any `--at` or `--watch-phase` wait. |
 | `--max-price <price>` (`-p`, `--maxprice`) | ETH decimal, `free`, `any` (`none` / `unlimited`), `0.05/unit`, `0.05total`; default no cap | wizard, `--fcfs` | Refuse a mint above the cap. A plain number is per NFT; `/unit` states that explicitly and `total` caps the whole mint. |
-| `--chain <key>` (`--chains` in `--hot`) | `ethereum`, `base`, `robinhood`, `arc`, `soneium`, `ink`, `longyu`, `bnb` (`bsc` alias) | every command | Chain to mint or read on. **Required**: nothing has a default chain. Say it here, name it in the target (`0xabc… on base`, an OpenSea link), or set `CHAIN` in `.env`; with none of the three, the command refuses and lists the chains. `--hot` additionally accepts comma-separated, space-separated and repeated keys plus `all`; aliases collapse to one scan each. |
+| `--chain <key>` (`--chains` in `--hot`) | `ethereum`, `base`, `robinhood`, `arc`, `soneium`, `ink`, `longyu`, `bnb` (`bsc` alias), `xlayer` (`x-layer` alias) | every command | Chain to mint or read on. **Required**: nothing has a default chain. Say it here, name it in the target (`0xabc… on base`, an OpenSea link), or set `CHAIN` in `.env`; with none of the three, the command refuses and lists the chains. `--hot` additionally accepts comma-separated, space-separated and repeated keys plus `all`; aliases collapse to one scan each. |
 | `--mode <nft\|token>` | `nft` (default flow) or `token` | wizard | Answer to step 2b, skipping the prompt: `nft` continues to quantity/target/mint, `token` enters the fungible-token handler menu. |
 | `--rpc <url>` | repeatable | `--mints`, `--hot`, `--reveal-scan`, `--snipe`, wizard token branch | Add an endpoint, overriding `.env` and the public fallbacks. Every endpoint is chain-id checked; ones on the wrong chain are dropped, not blasted at. |
 
@@ -431,6 +431,7 @@ A SeaDrop mint uses roughly **135,000 gas** for quantity 1.
 | Robinhood Chain | 4663 | ETH | robinhoodchain.blockscout.com |
 | Arc | 5042 | USDC | explorer.arc.io |
 | Soneium | 1868 | ETH | soneium.blockscout.com |
+| X Layer | 196 | OKB | oklink.com/xlayer |
 | Ink | 57073 | ETH | explorer.inkonchain.com |
 | Longyu | 668800 | BNB | explorer.longyu.network |
 | BNB Chain | 56 | BNB | bscscan.com |

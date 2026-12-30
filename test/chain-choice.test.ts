@@ -122,6 +122,8 @@ describe("chainSlug never invents Ethereum", () => {
     expect(chainSlug("mainnet")).toBe("ethereum");
     expect(chainSlug("base")).toBe("base");
     expect(chainSlug("Ink-Sepolia")).toBe("ink-sepolia");
+    expect(chainSlug("xlayer")).toBe("xlayer");
+    expect(chainSlug("X-Layer")).toBe("xlayer");
   });
 });
 

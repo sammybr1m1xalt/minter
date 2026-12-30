@@ -171,7 +171,7 @@ export function createRunLogger(opts: { mode: string; label?: string }): RunLogg
       const envKeys = [
         "CHAIN", "RPC_URL", "RPC_URL_BASE", "RPC_URL_ETHEREUM",
         "RPC_URL_ROBINHOOD", "RPC_URL_ARC", "RPC_URL_SONEIUM",
-        "RPC_URL_INK", "RPC_URL_LONGYU", "RPC_URL_BNB",
+        "RPC_URL_INK", "RPC_URL_LONGYU", "RPC_URL_BNB", "RPC_URL_XLAYER",
         "OPENSEA_API_KEY", "MAX_FEE_PER_GAS", "MAX_PRIORITY_FEE",
         "GAS_LIMIT", "NODE_ENV",
       ];
