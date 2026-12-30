@@ -1420,10 +1420,15 @@ export async function executeFcfsSnipe(opts: ExecuteSnipeOpts): Promise<SnipeRes
     gasLimit,
     targetStart,
     plan: _plan,
-    openSeaApiKey,
+    openSeaApiKey: explicitApiKey,
     slug,
     chainKey,
   } = opts;
+
+  // Callers normally thread the key returned by getValidApiKey(); fall back to
+  // the env key only when that option was omitted, so a live-phase payload
+  // fetch never goes out without X-API-KEY (401 "Missing an API Key").
+  const openSeaApiKey = explicitApiKey || process.env.OPENSEA_API_KEY?.trim() || null;
 
   if (quantity <= 0) throw new Error("Quantity must be at least 1.");
   if (walletKeys.length === 0) throw new Error("No wallet keys provided.");

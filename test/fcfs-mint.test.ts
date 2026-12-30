@@ -1,3 +1,5 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { SIGNED_GAS_FLOOR } from "../src/auto-gas";
 import {
@@ -161,5 +163,32 @@ describe("buildFcfsMintPlan", () => {
 
   it("keeps a real estimate", () => {
     expect(buildFcfsMintPlan({} as FcfsSignedPayload, 512_345, 1n, 1n, 2).gasLimit).toBe(512_345);
+  });
+});
+
+describe("live-phase API key threading", () => {
+  const src = (rel: string) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
+
+  /** The argument object of the executeFcfsSnipe({...}) call in a wizard. */
+  const snipeCallArgs = (rel: string): string => {
+    const text = src(rel);
+    const at = text.indexOf("executeFcfsSnipe({");
+    expect(at, `${rel}: executeFcfsSnipe call`).toBeGreaterThan(-1);
+    const end = text.indexOf("\n  });", at);
+    expect(end, `${rel}: end of snipe args`).toBeGreaterThan(at);
+    return text.slice(at, end);
+  };
+
+  it.each(["src/wizard.ts", "src/wizard-fcfs-new.ts"])(
+    "%s passes the resolved OpenSea key into the T-0 snipe",
+    (rel) => {
+      expect(snipeCallArgs(rel)).toMatch(/openSeaApiKey:\s*apiKey\s*\|\|\s*undefined/);
+    }
+  );
+
+  it("falls back to the env key when a caller omits openSeaApiKey", () => {
+    expect(src("src/fcfs-mint.ts")).toMatch(
+      /const openSeaApiKey\s*=\s*explicitApiKey\s*\|\|\s*process\.env\.OPENSEA_API_KEY\?\.trim\(\)\s*\|\|\s*null/
+    );
   });
 });

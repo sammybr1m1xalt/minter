@@ -294,6 +294,9 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
 
   const keyResult = await getValidApiKey({ timeoutMs: 8000, wallets: walletKeys.length });
   const apiKey = keyResult?.api_key || undefined;
+  // `api_key_set` at startup only names OPENSEA_API_KEY in the environment; a
+  // minted/refreshed key can differ, so record what this run actually resolved.
+  log.field("api_key_ready", !!apiKey);
   console.log(chalk.gray(`  Key source: ${keyResult?.source || "none"}`));
 
   if (keyResult) {
@@ -1433,6 +1436,10 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         plan: mintPlan,
         payloads: preFetched,
         sessions: sessionResults.map((sr) => sr.session),
+        // T-0 payload fetches (pre-poll, fallback, straggler retries) use this
+        // key; omitting it left the live phase running session-only and hitting
+        // 401 "Missing an API Key".
+        openSeaApiKey: apiKey || undefined,
         slug: slug || undefined,
         chainKey,
         maxPriceWei,

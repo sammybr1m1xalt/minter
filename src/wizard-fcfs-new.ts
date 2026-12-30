@@ -844,6 +844,9 @@ export async function runFcfsBranch(
     targetStart: targetStart || startsAt,
     plan: mintPlan,
     payloads: preFetched,
+    // T-0 payload fetches need the same key as the pre-fetch; without it the
+    // live-phase retries run session-only and get 401 Missing an API Key.
+    openSeaApiKey: apiKey || undefined,
     // The snipe re-fetches a payload per wallet when a pre-fetch came back null.
     // Without slug/chainKey that fetch cannot reach the GraphQL or REST branch
     // and silently falls back to on-chain discovery.
