@@ -155,7 +155,11 @@ export async function startWebGui(opts: WebGuiOptions = {}): Promise<WebGui> {
     // on this page's own origin, which `default-src 'none'` forbids. So this transport
     // grants the page exactly one permission and nothing else. Without it the window
     // boots to "Failed to fetch" with a correct-looking page behind it.
-    .replace("default-src 'none';", "default-src 'none'; connect-src 'self';");
+    // Only if the page does not already grant it: index.html now carries
+    // `connect-src 'self'` itself, and a second copy makes Chromium log
+    // "Ignoring duplicate Content-Security-Policy directive 'connect-src'" on a page
+    // that is otherwise fine.
+    .replace(/default-src 'none';(?!\s*connect-src)/, "default-src 'none'; connect-src 'self';");
 
   // One driver, one set of listeners, many connections — the same arrangement the
   // window has with its single webContents, and it keeps the driver's listener list

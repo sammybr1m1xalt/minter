@@ -145,6 +145,8 @@ describe("the server", () => {
     open.push(opened);
     const html = await (await fetch(`http://127.0.0.1:${new URL(opened.url).port}/?t=tok`)).text();
     expect(html).toContain("connect-src 'self'");
+    // Said once. A duplicate makes Chromium ignore the second copy and log about it.
+    expect(html.match(/connect-src/g) ?? []).toHaveLength(1);
     // Nothing else is loosened: the page still cannot load anything off-origin.
     expect(html).toContain("default-src 'none'");
     expect(html).not.toMatch(/connect-src \*/);
