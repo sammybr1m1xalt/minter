@@ -1,0 +1,59 @@
+// A screenshot of the window on its real launch path, without Electron.
+//
+//   npm run gui:web                       (note the URL it prints, token and all)
+//   SHOT_OUT=shot.png node scripts/shot-web.cjs "http://127.0.0.1:PORT/?t=TOKEN"
+//
+// Unlike shot-headless.cjs this stubs nothing: the page is served by startWebGui, the
+// bridge is the HTTP one, the driver is the real GuiDriver and the child is the real
+// dist/index.js. It runs the Hot action, waits for the report, ticks two ranks and
+// saves what it sees. The first run of this script is what found that browser mode was
+// spawning scripts/gui-web.cjs instead of the CLI.
+const { chromium } = require("playwright-core");
+const sparticuz = require("@sparticuz/chromium");
+
+const URL = process.argv[2];
+
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: await sparticuz.executablePath(),
+    args: [...sparticuz.args, "--force-device-scale-factor=2"],
+    defaultViewport: { width: 1440, height: 1000, deviceScaleFactor: 2 },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
+  page.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+  page.on("console", (m) => { if (m.type() === "error") console.log("CONSOLE", m.text()); });
+  await page.goto(URL);
+  await page.waitForTimeout(1200);
+
+  await page.locator("button.act").filter({ hasText: /^Hot/ }).first().click();
+  await page.waitForTimeout(300);
+  await page.selectOption("#f-chain", "ink-sepolia");
+  await page.waitForTimeout(200);
+
+  const box = await page.locator("#run").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+
+  try {
+    await page.locator(".rp-row").first().waitFor({ timeout: 90000 });
+  } catch (e) {
+    await page.screenshot({ path: (process.env.SHOT_OUT || "shot-web.png").replace(/\.png$/, "-failed.png") });
+    const out = await page.locator("#out").innerText().catch(() => "(no #out)");
+    console.log("NO PICKER. console tail:\n" + out.slice(-1200));
+    throw e;
+  }
+  const rows = await page.locator(".rp-row").count();
+  await page.locator(".rp-row").nth(0).click();
+  await page.waitForTimeout(150);
+  await page.locator(".rp-row").nth(2).click();
+  await page.waitForTimeout(600);
+  const argv = await page.locator("#argv-preview").textContent();
+  await page.screenshot({ path: process.env.SHOT_OUT || "shot-web.png" });
+  console.log("LIVE rows=" + rows + " argv=" + JSON.stringify(argv));
+  await browser.close();
+})().catch((e) => {
+  console.error("FAILED", e.message);
+  process.exit(1);
+});

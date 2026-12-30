@@ -1,6 +1,8 @@
 // The window's pure logic. It runs as a classic script in the app, so it is
 // loaded here through its UMD shim — the same file, not a copy.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import VM from "../src/gui/app/renderer/view-model.js";
 import { ACTIONS, actionById } from "../src/gui/actions";
@@ -256,6 +258,108 @@ describe("parseTable", () => {
   it("sees through colour codes", () => {
     const t = VM.parseTable(["\u001b[32mh1 | h2 | h3 | h4\u001b[39m", "\u001b[32mv1 | v2 | v3 | v4\u001b[39m"]);
     expect(t!.header).toEqual(["h1", "h2", "h3", "h4"]);
+  });
+});
+
+// #{rank} out of the `--hot` table, padded exactly the way src/hot-cli.ts prints it.
+const hotLine = (rank: number, address: string, name: string, type: string, mints: number, minters: number, cost: string, limit: string) =>
+  `  ${String(rank).padStart(2)} ${address.padEnd(44)} ${name.padEnd(20)} ` +
+  `${type.padEnd(10)} ${String(mints).padStart(5)} ${String(minters).padStart(8)}  ` +
+  `${cost.padEnd(18)} ${limit}`;
+
+const A1 = "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D";
+const A2 = "0x8f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a";
+const A3 = "0x5f2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+const HEAD = "  #  contract                                        name                  type       mints  minters  cost                 limit";
+
+describe("parseReport", () => {
+  const block = [
+    "",
+    "\u001b[1m\u001b[37mink-sepolia — 30m — top 3 by distinct minters\u001b[39m\u001b[22m",
+    HEAD,
+    "     limit = cap only (no wallet loaded, so minted count cannot be read)",
+    hotLine(1, A1, "Pulls by Toadz", "seadrop", 42, 18, "0.001 ETH", "0/5"),
+    hotLine(2, A2, "Test contract", "erc721", 12, 7, "0.002 ETH", "3/10"),
+    hotLine(3, A3, "", "erc20-like", 3, 2, "unknown", "\u001b[31mEXHAUSTED\u001b[39m"),
+    "",
+    "trailing prose that is not a row",
+  ];
+
+  it("reads the ranked table the CLI printed, rank for rank", () => {
+    const rows = VM.parseReport(block);
+    expect(rows.map((r: { rank: number }) => r.rank)).toEqual([1, 2, 3]);
+    expect(rows.map((r: { address: string }) => r.address)).toEqual([A1, A2, A3]);
+    expect(rows[0]).toEqual({
+      rank: 1,
+      address: A1,
+      name: "Pulls by Toadz",
+      type: "seadrop",
+      mints: 42,
+      minters: 18,
+      cost: "0.001 ETH",
+      limit: "0/5",
+    });
+  });
+
+  it("keeps a nameless contract's type, and an exhausted cap as words", () => {
+    const third = VM.parseReport(block)[2];
+    expect(third.name).toBe("");
+    expect(third.type).toBe("erc20-like");
+    expect(third.limit).toBe("EXHAUSTED");
+    expect(third.cost).toBe("unknown");
+  });
+
+  it("stops at the end of the table and ignores everything around it", () => {
+    // Only three rows exist even though prose follows; the note under the header
+    // and the flags line the CLI may print are not rows either.
+    expect(VM.parseReport(block).length).toBe(3);
+    const withFlags = [HEAD, hotLine(1, A1, "Foo", "erc721", 9, 4, "0.001 ETH", "0/5"), "     flags: new"];
+    expect(VM.parseReport(withFlags).length).toBe(1);
+  });
+
+  it("returns nothing rather than guessing when there is no table", () => {
+    expect(VM.parseReport([])).toEqual([]);
+    expect(VM.parseReport(["minter --hot --chain ink-sepolia", "Nothing minted in this window."])).toEqual([]);
+    // A table with no rows under it is a report of zero contracts, not a crash.
+    expect(VM.parseReport([HEAD, ""])).toEqual([]);
+  });
+
+  it("reads a captured report from the real CLI, byte for byte", () => {
+    // test/fixtures/hot-report-ink-sepolia.txt is `node dist/index.js --hot --chain
+    // ink-sepolia --window 1h --top 5` with FORCE_COLOR=1 and the no-TTY refusal.
+    // It caught a parser that read `erc721` as the type `erc` with 721 mints, which
+    // a hand-padded fixture had hidden — so the real bytes stay in the suite.
+    const raw = readFileSync(join(__dirname, "fixtures/hot-report-ink-sepolia.txt"), "utf8");
+    const rows = VM.parseReport(raw.split("\n"));
+    expect(rows.length).toBe(5);
+    expect(rows.map((r: { type: string }) => r.type)).toEqual([
+      "erc20-like",
+      "erc20-like",
+      "erc721",
+      "erc20-like",
+      "erc20-like",
+    ]);
+    expect(rows.map((r: { mints: number }) => r.mints)).toEqual([48, 3, 40, 23, 6]);
+    expect(rows.map((r: { minters: number }) => r.minters)).toEqual([48, 2, 1, 1, 1]);
+    expect(rows[2]).toEqual({
+      rank: 3,
+      address: "0x1ce27c412f1ee86c048729617de56e23b4122a1e",
+      name: "Perple Seas Ships",
+      type: "erc721",
+      mints: 40,
+      minters: 1,
+      cost: "unknown",
+      limit: "cap ? · no wallet",
+    });
+  });
+
+  it("skips lines whose address is not a 40-digit 0x address", () => {
+    const rows = VM.parseReport([
+      HEAD,
+      "   1 0xdeadbeef                        Short           erc721         1        1  0.001 ETH          0/5",
+      hotLine(2, A2, "Real", "erc721", 1, 1, "0.001 ETH", "0/5"),
+    ]);
+    expect(rows.map((r: { address: string }) => r.address)).toEqual([A2]);
   });
 });
 

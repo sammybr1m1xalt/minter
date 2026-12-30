@@ -6,6 +6,7 @@
 // action registry) and the two devDependencies used for it.
 const { chromium } = require("playwright-core");
 const sparticuz = require("@sparticuz/chromium");
+const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
@@ -35,6 +36,19 @@ const LINES = [
   ["out", "\u001b[32m✓ 2 row(s) selected · awaiting confirmation\u001b[39m"],
   ["err", "  note: history canary on this RPC is stale; block tags may lie"],
 ];
+
+// The report `--hot` prints, and what it says through a pipe. Used by the "report"
+// scenario so the picker under the Target field can be photographed.
+// The `--hot` table is not invented here: REPORT_LINES is a captured run of the real
+// CLI (`node dist/index.js --hot --chain ink-sepolia --window 1h --top 5` with
+// FORCE_COLOR=1, stdout and the no-TTY refusal merged). Screenshots made from a
+// hand-padded fixture lied once already — erc721 came back as type "erc" and 721
+// mints — so the shot is taken from the same bytes the product prints.
+const REPORT_LINES = fs
+  .readFileSync(path.join(ROOT, "test/fixtures/hot-report-ink-sepolia.txt"), "utf8")
+  .replace(/\n$/, "")
+  .split("\n")
+  .map((line) => (/No TTY:/.test(line) ? ["err", line] : ["out", line]));
 
 (async () => {
   const browser = await chromium.launch({
@@ -104,7 +118,7 @@ const LINES = [
       _emit: (stream, line) => lineSubs.forEach((fn) => fn({ stream, line })),
       _end: (exitCode) => endSubs.forEach((fn) => fn({ exitCode, endedAt: Date.now(), walletLocked: exitCode === 3 })),
     };
-  }, { actions: ACTIONS, lines: LINES, scenario, identity });
+  }, { actions: ACTIONS, lines: scenario === "report" || scenario === "report-pick" ? REPORT_LINES : LINES, scenario, identity });
 
   await page.goto("file://" + path.join(ROOT, "src/gui/app/renderer/index.html"));
   await page.waitForTimeout(450);
@@ -174,6 +188,78 @@ const LINES = [
     await page.evaluate(() => window.minter._end(3));
     await page.waitForTimeout(350);
   }
+  if (scenario === "report") {
+    // The scan as a window sees it: the table, then the refusal a pipe gets, then the
+    // end of the run. Driven through the bridge rather than the press, because what
+    // this shot is about is what the window does with the *report*, not the hold.
+    await page.locator("button.act").filter({ hasText: /^Hot/ }).first().click();
+    await page.waitForTimeout(250);
+    await page.selectOption("#f-chain", "ink-sepolia");
+    await page.waitForTimeout(150);
+    await page.evaluate((lines) => {
+      for (const [stream, line] of lines) window.minter._emit(stream, line);
+      window.minter._end(1);
+    }, REPORT_LINES);
+    await page.waitForTimeout(600);
+  }
+  if (scenario === "report-pick") {
+    // Same report, then the interactions that matter: tick two ranks, "all", "none",
+    // and the address fill a non-ranked action gets. Prints the argv each step produces,
+    // so the shot and the harness agree on what the window would actually run.
+    const clickHot = async () => {
+      await page.locator("button.act").filter({ hasText: /^Hot/ }).first().click();
+      await page.waitForTimeout(200);
+      await page.selectOption("#f-chain", "ink-sepolia");
+      await page.waitForTimeout(120);
+      await page.evaluate((lines) => {
+        for (const [stream, line] of lines) window.minter._emit(stream, line);
+        window.minter._end(1);
+      }, REPORT_LINES);
+      await page.waitForTimeout(450);
+    };
+    const show = async (label) => {
+      const out = await page.evaluate(() => ({
+        argv: document.querySelector("#argv-preview").textContent,
+        target: document.querySelector("#f-target")?.value,
+        picked: [...document.querySelectorAll(".rp-row.on .rp-rank")].map((n) => n.textContent.trim()),
+        count: document.querySelector(".rp-count")?.textContent.trim(),
+      }));
+      console.log("PICK " + label + " " + JSON.stringify(out));
+    };
+    await clickHot();
+    await show("initial");
+    const rows = page.locator(".rp-row");
+    await rows.nth(0).click();
+    await page.waitForTimeout(120);
+    await rows.nth(2).click();
+    await page.waitForTimeout(200);
+    await show("tick 1+3");
+    await page.locator(".rp-bar button", { hasText: /^all$/ }).click();
+    await page.waitForTimeout(200);
+    await show("all");
+    await page.locator(".rp-bar button", { hasText: /^none$/ }).click();
+    await page.waitForTimeout(200);
+    await show("none");
+    await rows.nth(0).click();
+    await page.waitForTimeout(120);
+    await rows.nth(2).click();
+    await page.waitForTimeout(250);
+    await show("tick 1+3 (final shot)");
+    // A ranked action takes ranks; every other action with a target takes the address.
+    if (process.env.PICK_STOP === "hot") {
+      // stop here: the ranked shot is the one being taken
+    } else {
+      await page.locator("button.act").filter({ hasText: /^Snipe/ }).first().click();
+      await page.waitForTimeout(200);
+      await page.selectOption("#f-chain", "ink-sepolia");
+      await page.waitForTimeout(150);
+      await show("snipe, before pick");
+      await page.locator(".rp-row").nth(2).click();
+      await page.waitForTimeout(250);
+      await show("snipe, address picked");
+    }
+  }
+
   if (scenario === "runs") {
     await page.locator("button.act").filter({ hasText: /^Mints/ }).first().click();
     await page.click('.tab[data-view="runs"]');

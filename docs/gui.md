@@ -387,6 +387,36 @@ the reason under it the moment you press **Run** — and if the bad field is ins
 folded **More options**, that section reopens so the reason is never hidden. **Run** is
 never a dead grey button: pressing it is always how you find out what is missing.
 
+### The report is the picker
+
+The TUI prints the `--hot` table and then asks which ranks to mint. In a pipe it cannot
+ask, so it refuses: `❌ No TTY: pass --target <rank> (or 1,3 / 1-3 / all) to target
+contracts headlessly. Nothing was sent.` The window is not a pipe — the table is right
+there in the console — so it turns those ranks into something you can point at:
+
+![Reported contracts, with ranks 1 and 3 armed](img/gui-report.png)
+
+- Every rank the run printed appears under the **target** field, in the order it was
+  printed, with the same short address, name, minters, cost and cap. The rows are read
+  back out of the transcript; they are never re-derived from a second scan, so a price
+  that moved between the report and the mint cannot silently change which contract you
+  are aiming at.
+- Tick rows to arm them — two ticks become `--target 1,3` in the command line under the
+  form. **all** arms every row (`--target all`), **none** clears them. The count sits
+  next to the buttons, and the target field keeps showing what will actually be sent:
+  typos are still allowed, because `1-3` is a real thing to type.
+- For every other action with a contract target the same rows are single-pick: click
+  one and the address goes in the field, ready to edit.
+- The rows say which chain they were read on. Change the form's chain to a different
+  one and the picker is not offered — a rank means nothing off its own chain, and a
+  window that quietly pairs rank 2 from `ink-sepolia` with a run on `base` is worse
+  than one that shows nothing.
+- Picking a rank is not a shortcut past the gates. The contract is still shown on the
+  pre-send screen for every target, `--yes` is still required, and a locked wallet is
+  still asked about after the run, never during it. **A hot contract is not a safety
+  signal** — it is a contract other people minted recently, which is exactly the kind
+  of thing that also gets drained.
+
 ### Every flag the CLI reads has a field
 
 The form is generated from the registry, and the registry is held to the CLI by a
@@ -544,6 +574,7 @@ current one rather than kept from whenever it was drawn:
 | `gui-run.png` | `SHOT_SCENARIO=run SHOT_HEIGHT=1000 SHOT_END=0` — a finished Mints run |
 | `gui-table.png` | `SHOT_SCENARIO=table SHOT_HEIGHT=1000 SHOT_END=0` — the same run, Table view |
 | `gui-wallet.png` | `SHOT_SCENARIO=wallet-locked SHOT_HEIGHT=940` — the passphrase panel, wallet locked |
+| `gui-report.png` | a report turned into a picker: `SHOT_SCENARIO=report-pick PICK_STOP=hot SHOT_HEIGHT=1000` — ranks 1 and 3 armed from a captured `--hot` run |
 | `gui-reveal.png` | `--reveal-scan` with **Score rarity** ticked and **More options** open: `SHOT_SCENARIO=window SHOT_HEIGHT=980` plus `SHOT_EVAL` clicking that action, its rarity switch and the options toggle |
 
 The after-run console passphrase prompt can be captured with
@@ -551,6 +582,15 @@ The after-run console passphrase prompt can be captured with
 
 `npm run gui:shot` captures the window to `shot.png` — useful on a headless box
 (`xvfb-run -a npm run gui:shot`) where "it compiles" is not the same as "it renders".
+
+When even `xvfb-run` has no GTK to talk to, browser mode is the real window: `npm run
+gui:web` serves the same renderer with the same driver and the same CLI child, and
+`node scripts/shot-web.cjs <the url it printed>` photographs it after running a report
+and arming two ranks. It stubs nothing, so it is the honest version of the picture
+above. It is also how the browser-mode bug below was found: the driver used to spawn
+`process.argv[1]` — `scripts/gui-web.cjs` — so every press re-ran the web server
+instead of `minter`. A test now refuses that: `app:identity` has to report a path
+ending in `index.js`.
 
 `--gui` is the window from the CLI. It decides at run time whether this machine can
 open one, and falls back to the shell menu (below) rather than dead-ending:

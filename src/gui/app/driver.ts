@@ -10,6 +10,7 @@
 // the auth-gate scan). No mint logic is re-implemented behind the buttons.
 
 import { spawn as nodeSpawn } from "node:child_process";
+import { CLI_ENTRY } from "./paths";
 import { randomBytes } from "node:crypto";
 import { ACTIONS, actionById, buildArgv, type GuiAction } from "../actions";
 import { checkWalletPassphrase, type WalletPassCheck } from "../wallet-check";
@@ -159,7 +160,10 @@ export class GuiDriver {
   constructor(opts: DriverOptions = {}) {
     this.execPath = opts.execPath ?? process.execPath;
     this.runAsNode = opts.runAsNode ?? Boolean((process.versions as Record<string, string | undefined>).electron);
-    this.scriptPath = opts.scriptPath ?? process.argv[1] ?? "";
+    // A default that is right when nobody passes one: `dist/gui/app/driver.js` →
+    // two levels up → `dist/index.js`. The Electron window and the browser server
+    // both pass it explicitly; this keeps a third caller honest too.
+    this.scriptPath = opts.scriptPath ?? CLI_ENTRY;
     this.spawnImpl = opts.spawnImpl ?? defaultSpawn;
     this.maxLines = opts.maxLines ?? 6000;
     this.maxJobs = opts.maxJobs ?? 50;

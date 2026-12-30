@@ -40,6 +40,18 @@
     awaitingWallet: false,
     /** True on the automatic re-run after an unlock, so a second lock cannot loop. */
     autoRerunUsed: false,
+    /**
+     * Contracts a scan has reported, and where they came from.
+     *
+     * `--hot` prints a numbered table and, in a terminal, asks which numbers to
+     * target. Through a pipe there is no prompt, so the child prints the table,
+     * refuses with "pass --target" and exits — and the rows sit in the transcript
+     * doing nothing. They are kept here so the form can offer them as a choice
+     * instead of asking a person to remember numbers from a scrollback.
+     */
+    reported: { chain: null, actionId: null, rows: [], at: 0 },
+    /** Which reported ranks are ticked, for the actions that take ranks. */
+    pickedRanks: new Set(),
   };
 
   let timer = null;
@@ -371,11 +383,158 @@
       sec.appendChild(head);
 
       const grid = el("div", "sec-grid");
-      for (const field of fields) grid.appendChild(renderField(field));
+      for (const field of fields) {
+        grid.appendChild(renderField(field));
+        const picker = reportPicker(action, field);
+        if (picker) grid.appendChild(picker);
+      }
       sec.appendChild(grid);
       form.appendChild(sec);
     }
     paintValidation();
+  }
+
+  /**
+   * The reported contracts, offered where they are needed: under the target field.
+   *
+   * Two shapes, because the CLI has two: actions that take an address get a list
+   * that fills the address in, and `--hot` — whose `--target` is a set of ranks —
+   * gets checkboxes that build `1,3` from the rows on screen. Both write into the
+   * form, so the command line under the form shows exactly what will run.
+   */
+  function reportPicker(action, field) {
+    if (field.key !== "target") return null;
+    const rows = state.reported.rows;
+    if (!rows.length) return null;
+    const sameChain = !state.reported.chain || !state.values.chain || state.reported.chain === state.values.chain;
+    if (!sameChain) return null;
+
+    const byRank = action.id === "hot";
+    const box = el("div", "report-pick");
+    const head = el("div", "rp-head");
+    head.appendChild(el("span", "rp-title", "reported contracts"));
+    // Which chain these rows came from, said once — a rank means nothing off its chain.
+    if (state.reported.chain) head.appendChild(el("span", "rp-chain", state.reported.chain));
+    head.appendChild(
+      el(
+        "span",
+        "rp-note",
+        byRank
+          ? "tick the ranks to target — no --target to type"
+          : "click one to use it as the target"
+      )
+    );
+    // Five rows that all read "unknown · cap ? · no wallet" should say it once, not
+    // five times: the repetition is what pushed the names out of the row.
+    const sameCost = new Set(rows.map((r) => r.cost || "")).size === 1;
+    const sameLimit = new Set(rows.map((r) => r.limit || "")).size === 1;
+    box.appendChild(head);
+    if (sameCost && sameLimit && (rows[0].cost || rows[0].limit)) {
+      box.appendChild(el("div", "rp-shared", `every row: ${[rows[0].cost, rows[0].limit].filter(Boolean).join(" · ")}`));
+    }
+
+    for (const row of rows) {
+      const item = el("button", byRank ? "rp-row pick" : "rp-row");
+      item.type = "button";
+      item.dataset.rank = String(row.rank);
+      item.dataset.address = row.address;
+      item.title = `${row.address}\nrank ${row.rank}${row.name ? ` · ${row.name}` : ""}${row.type ? ` · ${row.type}` : ""}`;
+      if (byRank) {
+        const on = state.pickedRanks.has(row.rank);
+        item.classList.toggle("on", on);
+        item.setAttribute("aria-pressed", on ? "true" : "false");
+        // The rank cell doubles as the checkbox's own label, so say what a pick does.
+        item.setAttribute("aria-label", `rank ${row.rank} · ${shortAddress(row.address)}${row.name ? ` · ${row.name}` : ""}`);
+      }
+
+      item.appendChild(el("span", "rp-rank", String(row.rank).padStart(2, "0")));
+      const who = el("span", "rp-who");
+      who.appendChild(el("span", "rp-addr", shortAddress(row.address)));
+      if (row.name) who.appendChild(el("span", "rp-name", row.name));
+      item.appendChild(who);
+      const meta = [
+        row.minters ? `${row.minters} ${row.minters === 1 ? "minter" : "minters"}` : "",
+        sameCost ? "" : row.cost || "",
+        sameLimit ? "" : row.limit || "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      item.appendChild(el("span", "rp-meta", meta));
+
+      item.addEventListener("click", () => {
+        if (!byRank) {
+          state.values.target = row.address;
+          state.touched.add("target");
+          paintPick();
+          refresh();
+          toast(`Target set to ${shortAddress(row.address)}`, "ok", "target");
+          return;
+        }
+        if (state.pickedRanks.has(row.rank)) state.pickedRanks.delete(row.rank);
+        else state.pickedRanks.add(row.rank);
+        const ranks = [...state.pickedRanks].sort((a, b) => a - b);
+        state.values.target = ranks.join(",");
+        state.touched.add("target");
+        paintPick();
+        refresh();
+      });
+      box.appendChild(item);
+    }
+
+    if (byRank) {
+      const bar = el("div", "rp-bar");
+      const all = el("button", "btn tiny", "all");
+      all.type = "button";
+      all.addEventListener("click", () => {
+        state.pickedRanks = new Set(rows.map((r) => r.rank));
+        state.values.target = "all";
+        paintPick();
+        refresh();
+      });
+      const none = el("button", "btn tiny", "none");
+      none.type = "button";
+      none.addEventListener("click", () => {
+        state.pickedRanks.clear();
+        state.values.target = "";
+        paintPick();
+        refresh();
+      });
+      bar.appendChild(all);
+      bar.appendChild(none);
+      bar.appendChild(el("span", "rp-count", state.pickedRanks.size ? `${state.pickedRanks.size} selected` : "nothing selected"));
+      box.appendChild(bar);
+    }
+    return box;
+  }
+
+  function shortAddress(address) {
+    return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
+  }
+
+  // A report lives beside the form, not inside it: picking a rank changes the
+  // value, not the shape of the sheet, so the picker is repainted in place
+  // rather than rebuilt (rebuilding would drop the caret in the target field).
+  function paintPick() {
+    // Reached through the form, not by id: the field's id is built from its key, so
+    // a literal "f-target" would be a name the markup has never seen.
+    const target = $("form").querySelector('.field[data-key="target"] input, .field[data-key="target"] textarea');
+    if (target && typeof state.values.target === "string" && target.value !== state.values.target) {
+      target.value = state.values.target;
+    }
+    for (const row of document.querySelectorAll(".rp-row")) {
+      // Ranks are a ranked action's idea; in address mode the same rows are
+      // single-pick, so a leftover rank tick would be a lie about what arms the run.
+      const ranked = row.classList.contains("pick");
+      const on = ranked && state.pickedRanks.has(Number(row.dataset.rank));
+      row.classList.toggle("on", on);
+      if (ranked) row.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    const count = document.querySelector(".rp-count");
+    if (count) {
+      count.textContent = state.pickedRanks.size
+        ? `${state.pickedRanks.size} selected`
+        : "nothing selected";
+    }
   }
 
   function paintValidation() {
@@ -1335,6 +1494,22 @@
     if (state.lines.length) {
       const ms = state.startedAt ? Date.now() - state.startedAt : null;
       appendStamp(stopped ? "stopped" : exitCode === 0 ? "exit 0" : word(exitCode), ms, !stopped && exitCode === 0);
+    }
+    // Read the scan back out of the transcript. A report that is in the window is a
+    // report a person can act on, whichever action produced it.
+    const reported = VM.parseReport(state.lines.map((entry) => entry.line ?? entry.text ?? ""));
+    if (reported.length) {
+      state.reported = {
+        chain: state.values.chain || null,
+        actionId: state.selected ? state.selected.id : null,
+        rows: reported,
+        at: Date.now(),
+      };
+      state.pickedRanks.clear();
+      // The picker lives inside the form, and `refresh()` only repaints values — so a
+      // report that arrives after the form was built needs the form rebuilt around it.
+      renderForm();
+      toast(`${reported.length} contract${reported.length === 1 ? "" : "s"} reported — pick one in the Target field`, "ok", "reported");
     }
     refresh();
     if (walletLocked) {

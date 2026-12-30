@@ -23,7 +23,7 @@ import * as path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { GuiDriver } from "./driver";
 import { handleChannel } from "./channels";
-import { RENDERER_DIR } from "./paths";
+import { CLI_ENTRY, RENDERER_DIR } from "./paths";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -136,7 +136,11 @@ export async function startWebGui(opts: WebGuiOptions = {}): Promise<WebGui> {
   const dir = opts.rendererDir ?? RENDERER_DIR;
   const host = opts.host ?? "127.0.0.1";
   const token = opts.token ?? randomBytes(24).toString("hex");
-  const d = opts.driver ?? new GuiDriver();
+  // The child is the CLI, exactly as in the Electron window. Without this the driver
+  // falls back to `process.argv[1]` — which here is `scripts/gui-web.cjs`, so every
+  // press re-ran the web server instead of `minter` (its banner turned up in the
+  // console pane, and a second server on a new port came up beside the first).
+  const d = opts.driver ?? new GuiDriver({ scriptPath: CLI_ENTRY });
 
   const indexHtml = fs.readFileSync(path.join(dir, "index.html"), "utf8");
   // Injected, not edited: the renderer keeps its two script tags and its ordering,

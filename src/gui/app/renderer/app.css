@@ -2993,3 +2993,141 @@ main {
 .wallet-ask .ask-note:empty {
   display: none;
 }
+
+/* ── reported contracts ───────────────────────────────────────────────────── *
+ * `--hot` prints a numbered table and, at a prompt, asks which numbers to target.
+ * Through a pipe there is no prompt — the child prints the table and refuses — so
+ * the rows sit in the transcript doing nothing. This is the prompt, in the form:
+ * the same rows, under the field they fill, one click each.
+ * -------------------------------------------------------------------------- */
+
+.report-pick {
+  grid-column: 1 / -1;
+  margin: 4px 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+}
+
+.rp-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.rp-title {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font: 600 10px/1 var(--ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.rp-chain {
+  flex: 0 0 auto;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  color: var(--ink-soft);
+  background: var(--paper);
+}
+.rp-note {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 11.5px/1 var(--ui);
+  color: var(--ink-3);
+}
+.rp-shared {
+  margin: -2px 0 8px;
+  font: 400 11px/1.3 var(--ui);
+  color: var(--ink-3);
+}
+
+.rp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  margin-bottom: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms var(--ease), background 120ms var(--ease);
+}
+.rp-row:hover {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+.rp-row.on {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+/* Selection is a tick as well as a tint: an operator who is colour-blind, or
+   reading a screenshot in grayscale, still sees which ranks are armed. */
+.rp-row.on::after {
+  content: "\2713";
+  flex: 0 0 auto;
+  margin-left: 2px;
+  color: var(--accent);
+  font-weight: 700;
+}
+.rp-rank {
+  flex: 0 0 auto;
+  min-width: 20px;
+  font: 600 11px/1 var(--mono);
+  color: var(--ink-3);
+}
+.rp-row.on .rp-rank,
+.rp-row:hover .rp-rank {
+  color: var(--accent-ink);
+}
+.rp-who {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.rp-addr {
+  flex: 0 0 auto;
+  font: 500 12px/1 var(--mono);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.rp-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font: 400 11.5px/1 var(--ui);
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp-meta {
+  flex: 0 0 auto;
+  font: 400 11px/1 var(--mono);
+  color: var(--ink-3);
+}
+
+.rp-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+.rp-count {
+  font: 500 11px/1 var(--ui);
+  color: var(--ink-3);
+}

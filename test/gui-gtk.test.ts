@@ -18,7 +18,7 @@ import { GuiDriver } from "../src/gui/app/driver";
 // page receives, the round trip through the channel table, and the wiring order that
 // WebKit requires (connected before registered, manager before view).
 
-const driver = () => new GuiDriver({ cliEntry: "/nonexistent/dist/index.js" });
+const driver = () => new GuiDriver({ scriptPath: "/nonexistent/dist/index.js" });
 
 /** The payload a reply script carries, as the page would end up with it. */
 function unwrap(script: string): unknown {

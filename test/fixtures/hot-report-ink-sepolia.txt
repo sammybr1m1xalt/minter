@@ -1,0 +1,18 @@
+[90m  4 rows here are erc20-like mints — token mints, not NFT drops. They are ranked and targetable like any other row; the pre-mint screen decides whether a mint can be built there. --tokens-hot ranks tokens as tokens.[39m
+[1m[37m[39m[22m
+[1m[37mink-sepolia — 1h — top 5 by distinct minters[39m[22m
+[90m  #  contract                                        name                  type       mints  minters  cost                 limit[39m
+[90m     limit = cap only (no wallet loaded, so minted count cannot be read)[39m
+   1 0x724eb8237c406fb992041e5b3125f1e7287caa19   INKPERP Beta USDC    erc20-like    48       48  unknown            [90mcap ? · no wallet[39m
+[33m     flags: rpc:2/2 answered, info:erc20-mint[39m
+   2 0x60f50f902b2e91aef7d6c700eb22599e297fa86f   USDT0                erc20-like     3        2  unknown            [90mcap ? · no wallet[39m
+[33m     flags: rpc:2/2 answered, info:erc20-mint[39m
+   3 0x1ce27c412f1ee86c048729617de56e23b4122a1e   Perple Seas Ships    erc721        40        1  unknown            [90mcap ? · no wallet[39m
+[33m     flags: warn:owner-privileges, rpc:2/2 answered[39m
+   4 0x03e9664758968b5beca72d10e58caba5d55ddb90   GRIDS                erc20-like    23        1  unknown            [90mcap ? · no wallet[39m
+[33m     flags: warn:owner-privileges, rpc:2/2 answered, info:erc20-mint[39m
+   5 0x14e4ae1e59676865c8c76362e2d13156880315d6   EURC                 erc20-like     6        1  unknown            [90mcap ? · no wallet[39m
+[33m     flags: warn:owner-privileges, rpc:2/2 answered, info:erc20-mint[39m
+
+[31m[39m
+[31m❌ No TTY: pass --target <rank> (or 1,3 / 1-3 / all) to target contracts headlessly. Nothing was sent.[39m

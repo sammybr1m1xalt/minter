@@ -4,12 +4,41 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { bridgeSource, handleChannel, startWebGui } from "../src/gui/app/web";
 import { GuiDriver } from "../src/gui/app/driver";
+import { CLI_ENTRY } from "../src/gui/app/paths";
 
 // The window without Electron: the same renderer files, the same driver, a
 // different transport. What these tests pin down is not the HTTP plumbing — it is
 // that the two worlds are the *same world*: one channel table, one set of shapes.
 
 const RENDERER = path.join(__dirname, "..", "src", "gui", "app", "renderer");
+
+describe("browser mode runs the CLI, not the server that served the page", () => {
+  it("builds its driver with the CLI entry", async () => {
+    // The bug this pins: `startWebGui` used to construct `new GuiDriver()` with no
+    // script, so the driver fell back to `process.argv[1]` — under `npm run gui:web`
+    // that is `scripts/gui-web.cjs`. A press then re-ran the web server: its banner
+    // appeared in the console pane and a second server came up on a new port. The
+    // app:identity channel reports the path the driver would spawn, which is exactly
+    // what was wrong.
+    const gui = await startWebGui({ rendererDir: RENDERER, token: "tok" });
+    try {
+      const res = await fetch(`http://127.0.0.1:${new URL(gui.url).port}/api/call`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-minter-token": "tok" },
+        body: JSON.stringify({ channel: "app:identity", args: [] }),
+      });
+      const body = await res.json();
+      expect(body.ok).toBe(true);
+      // The same path the window's own driver is built with (under vitest paths.ts
+      // resolves into src/, in a built tree into dist/ — either way it is index.js).
+      expect(body.value.cliPath).toBe(CLI_ENTRY);
+      expect(body.value.cliPath).toMatch(/index\.js$/);
+      expect(body.value.cliPath).not.toMatch(/gui-web|vitest|node_modules/);
+    } finally {
+      await gui.close();
+    }
+  });
+});
 
 describe("browser mode needs no Electron, at build time either", () => {
   it("has no electron import anywhere in its compiled closure", () => {
@@ -56,7 +85,7 @@ describe("the bridge names what the preload names", () => {
 });
 
 describe("handleChannel is registerIpc, without the window", () => {
-  const driver = () => new GuiDriver({ cliEntry: "/nonexistent/dist/index.js" });
+  const driver = () => new GuiDriver({ scriptPath: "/nonexistent/dist/index.js" });
 
   it("lists the registry", () => {
     const list = handleChannel(driver(), "actions:list", []) as unknown[];
@@ -88,7 +117,7 @@ describe("the server", () => {
   });
 
   const serve = async (host = "127.0.0.1") => {
-    const gui = await startWebGui({ rendererDir: temp, host, token: "tok", driver: new GuiDriver({ cliEntry: "/x" }) });
+    const gui = await startWebGui({ rendererDir: temp, host, token: "tok", driver: new GuiDriver({ scriptPath: "/x" }) });
     open.push(gui);
     return gui;
   };
@@ -112,7 +141,7 @@ describe("the server", () => {
       path.join(withCsp, "index.html"),
       '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'"><script src="view-model.js"></script>'
     );
-    const opened = await startWebGui({ rendererDir: withCsp, host: "127.0.0.1", token: "tok", driver: new GuiDriver({ cliEntry: "/x" }) });
+    const opened = await startWebGui({ rendererDir: withCsp, host: "127.0.0.1", token: "tok", driver: new GuiDriver({ scriptPath: "/x" }) });
     open.push(opened);
     const html = await (await fetch(`http://127.0.0.1:${new URL(opened.url).port}/?t=tok`)).text();
     expect(html).toContain("connect-src 'self'");

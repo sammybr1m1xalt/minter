@@ -639,6 +639,78 @@
     return { header: pad(shaped[0]), rows: shaped.slice(1).map(pad) };
   }
 
+  /**
+   * The ranked report `--hot` prints, as rows a window can act on.
+   *
+   * The scan prints a numbered table and then — in a terminal — asks which numbers
+   * to target. A window has no terminal, so the child prints the table, refuses with
+   * "pass --target" and exits; the rows were there all along, sitting in the
+   * transcript, unclickable. Reading them back is what makes a reported contract
+   * targetable here the way it is at a prompt.
+   *
+   * The columns are printed with padEnd, so the gaps are the delimiters. The two
+   * figures — mints, then minters — are the last place two bare integers sit together
+   * with a gutter after them; left of them the *last* whitespace-delimited token is
+   * the type, and everything before that is the name. Taking the pair from the left
+   * instead reads `erc721` as the type `erc` and 721 mints: a real report on
+   * ink-sepolia did exactly that before this was fixed.
+   */
+  // The rightmost "N  M   " in a row: mints, minters and the gutter before the
+  // cost. Rightmost, because a type such as erc721 ends in digits and would answer
+  // a leftmost search as "erc" with 721 mints.
+  function lastIntPair(text) {
+    const re = /(?:^|\s)(\d+)\s+(\d+)\s{2,}/g;
+    let found = null;
+    let hit;
+    while ((hit = re.exec(text))) {
+      const lead = hit[0].indexOf(hit[1]);
+      found = { index: hit.index + lead, mints: hit[1], minters: hit[2], length: hit[0].length - lead };
+    }
+    return found;
+  }
+
+  function parseReport(lines) {
+    const rows = [];
+    let started = false;
+    for (const raw of lines) {
+      const line = stripAnsi(String(raw === null || raw === undefined ? "" : raw));
+      if (/^\s*#\s+contract\b/i.test(line) && /minters/i.test(line)) {
+        started = true;
+        continue;
+      }
+      if (!started) continue;
+      if (/^\s*$/.test(line)) {
+        if (rows.length) break;
+        continue;
+      }
+      const m = /^\s{1,4}(\d{1,3})\s+(0x[0-9a-fA-F]{40})(.*)$/.exec(line);
+      if (!m) continue;
+      const rest = m[3];
+      const pair = lastIntPair(rest);
+      if (!pair) continue;
+      const head = rest.slice(0, pair.index).trim();
+      const words = head.split(/\s+/).filter(Boolean);
+      const type = words.length ? words[words.length - 1] : "";
+      const name = words.length > 1 ? words.slice(0, -1).join(" ") : "";
+      const tail = rest
+        .slice(pair.index + pair.length)
+        .split(/\s{2,}/)
+        .map((v) => v.trim())
+        .filter(Boolean);
+      rows.push({
+        rank: Number(m[1]),
+        address: m[2],
+        name,
+        type,
+        mints: Number(pair.mints),
+        minters: Number(pair.minters),
+        cost: tail[0] || "",
+        limit: tail[1] || "",
+      });
+    }
+    return rows;
+  }
+
   return {
     searchActions,
     argvSegments,
@@ -659,6 +731,7 @@
     ansiSegments,
     stripAnsi,
     parseTable,
+    parseReport,
     ansi256To16,
     planTotals,
     parseAt,
