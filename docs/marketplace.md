@@ -144,6 +144,13 @@ rarity table; with no id it runs the read-only rarity report first and asks
 which reported+listed id to buy. Rarity percentile is `UNKNOWN` in the
 targeted form — one token cannot establish trait frequencies.
 
+In the window this is the **Snipe** action: **Token id** in Details *is* the `--buy N`
+form — fill it and the run scrapes that id's metadata and listing and buys it — and
+**Collection slug** sits beside it, always visible, because a contract address that
+resolves to several OpenSea collections is refused rather than guessed at. Both used to
+be folded under "More options", which meant the window could stop a run by asking for a
+slug it never showed.
+
 Once the table knows which ids are rare, `--listings` asks whether they are
 already listed, and for how much. The price is printed **in the rarity row**,
 next to that token's score and traits — not in a separate list you have to

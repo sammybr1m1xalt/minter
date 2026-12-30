@@ -317,7 +317,10 @@ export async function runSnipeCli(args: string[]): Promise<number> {
     const contract = normalizeIpfsLink(target) ? null : target;
     const ctx = await resolveListingContext({ contract, slug: o.slug });
     if (!ctx) {
-      console.log(chalk.yellow("\n  No usable OpenSea key/slug — listings unknown, nothing was sent.\n"));
+      console.log(chalk.yellow(
+        "\n  No usable OpenSea key/slug — listings unknown, nothing was sent.\n" +
+        "  If the address maps to several collections, name one: --slug <collection-slug>.\n"
+      ));
       return 2;
     }
     const rpcs = o.rpcs.length > 0 ? o.rpcs : resolveRpcsForChain(o.chainKey, []).urls;
@@ -437,7 +440,10 @@ export async function runSnipeCli(args: string[]): Promise<number> {
   if (o.tokenId) {
     const ctx = await resolveListingContext({ contract: normalizeIpfsLink(target) ? null : target, slug: o.slug });
     if (!ctx) {
-      console.log(chalk.yellow("\n  No usable OpenSea key/slug — listing unknown, nothing was sent.\n"));
+      console.log(chalk.yellow(
+        "\n  No usable OpenSea key/slug — listing unknown, nothing was sent.\n" +
+        "  If the address maps to several collections, name one: --slug <collection-slug>.\n"
+      ));
       return 2;
     }
     const scraped = await scrapeOne({

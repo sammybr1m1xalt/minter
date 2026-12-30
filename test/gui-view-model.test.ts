@@ -76,6 +76,26 @@ describe("groupFields", () => {
     }
   });
 
+  it("lets a field place itself, so a buying input is not filed as an override", () => {
+    // `--slug` and `--token-id` are rare hints for a mint and the whole job for a
+    // targeted buy. Filing both under "More options" is how a window ends up with no
+    // visible way to answer the child's own refusal.
+    const snipe: any = ACTIONS.find((a) => a.id === "snipe");
+    const where = (key: string) =>
+      VM.groupFields(snipe, {}).find((g: any) => g.fields.some((f: any) => f.key === key)).section;
+    expect(where("tokenId")).toBe("Details");
+    expect(where("slug")).toBe("Details");
+    expect(where("target")).toBe("Details");
+    // The rest of the collection-reading knobs stay where they were.
+    expect(where("rarity")).toBe("Advanced");
+    expect(where("gateway")).toBe("Advanced");
+    // Reveal scan keeps its slug by key (folded): there it really is a hint. The
+    // registry decides, so this is asserted on the registry rather than the render.
+    const reveal: any = ACTIONS.find((a) => a.id === "reveal-scan");
+    expect(reveal.fields.find((f: any) => f.key === "slug").section).toBeUndefined();
+    expect(VM.sectionFor({ key: "slug" })).toBe("Advanced");
+  });
+
   it("sends the ceiling to Limits and the rare overrides to Advanced", () => {
     const mints: any = ACTIONS.find((a) => a.id === "mints");
     const section = (key: string) => VM.groupFields(mints, {}).find((g: any) => g.fields.some((f: any) => f.key === key)).section;

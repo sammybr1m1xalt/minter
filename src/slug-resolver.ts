@@ -357,9 +357,16 @@ export async function resolveContractToSlug(
       const exact = hits.filter((h) => (h.address || "").toLowerCase() === wanted);
       const exactSlugs = [...new Set(exact.map((h) => h.slug).filter((s): s is string => !!s))];
       if (exactSlugs.length > 1) {
+        // Readable, not exhaustive: twenty-four slugs on one line is a wall of text
+        // in a terminal and clips in the window. Name the plausible ones and count
+        // the rest; the storefront-style ids (`0x…-123456`) are never the answer.
+        const named = exactSlugs.filter((slug) => !/^0x[0-9a-f]{40}-\d+$/i.test(slug));
+        const shown = (named.length ? named : exactSlugs).slice(0, 3);
+        const more = exactSlugs.length - shown.length;
         console.error(
-          `[resolveContractToSlug] ${exact.length} collections share the address ${nftContract}: ` +
-            `${exactSlugs.join(", ")} — refusing to pick one. Pass the slug explicitly.`
+          `[resolveContractToSlug] ${exactSlugs.length} collections share the address ${nftContract}: ` +
+            `${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""} — refusing to pick one. ` +
+            `Pass the slug explicitly (--slug <slug>).`
         );
         return null;
       }

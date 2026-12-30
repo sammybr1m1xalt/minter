@@ -100,6 +100,12 @@
 
   function sectionFor(field) {
     const key = field.key;
+    // A field may place itself. The default buckets are about how rare a knob is
+    // across every action, and an input that is *the point* of one action can still
+    // be an override for the rest: `--slug` is a rare hint for a mint, and the only
+    // way to name a collection when a contract address maps to several. Folding it
+    // in both places hid the answer to a refusal the child prints later.
+    if (field.section && SECTION_ORDER.includes(field.section)) return field.section;
     if (key.startsWith("abi")) return "Advanced";
     if (LIMIT_KEYS.includes(key)) return "Limits";
     if (TIMING_KEYS.includes(key)) return "Timing";

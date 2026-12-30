@@ -15,6 +15,8 @@ import { CHAINS } from "../chains";
 export type FieldType = "text" | "number" | "bool" | "select" | "json" | "secret";
 
 export interface ActionField {
+  /** Where the field is shown. Omitted means "decided by key", see view-model. */
+  section?: "Details" | "Limits" | "Timing" | "Advanced";
   /** Key in the submitted values object. */
   key: string;
   label: string;
@@ -211,13 +213,17 @@ const f = {
     placeholder: "2000",
     help: "How far back to look for metadata-like logs.",
   }),
-  slug: (): ActionField => ({
+  slug: (opts: { always?: boolean } = {}): ActionField => ({
     key: "slug",
     label: "Collection slug",
     flag: "--slug",
     type: "text",
-    showWhen: { key: "opensea" },
-    help: "An address can resolve to several OpenSea collections; the resolver refuses to guess.",
+    // On a read-only scan the slug is a refinement, so it rides with --opensea.
+    // On a targeted buy it is the answer to "several collections share this
+    // address, pass the slug" — hiding it behind an unrelated tick meant the
+    // window could refuse a run whose fix it never displayed.
+    ...(opts.always ? {} : { showWhen: { key: "opensea" } }),
+    help: "Needed when a contract address resolves to several OpenSea collections; the resolver refuses to guess between them.",
   }),
   gateway: (): ActionField => ({
     key: "gateway",
@@ -257,7 +263,7 @@ const f = {
  * The scan/rarity fields, in display order, for the actions that read a
  * collection without sending anything.
  */
-const scanFields = (): ActionField[] => [
+const scanFields = (promote: string[] = []): ActionField[] => [
   f.rarity(),
   f.ids(),
   f.limit(),
@@ -268,10 +274,10 @@ const scanFields = (): ActionField[] => [
   f.opensea(),
   f.noDeep(),
   f.blocks(),
-  f.slug(),
+  promote.includes("slug") ? f.slug({ always: true }) : f.slug(),
   f.gateway(),
   f.ipfs(),
-];
+].map((field) => (promote.includes(field.key) ? { ...field, section: "Details" as const } : field));
 
 /**
  * Every subcommand the CLI exposes, as a form.
@@ -515,9 +521,20 @@ export const ACTIONS: GuiAction[] = [
       // not pick one (a listing states its own chain, but only once a chain says
       // where the balance is read).
       chain(),
-      { key: "tokenId", label: "Token id", flag: "--token-id", type: "text", placeholder: "42 | 42,43", help: "Buy specific ids instead of asking which ones the scan found." },
+      // These two are the whole point of a targeted buy, so they are in Details:
+      // folded under "More options" they read as overrides, and the run that needs
+      // them ends with the child asking for something the operator never saw.
+      {
+        key: "tokenId",
+        label: "Token id",
+        flag: "--token-id",
+        type: "text",
+        section: "Details",
+        placeholder: "42 | 42,43",
+        help: "Buy these ids — this is the `--buy 42` form. Leave blank to be asked which reported, listed id to buy.",
+      },
       { key: "count", label: "How many to buy", flag: "--count", type: "number", placeholder: "1" },
-      ...scanFields(),
+      ...scanFields(["slug"]),
       f.top(),
       f.wallets(),
       f.rbf(),

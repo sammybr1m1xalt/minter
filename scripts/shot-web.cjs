@@ -25,6 +25,30 @@ const URL = process.argv[2];
   await page.goto(URL);
   await page.waitForTimeout(1200);
 
+  const scenario = process.env.SHOT_WEB_SCENARIO || "report";
+  if (scenario === "snipe") {
+    await page.locator("button.act").filter({ hasText: /^Snipe/ }).first().click();
+    await page.waitForTimeout(300);
+    await page.fill("#f-target", process.env.SHOT_CONTRACT || "0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D");
+    await page.fill("#f-tokenId", process.env.SHOT_TOKEN_ID || "42");
+    await page.selectOption("#f-chain", process.env.SHOT_CHAIN || "ethereum");
+    const slug = process.env.SHOT_SLUG || "";
+    if (slug) await page.fill("#f-slug", slug);
+    await page.waitForTimeout(200);
+    const box = await page.locator("#run").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(700);
+    await page.mouse.up();
+    await page.locator(".stamp").first().waitFor({ timeout: 180000 });
+    await page.waitForTimeout(600);
+    const tail = await page.locator("#out").innerText();
+    await page.screenshot({ path: process.env.SHOT_OUT || "shot-web.png" });
+    console.log("LIVE snipe run ended. last lines:\n" + tail.trim().split("\n").slice(-6).join("\n"));
+    await browser.close();
+    return;
+  }
+
   await page.locator("button.act").filter({ hasText: /^Hot/ }).first().click();
   await page.waitForTimeout(300);
   await page.selectOption("#f-chain", "ink-sepolia");
