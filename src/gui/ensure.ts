@@ -191,7 +191,7 @@ function canWrite(dir: string): boolean {
   }
 }
 
-function whichNpm(): string | null {
+export function whichNpm(): string | null {
   const names = process.platform === "win32" ? ["npm.cmd", "npm.exe"] : ["npm"];
   for (const dir of (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)) {
     for (const name of names) {

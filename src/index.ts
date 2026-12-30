@@ -420,7 +420,10 @@ async function main(): Promise<void> {
   // that is executing, so it takes the whole invocation for itself.
   if (args.includes("--update")) {
     try {
-      const code = await runUpdateCli(args.filter((a) => a !== "--update"));
+      // `repair: true` is this call site saying "you are the real updater": the pass it
+      // switches on is the one that installs and rebuilds the machine underneath the
+      // build, and only a real run should do that.
+      const code = await runUpdateCli(args.filter((a) => a !== "--update"), { repair: true });
       closePrompts();
       process.exit(code);
     } catch (e: any) {

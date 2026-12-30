@@ -575,6 +575,32 @@ terminal attached — so its prompts (including the wallet passphrase) work nati
 It opens no port either. See the menu's own notes in the section above; the rules are
 identical because both faces read `src/gui/actions.ts`.
 
+## Repair: what `--update` fixes, and what only you can
+
+`--update` pulls, rebuilds what moved, and then checks the machine underneath the
+build — because "the code is current" and "my install works" are different claims,
+and only the second one is what anyone wants.
+
+The same checks run in `--doctor`, read-only, with the command beside each line. That
+is the division: **`--doctor` says what is wrong, `--update` fixes it.**
+
+| check | what it reads | the repair it runs |
+|---|---|---|
+| dependencies | `node_modules`, and `package-lock.json` against npm's own `.package-lock.json` | `npm install --include=dev` |
+| the compiler | `node_modules/typescript` | `npm install --include=dev` |
+| the CLI's build | `dist/index.js`, `dist/update-cli.js`, newest file under `src/` | `npm run build` |
+| the window | `dist/gui/app/main.js` and its four copied page files | `npm run build:app` |
+| the engine | Electron's package in `node_modules`, its program resolvable | `npm rebuild electron --foreground-scripts` |
+| system libraries | `libgtk-3.so.0`, `libnss3.so`, `libX11.so.6` on Linux | prints the `apt-get` line — no repository command installs these |
+| a display | `DISPLAY` / `WAYLAND_DISPLAY` | prints `xvfb-run` — nothing can invent a display |
+
+Every command is printed before it runs, so any of them can be typed by hand, and no
+fix is attempted twice in a pass: a command that fails twice needs a person, and
+looping on it is how a self-healing tool becomes a hang. What survives the pass is
+reported with its command and a non-zero exit code, so `--update` can gate a script.
+
+`MINTER_GUI_NO_PROVISION=1` turns the pass read-only: it reports and runs nothing.
+
 ## When Electron will not run
 
 The window is a renderer over a driver, and neither needs Electron: `dist/gui/app/web.js`

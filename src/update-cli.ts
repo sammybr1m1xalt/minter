@@ -33,6 +33,7 @@ import chalk from "chalk";
 import { HELD_SCRIPTS_HINT } from "./gui/launch";
 import { probeInstallPolicy, type InstallPolicy } from "./gui/install-policy";
 import { planEnsure, runEnsure, windowSnapshot, type EnsureStep } from "./gui/ensure";
+import { adviceFor, diagnose, repair, type Finding } from "./repair";
 
 export interface GitResult {
   status: number | null;
@@ -501,6 +502,13 @@ export async function runUpdateCli(
     pull?: RunStep;
     /** The staleness half of the rebuild plan, injectable so no build runs in a test. */
     ensure?: () => EnsureStep[];
+    /**
+     * Check the machine underneath the build and fix what has a command for it.
+     *
+     * Off unless the real entry point asks: the pass runs npm, and a suite that
+     * injects its own runner must not have an install appear behind its back.
+     */
+    repair?: boolean;
   } = {}
 ): Promise<number> {
   const check = args.includes("--check");
@@ -554,7 +562,7 @@ export async function runUpdateCli(
     // Nothing to pull, but this is also the verb someone reaches for when a build
     // is stale: "the code is current, my dist/ is not". So the rebuild check runs
     // either way, and says nothing when there is nothing to say.
-    return finishUpdate({ root, snap, changed: [], check, deps });
+    return finishUpdate({ root, snap, changed: [], check, deps, repair: Boolean(deps.repair) && !check });
   }
 
   if (verdict.kind === "diverged") {
@@ -650,7 +658,79 @@ export async function runUpdateCli(
     const r = exec(command, cwd);
     return { status: r.status ?? null, stdout: (r as { stdout?: string }).stdout, error: (r as { error?: Error }).error };
   };
-  return finishUpdate({ root, snap: after, changed, check: false, deps: { ...deps, electron, probe } });
+  return finishUpdate({ root, snap: after, changed, check: false, deps: { ...deps, electron, probe }, repair: Boolean(deps.repair) });
+}
+
+/**
+ * The third half: is this machine's install actually sound?
+ *
+ * A rebuild answers "the code moved". It does not answer "my dependencies drifted
+ * from the lockfile", "Electron's download never ran", "the page in dist/ is half
+ * there" — the failures people report, each with one command that repairs it. This
+ * runs after the rebuild (and when there was nothing to rebuild at all), prints
+ * every command before running it, and leaves anything it cannot fix as a line with
+ * the command to type.
+ *
+ * Read-only when `MINTER_GUI_NO_PROVISION=1`: that variable means "leave the build
+ * to me", so the pass reports and does not touch anything.
+ */
+export function repairPass(o: {
+  root: string;
+  npm: string | null;
+  deps: {
+    run?: RunStep;
+    electron?: () => { packagePresent: boolean; programPresent: boolean };
+    installPolicy?: () => InstallPolicy;
+  };
+  /** Injected by tests: a suite must not read the real machine. */
+  findings?: () => Finding[];
+}): number {
+  const electron = o.deps.electron?.();
+  const opts = {
+    root: o.root,
+    npm: o.npm,
+    electronPackage: electron?.packagePresent,
+    electronProgram: electron?.programPresent,
+    installPolicy: o.deps.installPolicy?.(),
+    run: (command: string[], cwd: string) => {
+      const r = o.deps.run
+        ? o.deps.run(command, cwd)
+        : (() => {
+            const res = spawnSync(command[0], command.slice(1), { cwd, stdio: "inherit" });
+            return { status: res.status, error: res.error };
+          })();
+      return { status: r.status ?? null, error: r.error };
+    },
+  };
+  const read = o.findings ?? (() => diagnose(opts));
+  const before = read().filter((f) => f.level !== "ok");
+  const manual = process.env.MINTER_GUI_NO_PROVISION === "1";
+  if (before.length === 0) {
+    console.log(chalk.gray("  install checks out — dependencies, the CLI's build, the window and its engine\n"));
+    return 0;
+  }
+  console.log(chalk.gray(`  checking the install: ${before.length} thing${before.length === 1 ? "" : "s"} to look at`));
+  const result = manual ? { ran: [], remaining: before } : repair({ ...opts, diagnose: () => read(), log: (line) => console.log(chalk.gray(line)) });
+  for (const done of result.ran) {
+    if (done.ok) console.log(chalk.green(`  ✓ fixed: ${done.finding.area} — ${done.finding.fix!.command.join(" ")}`));
+  }
+  if (result.remaining.length === 0) {
+    console.log(chalk.green("  ✓ everything checks out now\n"));
+    return 0;
+  }
+  for (const finding of result.remaining) {
+    console.error(chalk.red(`  ❌ ${finding.area}: ${finding.detail}`));
+    const advice = adviceFor(finding);
+    if (advice) console.error(chalk.gray(`     → ${advice}`));
+  }
+  console.log(
+    chalk.gray(
+      manual
+        ? `  (MINTER_GUI_NO_PROVISION=1 — nothing above was run for you)\n`
+        : `  the code is current; the install is not. Run the command above, then: npm start -- --update\n`
+    )
+  );
+  return 1;
 }
 
 /**
@@ -659,11 +739,22 @@ export async function runUpdateCli(
  * Shared by both paths — a pull that changed sources, and a checkout that was
  * already current but whose `dist/` is older than the files it is built from.
  */
-function finishUpdate(o: {
+export function finishUpdate(o: {
   root: string;
   snap: RepoSnapshot;
   changed: string[];
   check: boolean;
+  /**
+   * Check the machine underneath the build, and fix what has a command for it.
+   *
+   * Off by default and switched on by the real entry point, because the pass runs
+   * commands: a test that injects its own runner must not have `npm install` appear
+   * behind its back. It is the same reason `electron` and `installPolicy` are probes
+   * the entry point passes and the suite does not.
+   */
+  repair?: boolean;
+  /** Injected by tests: what the machine looks like, without reading it. */
+  findings?: () => Finding[];
   deps: {
     run?: RunStep;
     ensure?: () => EnsureStep[];
@@ -692,16 +783,23 @@ function finishUpdate(o: {
       (o.deps.probe ? () => probeInstallPolicy(o.deps.probe!, o.root, o.snap.npm ?? "npm") : undefined),
   });
   if (plan.skipped) {
-    console.log(chalk.gray(`  ${o.changed.length > 0 ? "the update is done" : "nothing was rebuilt"}; the build is yours: ${plan.skipped}\n`));
+    console.log(chalk.gray(`  ${o.changed.length > 0 ? "the update is done" : "nothing was rebuilt"}; the build is yours: ${plan.skipped}`));
+    // Opting out of the build is not opting out of the diagnosis: the pass runs
+    // read-only in that state (it checks the same variable), so a person who manages
+    // the build themselves still gets to see what it would have fixed.
+    if (o.repair !== false && o.repair !== undefined) return repairPass({ root: o.root, npm: o.snap.npm, deps: o.deps, findings: o.findings });
+    console.log("");
     return 0;
   }
   if (plan.steps.length === 0) {
     // Nothing behind and nothing stale. One line, because a silent no-op and a
     // broken updater look identical from the outside.
     console.log(
-      chalk.gray(o.changed.length === 0 ? "  nothing to rebuild — the build is current\n" : "  nothing to rebuild — the code did not change\n")
+      chalk.gray(o.changed.length === 0 ? "  nothing to rebuild — the build is current" : "  nothing to rebuild — the code did not change")
     );
-    return 0;
+    // "Nothing to rebuild" is not "nothing to do": the install underneath the build
+    // can still be broken, and that is what the repair pass is for.
+    return o.repair === false || o.repair === undefined ? 0 : repairPass({ root: o.root, npm: o.snap.npm, deps: o.deps, findings: o.findings });
   }
   // A step whose binary is not there cannot run, and "exited null" is not an
   // answer: name the program and where it was looked for.
@@ -733,19 +831,18 @@ function finishUpdate(o: {
   if (plan.steps.some((s) => s.id === "electron-rebuild") && o.deps.electron) {
     const after = o.deps.electron();
     if (!after.programPresent) {
+      // Exit code 0 from `npm rebuild electron` is not an installed program. The
+      // repair pass tries the one remaining form (with --foreground-scripts, so the
+      // download failure is shown) and then reports, rather than asserting.
       console.error(chalk.red(`\n❌ the code is current but Electron's program is still missing.`));
-      console.error(chalk.gray(`   → ${HELD_SCRIPTS_HINT}`));
-      console.error(chalk.gray(`   → npm rebuild electron\n`));
-      return 1;
+      return o.repair === false || o.repair === undefined ? 1 : repairPass({ root: o.root, npm: o.snap.npm, deps: o.deps, findings: o.findings });
     }
   }
   console.log(chalk.green(`  ✓ rebuilt — v${o.snap.version} ready`));
   if (changedAreas(o.changed).app) {
     // The window is a separate process running the code it started with; a fresh
     // dist/ is not a fresh window.
-    console.log(chalk.gray(`  if the window is open, close and reopen it to run the new build\n`));
-  } else {
-    console.log("");
+    console.log(chalk.gray(`  if the window is open, close and reopen it to run the new build`));
   }
-  return 0;
+  return o.repair === false || o.repair === undefined ? 0 : repairPass({ root: o.root, npm: o.snap.npm, deps: o.deps, findings: o.findings });
 }

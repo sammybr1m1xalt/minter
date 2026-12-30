@@ -24,6 +24,9 @@ import fs from "fs";
 import { execFileSync } from "node:child_process";
 import path from "path";
 import { CHAINS, type ChainProfile } from "./chains";
+import { diagnose } from "./repair";
+import { electronPackageWithoutBinary, findElectron } from "./gui/launch";
+import { whichNpm } from "./gui/ensure";
 import { resolveRpcsForChain, isBenignProbeError, isTransportProbeError, privateRpcsFromEnv, rpcEnvOrigin } from "./rpc-resolver";
 import { loadKeyPool, isKeyStale, keyLabel, probeKey } from "./opensea-key";
 import { inspectStoredSessions } from "./opensea-session";
@@ -309,6 +312,30 @@ function checkoutSection(repoRoot: string): Section {
  * indistinguishable from the outside and identical from the inside — `path.txt` absent —
  * so the doctor names which one is in force rather than guessing.
  */
+/**
+ * The repair pass, read-only.
+ *
+ * `--update` runs the same checks and fixes what it can; this reports them, because
+ * a doctor that changes your machine is not a doctor. Each failing line carries the
+ * exact command, so the two commands answer different questions:
+ * `--doctor` = "what is wrong?", `--update` = "fix it".
+ */
+function repairSection(repoRoot: string): Section {
+  const electron = {
+    packagePresent: Boolean(
+      electronPackageWithoutBinary() || fs.existsSync(path.join(repoRoot, "node_modules", "electron", "package.json"))
+    ),
+    programPresent: Boolean(findElectron()),
+  };
+  const findings = diagnose({ root: repoRoot, npm: whichNpm(), ...electron });
+  const checks: Check[] = findings.map((finding) => {
+    const advice = finding.fix ? ` → ${finding.fix.command.join(" ")}` : "";
+    const level: Level = finding.level === "ok" ? "ok" : finding.level === "warn" ? "warn" : "fail";
+    return { level, label: finding.area, detail: `${finding.detail}${advice}` };
+  });
+  return { title: "Install", checks };
+}
+
 function installPolicySection(): Section {
   const checks: Check[] = [];
   let ignoreScripts = "";
@@ -689,6 +716,7 @@ export async function runDoctor(): Promise<number> {
   // endpoint. Both are awaited before printing so the report is ordered.
   const sections: Section[] = [
     checkoutSection(repoRoot),
+    repairSection(repoRoot),
     installPolicySection(),
     configSection(repoRoot),
     walletSection(),
