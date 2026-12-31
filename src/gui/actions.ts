@@ -362,7 +362,7 @@ export const ACTIONS: GuiAction[] = [
         type: "number",
         section: "Timing",
         placeholder: "1",
-        help: "Any chain, no key: deploy age comes from the chain's own history first, then Sourcify, then Etherscan when a key is set. Rows with no known deploy time are excluded, not guessed.",
+        help: "Any chain, no key: age from the chain's own history, then Sourcify, then Etherscan. An unknown age is excluded, not guessed.",
       },
       f.top(),
       f.wallets(),
