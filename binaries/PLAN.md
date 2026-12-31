@@ -74,6 +74,53 @@ the only thing that knows what `--target` accepts, what a cue is versus a refusa
 which chain is real. Rust's job is: find it, spawn it, pipe it, kill it, and offer a
 file-manager on paths the *CLI* resolved.
 
+### 2.2 The toolchain, named
+
+The stack that ships this, in the order each piece earns its place. Nothing here is
+optional except where it says so.
+
+| # | piece | what it actually does | what it does **not** do |
+|---|---|---|---|
+| 1 | **Tauri v2** (`@tauri-apps/cli` + Rust stable) | the window, the bundle, the per-OS installer, the updater | run a single line of the CLI |
+| 2 | **A single-file Node sidecar** — `bun build --compile` first, Node SEA as the fallback | the whole product: argv in, stdout/exit out | know it is inside a window — that is what `MINTER_GUI_DRIVEN` is for |
+| 3 | **`dist/gui/app/renderer/` served directly** (`build.frontendDist`) | the UI, already built by `scripts/copy-renderer.cjs` | need Vite, webpack, or any bundler |
+| 4 | **`bundle.externalBin`** | ships the sidecar inside the installer under the target-triple name | provide a runtime — that is #2's job |
+| 5 | **Tauri plugins** — `updater`, `opener`, `dialog`, `single-instance`, `window-state` | release updates (`bundle.createUpdaterArtifacts`, minisign `pubkey` + `endpoints`), reveal-in-file-manager (`revealItemInDir`) and open-in-editor for the workspace panel, native confirms, one window per machine, remembered size | touch a key, a wallet file, or an argv |
+| 6 | **The `keyring` Rust crate** (not a Tauri plugin; optional, opt-in) | "remember this device" for the vault passphrase — Secret Service / Keychain / Credential Manager | replace the scrypt envelope, or protect a key already unlocked in memory |
+| 7 | **GitHub Actions matrix (`tauri-action`) + `bun --compile` per target** | one workflow: build sidecar per triple, `cargo tauri build`, sign, publish | notarise for you — that is #8 |
+| 8 | **Apple Developer ID + `notarytool`, Windows Authenticode** | the difference between "download" and "your browser blocks it" | free, or cheap |
+
+Two consequences worth stating plainly:
+
+- **bun's real advantage is cross-compiling.** `--target=bun-linux-x64|linux-arm64|
+  darwin-x64|darwin-arm64|windows-x64` builds every sidecar from one Linux runner.
+  Node SEA needs the target platform's `node` binary and a `postject` step per
+  platform. That is why bun is first, not because it is faster.
+- **The one unknown to measure first** is not Tauri but bun's Node compatibility on
+  the two paths that would hurt most: the wallet envelope (`node:crypto` scrypt +
+  AES-256-GCM) and the loopback bridge (`node:http` + SSE). Run the §4.1 battery
+  before writing any Rust. If it fails, SEA is the fallback and the rest of the
+  stack is unchanged.
+
+Also considered and rejected: **Electron** (already shipping, 330 MB, but it is the
+thing being left behind), **Wails** (Go shell, same sidecar problem, smaller
+ecosystem for signing/updaters), **Neutralino** (light, but no updater/signing story
+worth adopting), **`tauri-plugin-stronghold`** (a second encrypted store — it would
+duplicate the envelope in `wallet-file.ts` and split the vault).
+
+Spike order, each with a pass/fail that does not need an opinion:
+
+1. `tauri init` with `frontendDist` pointing at `dist/gui/app/renderer` → the real UI
+   loads in the real window (bridge stubbed is fine).
+2. `bun build --compile` the sidecar → §4.1 battery passes, sizes and cold start
+   measured.
+3. `externalBin` + a Tauri command that spawns it → the window runs `--hot` and shows
+   the table in its own console pane.
+4. The loopback bridge instead of commands → `web.ts` unchanged, renderer unchanged,
+   `audit-picks.cjs` green against the Tauri window.
+5. Installer + updater artifacts → `minter --version` inside the bundle matches the
+   tree it was built from.
+
 ## 3. Phase 0 — make config and location first-class CLI surfaces
 
 Do this first even if Tauri never happens: the current windows need it too, and it is
