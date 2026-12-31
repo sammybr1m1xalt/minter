@@ -25,11 +25,8 @@ import { fetchTokenOhlcv } from "./token-profit";
 import { runTokenBuyCli } from "./token-buy";
 import { promptWalletChoice } from "./wallet-pick";
 import { walletStopCode } from "./wallet-gate";
+import { WINDOW_LIST, WINDOW_SECONDS } from "./windows";
 
-const WINDOW_SECONDS: Record<string, number> = {
-  "5m": 300, "15m": 900, "30m": 1800, "1h": 3600,
-  "4h": 14400, "6h": 21600, "12h": 43200,
-};
 const MAX_PICKS = 3;
 const usd = (n: number | null): string =>
   n == null ? "unknown" : `$${n.toLocaleString(undefined, { maximumFractionDigits: 4 })}`;

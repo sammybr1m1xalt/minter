@@ -28,12 +28,16 @@ import {
 import { SWAP_V2, SWAP_V3 } from "./lp-swap-volume";
 import type { SweepRow } from "./volume-sweep";
 import { swallow } from "./swallow";
+import { ACTIVITY_WINDOWS, WINDOW_SECONDS as ALL_WINDOW_SECONDS } from "./windows";
 
-export const VOL_WINDOWS = ["5m", "1h", "4h", "24h"] as const;
+// OpenSea's activity buckets and their seconds both come from src/windows.ts: the
+// buckets are the API's vocabulary, and the numbers were a third copy of the same
+// four values until this module stopped keeping one.
+export const VOL_WINDOWS = ACTIVITY_WINDOWS;
 export type VolWindow = typeof VOL_WINDOWS[number];
-export const WINDOW_SECONDS: Record<VolWindow, number> = {
-  "5m": 300, "1h": 3600, "4h": 14400, "24h": 86400,
-};
+export const WINDOW_SECONDS = Object.fromEntries(
+  ACTIVITY_WINDOWS.map((w) => [w, ALL_WINDOW_SECONDS[w]])
+) as Record<VolWindow, number>;
 
 /** Live-verified Chainlink native/USD feeds (decimals 8, latestRoundData checked). */
 export const NATIVE_USD_FEEDS: Record<string, string> = {

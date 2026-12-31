@@ -80,6 +80,7 @@ import { CHAINS } from "./chains";
 import { buildLine, unknownOptionMessage } from "./build-identity";
 import { WALLET_FILE_COMMANDS, WALLET_FILE_VERBS, isWalletFileCommand, isWalletFileInvocation } from "./wallet-verbs";
 import { finish, makeOutputSynchronous } from "./output";
+import { WINDOW_LIST } from "./windows";
 
 // Derived from the chain table so the help text can never advertise a chain the
 // tool cannot serve (it previously listed polygon/arbitrum/optimism).
@@ -124,7 +125,7 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
                      liquidity, 1h volume and OpenSea verification gates
   --max-candle-drop <pct>  refuse if the last 1m candle dropped more than this
   --auto-sell        after the buy receipt, swap the received tokens back to native
-                     (--target-roi <pct> / --allow-loss; opt-in only)\n  --lp-inspect <pool|token> --chain <key>   v2/v3 pool depth, fees, IL and break-even turnover\n                     (a token CA discovers its pools via verified factories; --window 15m|1h|4h|24h,\n                      --position-usd <n>, --price-move <pct>, --scan-blocks <n>, --top <1..10>)
+                     (--target-roi <pct> / --allow-loss; opt-in only)\n  --lp-inspect <pool|token> --chain <key>   v2/v3 pool depth, fees, IL and break-even turnover\n                     (a token CA discovers its pools via verified factories; --window <${WINDOW_LIST}>,\n                      --position-usd <n>, --price-move <pct>, --scan-blocks <n>, --top <1..10>)
   --lp-create <erc20> --chain <key>   seed the first v2/v3/v4 pool for an LP-less token
                      (--pool-type / --version v2|v3|v4, --initial-price <n>, --amount0/--amount1,
                       --fee <pct>, --tick-spacing for v4, --dex, --factory/--npm/--router

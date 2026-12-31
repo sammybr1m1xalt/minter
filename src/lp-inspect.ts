@@ -28,15 +28,12 @@ import { resolveRpcsForChain } from "./rpc-resolver";
 import { rpcCall, CAPABILITY_SELECTORS } from "./token-hot";
 import { fetchTokenUsdPrice } from "./token-profit";
 import { swallow } from "./swallow";
+import { WINDOW_LIST, WINDOW_SECONDS } from "./windows";
 import {
   classifyLpRisk, feeAprPct, ilScenarios, positionFeeUsd, breakEvenTurnoverUsd,
   LP_TIER_POLICY, type LpTokenInfo,
 } from "./lp-math";
 
-const WINDOW_SECONDS: Record<string, number> = {
-  "15m": 900, "1h": 3600, "4h": 14400, "24h": 86400,
-};
-const WINDOW_LIST = Object.keys(WINDOW_SECONDS).join(", ");
 const POOL = new Interface([
   "function token0() view returns (address)",
   "function token1() view returns (address)",

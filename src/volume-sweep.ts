@@ -21,14 +21,10 @@ import { getValidApiKey } from "./opensea-key";
 import { buildOnchainSweepRow } from "./onchain-sweep";
 import { swallow } from "./swallow";
 import { noStatedChain, statedChain } from "./chain-choice";
+import { WINDOW_LIST, WINDOW_SECONDS } from "./windows";
+import { ACTIVITY_WINDOWS as VOL_WINDOWS, type ActivityWindow as VolWindow } from "./windows";
 
 const OPENSEA_BASE = "https://api.opensea.io";
-const WINDOW_SECONDS: Record<string, number> = {
-  "5m": 300, "15m": 900, "30m": 1800, "1h": 3600,
-  "4h": 14400, "6h": 21600, "12h": 43200,
-};
-const VOL_WINDOWS = ["5m", "1h", "4h", "24h"] as const;
-type VolWindow = typeof VOL_WINDOWS[number];
 const ENRICH_CONCURRENCY = 5;
 
 export interface VolumeSweepArgs {

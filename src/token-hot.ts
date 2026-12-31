@@ -31,6 +31,7 @@ import { planLogPages, planLogSlices, fallbackUrlsFor, fetchLogsWithRetry } from
 import { dexesForChain } from "./lp-dexes";
 import { swallow } from "./swallow";
 import { noStatedChain, statedChain } from "./chain-choice";
+import { WINDOW_LIST, WINDOW_SECONDS } from "./windows";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 
@@ -48,11 +49,6 @@ const MAX_CHUNKS = 150;
 const LOG_TIMEOUT_MS = Math.max(30_000, Number(process.env.RPC_TIMEOUT_MS || 8_000));
 const SCREEN_TIMEOUT_MS = Math.min(10_000, Math.max(3000, Number(process.env.RPC_TIMEOUT_MS || 8_000)));
 
-const WINDOW_SECONDS: Record<string, number> = {
-  "5m": 300, "15m": 900, "30m": 1800, "1h": 3600,
-  "4h": 14400, "6h": 21600, "12h": 43200,
-};
-const WINDOW_LIST = Object.keys(WINDOW_SECONDS).join(", ");
 
 const MC = new Interface([
   "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)",

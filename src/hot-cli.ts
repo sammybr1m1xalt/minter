@@ -41,6 +41,7 @@ import { walletStopCode } from "./wallet-gate";
 import { noStatedChain, statedChain } from "./chain-choice";
 import { swallow } from "./swallow";
 import { rpcProvider } from "./rpc-provider";
+import { WINDOW_LIST, WINDOW_SECONDS } from "./windows";
 
 const ZERO_TOPIC = "0x" + "0".repeat(64);
 const ERC721_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -76,16 +77,6 @@ function mintTopics(shape: (typeof LOG_SHAPES)[number]): (string | null)[] {
   return topics;
 }
 
-const WINDOW_SECONDS: Record<string, number> = {
-  "5m": 300,
-  "15m": 900,
-  "30m": 1800,
-  "1h": 3600,
-  "4h": 14400,
-  "6h": 21600,
-  "12h": 43200,
-};
-const WINDOW_LIST = Object.keys(WINDOW_SECONDS).join(", ");
 
 const CHUNK_BLOCKS = 2000;
 // A 12h window on a sub-second-finality chain needs tens of chunks. Cap the

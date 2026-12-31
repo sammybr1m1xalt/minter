@@ -11,6 +11,7 @@
 // is why it can be tested without a server or a browser.
 
 import { CHAINS } from "../chains";
+import { WINDOW_SECONDS } from "../windows";
 
 export type FieldType = "text" | "number" | "bool" | "select" | "json" | "secret";
 
@@ -179,7 +180,9 @@ const f = {
     label: "Window",
     flag: "--window",
     type: "select",
-    options: ["5m", "15m", "1h", "4h", "24h"].map((v) => ({ value: v, label: v })),
+    // From src/windows.ts, so the dropdown cannot offer a window the CLI refuses
+    // (it offered 5m/15m/1h/4h/24h while `hot` accepted 30m/6h/12h and neither had 45m).
+    options: Object.keys(WINDOW_SECONDS).map((v) => ({ value: v, label: v })),
   }),
   top: (): ActionField => ({ key: "top", label: "Show top", flag: "--top", type: "number", placeholder: "10" }),
   // ── reading a collection: reveal scan, rarity scoring, listing checks ──────
@@ -743,7 +746,8 @@ export const ACTIONS: GuiAction[] = [
       f.top(),
       { key: "tokens", label: "Only these tokens", flag: "--tokens", type: "text", placeholder: "0x…,0x…", help: "Candidates otherwise come from on-chain discovery." },
       { key: "chains", label: "Also scan (chains)", flag: "--chains", type: "text", placeholder: "base,bnb" },
-      { key: "window", label: "Window", flag: "--window", type: "select", options: ["5m", "15m", "1h", "4h", "24h"].map((v) => ({ value: v, label: v })) },
+      // f.window(), so the sweep's dropdown cannot be a seventh copy of the list.
+      f.window(),
       { key: "allWindows", label: "Score every window", flag: "--all-windows", type: "bool" },
       { key: "minVolumeUsd", label: "Min volume (USD)", flag: "--min-volume-usd", type: "number" },
       { key: "nativeUsd", label: "Native token price (USD)", flag: "--native-usd", type: "number", help: "Override what the run assumes when pricing native-denominated volume." },
