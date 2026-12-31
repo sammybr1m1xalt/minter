@@ -284,7 +284,13 @@ Two entry points are written into the folder on purpose:
   instead.
 
 `release/` is gitignored; it is a build artifact, roughly 330 MB (Chromium is
-most of it). `MINTER_PACKAGE_PLATFORM` / `MINTER_PACKAGE_ARCH` override the
+most of it).
+
+What this packaging does **not** solve is a binary that runs on a machine with no
+Electron runtime at all, or one a person can download and double-click without a
+signing conversation about Chromium. That port — a Tauri v2 shell over a single-file
+CLI sidecar, an in-app config editor, and the config ownership rules that go with it
+— is planned (not built) in [`binaries/PLAN.md`](../binaries/PLAN.md). `MINTER_PACKAGE_PLATFORM` / `MINTER_PACKAGE_ARCH` override the
 target, and the first run for a platform downloads that platform's Electron.
 
 If you are on a desktop that already has Chrome and you want a window with no
