@@ -17,6 +17,36 @@ binaries/
 
 ---
 
+## 0. The product is a window
+
+This is the constraint everything else is read against: **the artifact is a GUI app.**
+Not a CLI with a window on top, not a CLI you download alongside it. One icon, one
+installer, one double-click.
+
+The engine is an implementation detail of that app:
+
+- it is **not installed into `PATH`**, has no Start Menu or desktop entry, no man page,
+  no shell completion, and is never a download;
+- it lives beside the app binary under a name the user never types
+  (`minter-engine-<target-triple>`), and is spawned with piped stdio;
+- it exists because the money path is already written, audited and tested, and a
+  webview cannot run it — not because anyone is meant to type it;
+- the developer path (`npm start`, `node dist/index.js`) is untouched, and stays the
+  way the 858 tests run.
+
+So "verified" means **the window did it**, observed on screen — not "an engine command
+succeeded in a shell". The engine battery in §4.1 and §12 is an internal diagnostic for
+the release job; the acceptance test for a feature is the one from the last three
+tasks: drive the window, screenshot it, read it.
+
+**The consequence to design against:** every refusal and every prompt written for a
+terminal is a bug in a GUI binary. `src/wallet-cli.ts` and `src/wizard-fcfs-new.ts`
+currently say *"needs a terminal to type the passphrase on"*; there are 9 such
+terminal-or-`.env`-shaped messages across `src/`. Each one must become a window-shaped
+answer — a field, a button, a dialog — or, where a window genuinely cannot answer,
+say exactly what is missing *and* offer the path that fixes it. That audit is a work
+item (§6.1), not a cleanup detail.
+
 ## 1. What we have, precisely
 
 Facts, because the plan has to fit them rather than the other way round:
@@ -45,7 +75,7 @@ mint from going wrong lives in it.
 
 | option | verdict |
 |---|---|
-| **CLI as a sidecar binary, Tauri as the shell** | **Chosen.** The shell spawns the sidecar exactly as `driver.ts` spawns `dist/index.js` today. Nothing about the money path is rewritten. |
+| **GUI app = Tauri shell + an internal engine process** | **Chosen.** The shell spawns the sidecar exactly as `driver.ts` spawns `dist/index.js` today. Nothing about the money path is rewritten. |
 | Reimplement the CLI in Rust | No. It would recreate the "two voices" class of defect in a codebase nobody audited, and the tests would stop describing the product. |
 | Ship Node itself next to the app | Works, but it is what `release/` already does with Electron; the point of the port is one small binary, not a runtime tree. |
 | Stay on Electron only | Fine today. This plan exists because cross-platform distribution and signing are wanted later, not because Electron is broken. |
@@ -65,7 +95,7 @@ CLI flag or refusal. The window stays a driver.
 So the shell swap is cheap and the runtime question is the real one. Tauri's own
 answer for it is `externalBin`: a binary declared in `tauri.conf.json`, shipped in the
 bundle, spawned by the Rust side with the platform suffix Tauri expects
-(`minter-cli-x86_64-unknown-linux-gnu`, `-aarch64-apple-darwin`,
+(`minter-engine-x86_64-unknown-linux-gnu`, `-aarch64-apple-darwin`,
 `-x86_64-pc-windows-msvc.exe`). That is why this folder exists and why the artifact
 names in it are part of the design rather than an afterthought.
 
@@ -211,20 +241,21 @@ Bundling traps to check, in order:
 4. **Startup time**, measured cold, not warm: the window's "did it work" feel is
    dominated by how fast the first `--version` returns.
 
-### 4.1 Proving the sidecar is the same program
+### 4.1 Proving the engine is the same program (internal, not a shipped tool)
 
-Run the existing battery against the sidecar, not against `dist/`:
+Run the existing battery against the engine, not against `dist/`. This is a CI
+check, not a product surface — nobody is meant to type these:
 
 ```bash
-binaries/minter-cli --version                      # stamp matches the tree
-binaries/minter-cli --doctor
-binaries/minter-cli --hot --chain ink --window 15m           # no TTY: exit 2, red refusal
-MINTER_GUI_DRIVEN=1 binaries/minter-cli --hot --chain ink --window 15m   # grey cue, exit 0
-binaries/minter-cli --tokens-hot --chain ink --window 15m --no-buy
-binaries/minter-cli --selectors <ca> --chain ink
-binaries/minter-cli --scan <url>
-binaries/minter-cli --mints <ca> --chain ink       # "No usable wallet key … nothing was sent"
-binaries/minter-cli config roots --json
+binaries/minter-engine --version                      # stamp matches the tree
+binaries/minter-engine --doctor
+binaries/minter-engine --hot --chain ink --window 15m           # no TTY: exit 2, red refusal
+MINTER_GUI_DRIVEN=1 binaries/minter-engine --hot --chain ink --window 15m   # grey cue, exit 0
+binaries/minter-engine --tokens-hot --chain ink --window 15m --no-buy
+binaries/minter-engine --selectors <ca> --chain ink
+binaries/minter-engine --scan <url>
+binaries/minter-engine --mints <ca> --chain ink       # "No usable wallet key … nothing was sent"
+binaries/minter-engine config roots --json
 ```
 
 ## 5. Phase 2 — the Tauri v2 shell
@@ -260,6 +291,29 @@ The risky part. Rules the window must keep, most of which it already keeps:
 - **Apply on next run**, stated in the UI: a live child has already read the old file.
 - **Refusals surface in the editor**: a chain that does not resolve, a key that is not a
   key, a file that is world-readable — in the same words the CLI uses.
+
+### 6.1 Every terminal-shaped message has to die
+
+In a GUI binary, "needs a terminal to type the passphrase on" is not a refusal, it is a
+dead end — and there are 9 messages across `src/` shaped that way ("on a terminal", "no
+TTY", "set … in `.env`"). Two files carry the worst of them:
+`src/wallet-cli.ts` and `src/wizard-fcfs-new.ts`.
+
+The rule to adopt is the one the pick registry already proved: **a user-facing message
+about a missing input must name the affordance that provides it.** So each of the 9 gets
+one of three treatments, and the choice is recorded, not improvised:
+
+| treatment | example |
+|---|---|
+| **a field in the window** | passphrase → the vault's password field, piped to stdin |
+| **a button** | "wallet file is encrypted" → Unlock, right there |
+| **a refusal that also offers the fix** | "no key configured; nothing was sent" + Create key / Import key |
+
+Enforced the same way `test/gui-pick-plans.test.ts` enforces the menu: a test that
+walks the user-facing strings reachable from a window path and fails when one says
+"terminal", "TTY", or names a `.env` variable without a `fix:` key naming the channel
+that would provide it. A message without an affordance is a defect the suite can catch,
+not something a reviewer has to remember.
 
 ## 7. Phase 3a — the vault: keys are made and moved, never displayed
 
@@ -420,15 +474,18 @@ so their view goes through the redacting reader rather than a `<pre>`.
 ## 9. Phase 4 — distribution
 
 - **Matrix:** linux x64/arm64 (AppImage + deb), macOS universal (dmg, notarized),
-  Windows x64 (msi + portable exe).
+  Windows x64 (msi + a portable zip of the app folder). Every entry is a **GUI app**;
+  there is no console binary in the release page.
 - **Signing:** Windows Authenticode, Apple Developer ID + notarisation. Per-release
   cost in money and CI time; decide before promising a download page.
 - **Updater:** Tauri's updater with signed manifests replaces `--update`'s
   `git pull && npm run build`. Keep `--update --check` working in a checkout — a
   developer running from source and a user running a binary need different answers, and
   `build-identity` must make it obvious which one is asking.
-- **Naming:** `minter-<version>-<platform>-<arch>`, sidecar `minter-cli-<target-triple>`
-  as Tauri's `externalBin` expects.
+- **Naming:** the download is the app — `Minter_<ver>_x64-setup.exe`, `Minter_<ver>_x64_en-US.msi`,
+  `Minter_<ver>_universal.dmg`, `minter_<ver>_amd64.AppImage`/`.deb`, and a portable
+  Windows zip. The engine is `minter-engine-<target-triple>` inside the bundle as
+  Tauri's `externalBin` expects, and is **never published as its own artifact**.
 - **Checksums** published next to each artifact; release notes carry the version +
   commit stamp that `--version` prints.
 
@@ -438,6 +495,7 @@ so their view goes through the redacting reader rather than a `<pre>`.
 |---|---|---|
 | A second config writer | the class of defect the last three tasks were about | `config`/`clean` own writes; a test asserts no other module writes those files |
 | `.env`/`wallets.json` stay cwd-relative | a double-clicked app reads a file nobody can find | Phase 0 resolver before any bundling |
+| A dead end in a GUI binary | "needs a terminal" reaches a user with no terminal | §6.1: every such message names its affordance, enforced by a test |
 | Secrets on screen | keys in DOM, clipboard, screenshots, logs | one crossing (import) into a password field piped to stdin and cleared; sessions/cache summarised, never rendered; redaction test |
 | A plaintext vault is created by accident | `decrypt` leaves keys in the clear and nobody notices | encrypt at rest by default; `decrypt` exports a copy and says so; `adopt-env` surfaces `.env` keys |
 | The last key is removed by a stray click | the tool cannot sign until the file is restored | typed confirmation for remove/export; the CLI refuses the last key |
@@ -465,30 +523,35 @@ so their view goes through the redacting reader rather than a `<pre>`.
 
 ## 12. Verification recipes (so the plan can be checked, not believed)
 
+**The acceptance test is the window.** For a feature, that means the recipe used for
+the last three tasks: launch the app, drive it, screenshot it, read the screenshot.
+The engine commands below are the release job's diagnostics — they prove the thing
+inside the app is the thing the tests cover.
+
 ```bash
 # the sidecar behaves like the tree it was built from
-binaries/minter-cli --version
-binaries/minter-cli --hot --chain ink --window 15m                       # exit 2, red refusal
-MINTER_GUI_DRIVEN=1 binaries/minter-cli --hot --chain ink --window 15m   # grey cue, exit 0
+binaries/minter-engine --version
+binaries/minter-engine --hot --chain ink --window 15m                       # exit 2, red refusal
+MINTER_GUI_DRIVEN=1 binaries/minter-engine --hot --chain ink --window 15m   # grey cue, exit 0
 
 # config and location own their files
-binaries/minter-cli config path                                  # prints the file and why
-binaries/minter-cli config show | grep -i 'key=' | grep -v '••••'   # must print nothing
-binaries/minter-cli config set CHAIN=nonsense                    # must fail, naming the chains
-stat -c '%a' "$(binaries/minter-cli config path --file-only)"     # 600
-binaries/minter-cli config roots --json | head -20               # five entries, each with a rule
+binaries/minter-engine config path                                  # prints the file and why
+binaries/minter-engine config show | grep -i 'key=' | grep -v '••••'   # must print nothing
+binaries/minter-engine config set CHAIN=nonsense                    # must fail, naming the chains
+stat -c '%a' "$(binaries/minter-engine config path --file-only)"     # 600
+binaries/minter-engine config roots --json | head -20               # five entries, each with a rule
 
 # the vault: made, moved, never displayed
-binaries/minter-cli wallet list --json                 # addresses only
-printf '%s\n' "<backup key>" | binaries/minter-cli wallet import --label backup
-printf '%s\n' "$PASS" | binaries/minter-cli wallet encrypt      # a window can do this too
-printf '%s\n' "$PASS" | binaries/minter-cli wallet verify       # prints a count, not keys
-binaries/minter-cli wallet remove <address>            # must refuse the last key without confirmation
-binaries/minter-cli wallet new --count 1 --plaintext   # must refuse without an explicit opt-in
-ps aux | grep minter-cli                               # no key, no passphrase in the argv column
+binaries/minter-engine wallet list --json                 # addresses only
+printf '%s\n' "<backup key>" | binaries/minter-engine wallet import --label backup
+printf '%s\n' "$PASS" | binaries/minter-engine wallet encrypt      # a window can do this too
+printf '%s\n' "$PASS" | binaries/minter-engine wallet verify       # prints a count, not keys
+binaries/minter-engine wallet remove <address>            # must refuse the last key without confirmation
+binaries/minter-engine wallet new --count 1 --plaintext   # must refuse without an explicit opt-in
+ps aux | grep minter-engine                               # no key, no passphrase in the argv column
 
 # the workspace panel cannot leak
-binaries/minter-cli config roots --json | grep -i 'sk-\|private\|0x[0-9a-f]\{64\}'   # nothing
+binaries/minter-engine config roots --json | grep -i 'sk-\|private\|0x[0-9a-f]\{64\}'   # nothing
 
 # the window still drives
 node scripts/gui-web.cjs                                         # open the printed ?t= URL

@@ -21,10 +21,12 @@ retired in the same change rather than left to drift.
   workspace panel that locates, views and edits `.env`, `wallets.json`,
   `.minter-session/`, `.minter-cache/` and `.minter-logs/` from the app.
 
-Sidecar names in here are Tauri's `externalBin` convention, not taste:
+The engine's file names are Tauri's `externalBin` convention, not taste — and the
+engine is an internal part of the app, not a shipped command. What leaves this folder
+is a GUI installer per platform; `minter-engine-*` only ever travels inside one:
 
 ```
-binaries/minter-cli-x86_64-unknown-linux-gnu
-binaries/minter-cli-aarch64-apple-darwin
-binaries/minter-cli-x86_64-pc-windows-msvc.exe
+binaries/minter-engine-x86_64-unknown-linux-gnu
+binaries/minter-engine-aarch64-apple-darwin
+binaries/minter-engine-x86_64-pc-windows-msvc.exe
 ```
