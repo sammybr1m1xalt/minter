@@ -136,3 +136,48 @@ describe("what the process inherited, before any .env", () => {
     expect(s.origin).toBe(".env");
   });
 });
+
+describe("what the file it read actually contains", () => {
+  it("lists the names, so a key in a different .env is visible as a different file", () => {
+    const s = keySource("ETHERSCAN_API_KEY", {
+      env: {} as NodeJS.ProcessEnv,
+      envPath: envFile("CHAIN=ethereum\nOPENSEA_API_KEY=abc\n"),
+    });
+    expect(s.fileNames).toEqual(["CHAIN", "OPENSEA_API_KEY"]);
+    const msg = missingKeyLines(s, "--new").join("\n");
+    // The exact sentence that ends the argument about whose .env it is.
+    expect(msg).toMatch(/assigns CHAIN, OPENSEA_API_KEY/);
+    expect(msg).not.toContain("abc");
+  });
+
+  it("counts the shapes people write, and not the commented ones", () => {
+    const s = keySource("ETHERSCAN_API_KEY", {
+      env: {} as NodeJS.ProcessEnv,
+      envPath: envFile(
+        "\uFEFF# a comment\n\n  export CHAIN = \"ethereum\"  # chosen\n#ETHERSCAN_API_KEY=nope\n;OLD=x\nRPC_TIMEOUT_MS=12000\n"
+      ),
+    });
+    expect(s.fileNames).toEqual(["CHAIN", "RPC_TIMEOUT_MS"]);
+    // BOM stripped: the first name is still a name.
+    expect(s.fileNames[0]).toBe("CHAIN");
+  });
+
+  it("names a near miss that differs only by case, because .env names are case-sensitive", () => {
+    const s = keySource("ETHERSCAN_API_KEY", {
+      env: {} as NodeJS.ProcessEnv,
+      envPath: envFile("etherscan_api_key=abc123\n"),
+    });
+    expect(s.value).toBeNull();
+    expect(s.caseNearMiss).toBe("etherscan_api_key");
+    expect(missingKeyLines(s, "--new").join("\n")).toMatch(/differs only by case/);
+  });
+
+  it("says so when the file is not there at all", () => {
+    const s = keySource("ETHERSCAN_API_KEY", {
+      env: {} as NodeJS.ProcessEnv,
+      envPath: "/nonexistent/dir/.env",
+    });
+    expect(s.fileNames).toEqual([]);
+    expect(missingKeyLines(s, "--new").join("\n")).toMatch(/no ETHERSCAN_API_KEY — not found/);
+  });
+});

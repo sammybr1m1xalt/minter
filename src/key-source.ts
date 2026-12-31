@@ -31,10 +31,37 @@ export interface KeySource {
   shadowedByEmpty: boolean;
   /** The file that was read, whether or not it exists. */
   envPath: string;
+  /** Names that file assigns, in order. Never values — this is for diagnosis. */
+  fileNames: string[];
+  /** A name in the file that differs from ours only by case, or null. */
+  caseNearMiss: string | null;
   /** A usable value, wherever it came from. */
   value: string | null;
   /** Which place actually supplied it, for a one-line "set — from …". */
   origin: "environment" | ".env" | null;
+}
+
+/**
+ * Every name a .env file assigns, in file order.
+ *
+ * The point is the list itself: "the key is in the .env inside the minter folder"
+ * and "this run read a .env with two names and neither is the key" are both true,
+ * and only printing the names shows that the two statements are about two files.
+ * Values are never returned here.
+ */
+export function envFileNames(file: string): string[] {
+  let text = "";
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    swallow(e, "key-source.ts:envFileNames");
+    return [];
+  }
+  const names: string[] = [];
+  const line = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*[=:]/gm;
+  let hit: RegExpExecArray | null;
+  while ((hit = line.exec(text))) names.push(hit[1]);
+  return names;
 }
 
 /** Read NAME from a .env file without loading it into the process. */
@@ -46,6 +73,9 @@ function readEnvFileValue(file: string, name: string): string | null {
     swallow(e, "key-source.ts:readEnvFileValue");
     return null;
   }
+  // A file saved by an editor that writes a BOM would otherwise miss its first
+  // name. dotenv strips it; so do we, or this reader and the loader disagree.
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // `NAME=value`, `NAME = "value"`, and the commented-out forms that must not count.
   const line = new RegExp(`^\\s*(?:export\\s+)?${escaped}\\s*=\\s*(.*)$`, "m");
@@ -71,9 +101,22 @@ export function keySource(
   const fromFile = readEnvFileValue(envPath, name);
   const shadowedByEmpty = !fromEnv && rawEnv !== undefined && !!fromFile;
   const fromShell = hadEnvBeforeLoad(name);
+  const fileNames = envFileNames(envPath);
+  const caseNearMiss = fileNames.find((n) => n !== name && n.toLowerCase() === name.toLowerCase()) ?? null;
   const value = fromEnv ?? (shadowedByEmpty ? null : fromFile);
   const origin = !value ? null : fromShell ? "environment" : fromFile && fromFile === value ? ".env" : "environment";
-  return { name, fromEnv, fromShell, fromFile, shadowedByEmpty, envPath, value, origin };
+  return {
+    name,
+    fromEnv,
+    fromShell,
+    fromFile,
+    shadowedByEmpty,
+    envPath,
+    fileNames,
+    caseNearMiss,
+    value,
+    origin,
+  };
 }
 
 /**
@@ -81,9 +124,15 @@ export function keySource(
  * the file that was read, because the fix is a file, not a restart.
  */
 export function missingKeyLines(s: KeySource, whatFor: string): string[] {
+  // What the file the run read actually contains. A key in "the .env inside the
+  // minter folder" and a run that reads a .env with two names and neither is the
+  // key are both true — the list is what shows they are about two files.
+  const contents = !s.fileNames.length
+    ? "not found, or it assigns nothing"
+    : `it assigns ${s.fileNames.join(", ")}` + (s.caseNearMiss ? ` — and ${s.caseNearMiss}, which differs only by case: .env names are case-sensitive` : "");
   const where = [
     `  environment: ${s.fromShell ? "set (exported by the shell)" : "not set"}`,
-    `  ${s.envPath}: ${s.fromFile ? "set" : "not found or empty"}`,
+    `  ${s.envPath}: ${s.fromFile ? "set" : `no ${s.name} — ${contents}`}`,
   ];
   if (s.shadowedByEmpty) {
     return [

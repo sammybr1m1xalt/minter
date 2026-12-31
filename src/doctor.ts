@@ -428,7 +428,11 @@ function configSection(repoRoot: string): Section {
     checks.push({
       level: "warn",
       label: "ETHERSCAN_API_KEY",
-      detail: `not set in the environment or in ${eth.envPath} — verified ABIs on chains Sourcify does not cover need it`,
+      detail:
+        `not set in the environment or in ${eth.envPath} — verified ABIs on chains Sourcify does not cover need it` +
+        (eth.fileNames.length
+          ? ` (that file assigns ${eth.fileNames.join(", ")}${eth.caseNearMiss ? `; ${eth.caseNearMiss} differs only by case` : ""})`
+          : " (that file does not exist, or assigns nothing)"),
     });
   }
 
