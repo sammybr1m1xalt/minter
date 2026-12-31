@@ -50,8 +50,14 @@
      * instead of asking a person to remember numbers from a scrollback.
      */
     reported: { chain: null, actionId: null, rows: [], at: 0 },
-    /** Which reported ranks are ticked, for the actions that take ranks. */
-    pickedRanks: new Set(),
+    /**
+     * Which reported contracts are ticked, held as addresses.
+     *
+     * Addresses, not ranks: a rank is a position in one report, and the run that
+     * acts re-scans — measured, rank 1 and rank 2 swapped contracts inside 25s. An
+     * address names the same contract in every scan, and `--target` takes either.
+     */
+    pickedTargets: new Set(),
     /**
      * How many rows the last run ranked without being told which to target.
      *
@@ -429,7 +435,10 @@
     const multi = chains.length > 1;
     const box = el("div", "report-pick");
     const head = el("div", "rp-head");
-    head.appendChild(el("span", "rp-title", "reported contracts"));
+    // The menu, not a field: after every report this is the question the window
+    // asks, and its rows are the only answers that exist — an address that is not
+    // in this report cannot be targeted by it.
+    head.appendChild(el("span", "rp-title", byRank ? "target which contracts?" : "reported contracts"));
     head.appendChild(el("span", "rp-chain", multi ? `${chains.length} chains` : chains[0] || ""));
     head.appendChild(
       el(
@@ -437,8 +446,8 @@
         "rp-note",
         byRank
           ? multi
-            ? "tick rows to target them — ranks run across every chain, as in a terminal"
-            : "tick rows to target them — ticking writes --target for you"
+            ? `${rows.length} across ${chains.length} chains — tick one or more, they run in order`
+            : `${rows.length} reported — tick one or more, they run in order`
           : "click one to use it as the target"
       )
     );
@@ -463,7 +472,7 @@
       item.dataset.address = row.address;
       item.title = `${row.address}\nrank ${row.rank}${row.name ? ` · ${row.name}` : ""}${row.type ? ` · ${row.type}` : ""}`;
       if (byRank) {
-        const on = state.pickedRanks.has(row.rank);
+        const on = state.pickedTargets.has(String(row.address).toLowerCase());
         item.classList.toggle("on", on);
         item.setAttribute("aria-pressed", on ? "true" : "false");
         // The rank cell doubles as the checkbox's own label, so say what a pick does.
@@ -476,6 +485,7 @@
       if (row.name) who.appendChild(el("span", "rp-name", row.name));
       item.appendChild(who);
       const meta = [
+        row.count != null ? `${row.count} ${row.count === 1 ? "buyer" : "buyers"}` : "",
         row.minters ? `${row.minters} ${row.minters === 1 ? "minter" : "minters"}` : "",
         sameCost ? "" : row.cost || "",
         sameLimit ? "" : row.limit || "",
@@ -493,12 +503,14 @@
           toast(`Target set to ${shortAddress(row.address)}`, "ok", "target");
           return;
         }
-        if (state.pickedRanks.has(row.rank)) state.pickedRanks.delete(row.rank);
-        else state.pickedRanks.add(row.rank);
+        const key = String(row.address).toLowerCase();
+        if (state.pickedTargets.has(key)) state.pickedTargets.delete(key);
+        else state.pickedTargets.add(key);
         state.awaitingTarget = null;
         paintRunNote();
-        const ranks = [...state.pickedRanks].sort((a, b) => a - b);
-        state.values.target = ranks.join(",");
+        // Keep the report's own order, so the command line reads the way the table does.
+        const picked = rows.map((r) => String(r.address).toLowerCase()).filter((a) => state.pickedTargets.has(a));
+        state.values.target = picked.join(",");
         state.touched.add("target");
         paintPick();
         refresh();
@@ -511,7 +523,7 @@
       const all = el("button", "btn tiny", "all");
       all.type = "button";
       all.addEventListener("click", () => {
-        state.pickedRanks = new Set(rows.map((r) => r.rank));
+        state.pickedTargets = new Set(rows.map((r) => String(r.address).toLowerCase()));
         state.awaitingTarget = null;
         paintRunNote();
         state.values.target = "all";
@@ -521,16 +533,35 @@
       const none = el("button", "btn tiny", "none");
       none.type = "button";
       none.addEventListener("click", () => {
-        state.pickedRanks.clear();
+        state.pickedTargets.clear();
         state.awaitingTarget = null;
         paintRunNote();
         state.values.target = "";
         paintPick();
         refresh();
       });
+      // The menu's own answer. It writes nothing new into the form — the ticks
+      // already did — it presses the press, so a pick is one click away from the
+      // run the way a terminal menu is. For an action that can spend this drives
+      // the same bar, and therefore the same 400 ms hold, so the deliberate-act
+      // gesture is not bypassed by a shortcut living beside it.
+      const go = el("button", "btn tiny rp-go", "pick at least one");
+      go.type = "button";
+      go.addEventListener("click", () => {
+        if (state.running) return;
+        if (action.canSend) beginHold(null);
+        else void run();
+      });
       bar.appendChild(all);
       bar.appendChild(none);
-      bar.appendChild(el("span", "rp-count", state.pickedRanks.size ? `${state.pickedRanks.size} selected` : "nothing selected"));
+      bar.appendChild(el("span", "rp-count", state.pickedTargets.size ? `${state.pickedTargets.size} picked` : "none picked"));
+      bar.appendChild(go);
+      go.disabled = !state.pickedTargets.size;
+      // Repaint now: the button's label is part of the menu's answer, and a freshly
+      // built picker has not been through `paintPick` yet.
+      if (state.pickedTargets.size) {
+        go.textContent = `target ${state.pickedTargets.size} ${state.pickedTargets.size === 1 ? "contract" : "contracts"} ›`;
+      }
       box.appendChild(bar);
     }
     return box;
@@ -554,15 +585,23 @@
       // Ranks are a ranked action's idea; in address mode the same rows are
       // single-pick, so a leftover rank tick would be a lie about what arms the run.
       const ranked = row.classList.contains("pick");
-      const on = ranked && state.pickedRanks.has(Number(row.dataset.rank));
+      const on = ranked && state.pickedTargets.has(String(row.dataset.address || "").toLowerCase());
       row.classList.toggle("on", on);
       if (ranked) row.setAttribute("aria-pressed", on ? "true" : "false");
     }
     const count = document.querySelector(".rp-count");
     if (count) {
-      count.textContent = state.pickedRanks.size
-        ? `${state.pickedRanks.size} selected`
-        : "nothing selected";
+      count.textContent = state.pickedTargets.size
+        ? `${state.pickedTargets.size} picked`
+        : "none picked";
+    }
+    // The button says what the press will do, in the same words the terminal menu
+    // counts in, and cannot be pressed on an empty pick.
+    const go = document.querySelector(".report-pick .rp-go");
+    if (go) {
+      const n = state.pickedTargets.size;
+      go.textContent = n ? `target ${n} ${n === 1 ? "contract" : "contracts"} ›` : "pick at least one";
+      go.disabled = !n;
     }
   }
 
@@ -1408,7 +1447,7 @@
           : state.awaitingWallet
             ? "that run stopped at the locked wallet — type the passphrase in the console to re-run"
             : state.awaitingTarget
-            ? `${state.awaitingTarget} contract${state.awaitingTarget === 1 ? "" : "s"} ranked — tick rows under the form, then press again to target them`
+            ? `${state.awaitingTarget} contract${state.awaitingTarget === 1 ? "" : "s"} ranked — tick them in the menu under the form, then press target`
             : !state.wallet.held
               ? "can spend, wallet locked — the run does its reading first, then asks for the key"
               : VM.isReady(action, state.values)
@@ -1540,16 +1579,30 @@
         rows: reported,
         at: Date.now(),
       };
-      // Keep the ticks this run was given: the rank field still says them, and a
+      // Keep the ticks this run was given: the target field still says them, and a
       // picker reading "nothing selected" over a filled field is a lie about what
-      // the next press will send.
-      const asked = /^\s*all\s*$/i.test(String(state.values.target || ""))
+      // the next press will send. Addresses are matched as addresses and numbers as
+      // ranks, so a field holding either shape still lights the rows it names.
+      const spec = String(state.values.target || "").trim();
+      const lower = reported.map((r) => String(r.address).toLowerCase());
+      const asked = /^\s*all\s*$/i.test(spec)
+        ? lower
+        : spec
+            .split(/[\s,]+/)
+            .map((v) => v.trim())
+            .filter(Boolean)
+            .map((v) => (/^0x[0-9a-fA-F]{40}$/.test(v) ? v.toLowerCase() : null))
+            .filter((v) => v !== null);
+      const askedRanks = /^\s*all\s*$/i.test(spec)
         ? reported.map((r) => r.rank)
-        : String(state.values.target || "")
-            .split(",")
+        : spec
+            .split(/[\s,]+/)
             .map((v) => Number(v.trim()))
             .filter((n) => Number.isInteger(n) && n > 0);
-      state.pickedRanks = new Set(asked.filter((r) => reported.some((row) => row.rank === r)));
+      state.pickedTargets = new Set([
+        ...asked.filter((a) => lower.includes(a)),
+        ...reported.filter((r) => askedRanks.includes(r.rank)).map((r) => String(r.address).toLowerCase()),
+      ]);
       // The picker lives inside the form, and `refresh()` only repaints values — so a
       // report that arrives after the form was built needs the form rebuilt around it.
       renderForm();
@@ -1564,17 +1617,26 @@
           "out",
           `  ranked ${reported.length} contract${reported.length === 1 ? "" : "s"}` +
             (chains.length > 1 ? ` across ${chains.join(", ")}` : "") +
-            " — tick the rows in the picker, then press again to target them " +
+            " — tick one or more in the menu, then press target; they run one at a time " +
             "(a window has no terminal for the CLI to ask in)."
         );
         toast(
-          `${reported.length} contract${reported.length === 1 ? "" : "s"} ranked. Tick the rows under the form to target them.`,
+          `${reported.length} contract${reported.length === 1 ? "" : "s"} ranked. Tick them in the menu to target them.`,
           "ok",
           "awaiting a pick"
         );
       } else {
-        toast(`${reported.length} contract${reported.length === 1 ? "" : "s"} reported — tick rows to target them`, "ok", "reported");
+        // The run was already given a target and has now reported: the menu holds
+        // the same rows, so the next target is a tick away instead of a re-scan.
+        toast(
+          `${reported.length} contract${reported.length === 1 ? "" : "s"} reported — the menu keeps them targetable`,
+          "ok",
+          "reported"
+        );
       }
+      // A menu nobody can see is not a menu: bring it into view after every report.
+      const menu = document.querySelector(".report-pick");
+      if (menu && menu.scrollIntoView) menu.scrollIntoView({ block: "nearest" });
     }
     refresh();
     if (walletLocked) {
@@ -1596,7 +1658,23 @@
       // above says what had already happened.
       toast("Stopped on request. Whatever it had already done is in the log above.", "warn", "stopped");
     } else if (exitCode !== 0 && !state.awaitingTarget) {
-      toast(`The command stopped with exit ${exitCode === null ? "unknown" : exitCode}. Its output is above.`, "warn", "refused");
+      // One refusal deserves its own words: a contract that was on the report and
+      // is gone from the next scan. It is not a failure of the run — it is the
+      // guarantee working, because acting on "rank 2" instead would have minted a
+      // different contract.
+      const left = state.lines
+        .map((entry) => String(entry.line ?? entry.text ?? ""))
+        .filter((l) => /is not in this ranking/.test(l))
+        .pop();
+      if (left) {
+        toast(
+          "A picked contract is not in the new ranking — it left the window. Nothing was sent; pick again from the fresh report.",
+          "warn",
+          "left the window"
+        );
+      } else {
+        toast(`The command stopped with exit ${exitCode === null ? "unknown" : exitCode}. Its output is above.`, "warn", "refused");
+      }
     }
   }
 

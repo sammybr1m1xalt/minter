@@ -341,6 +341,49 @@ describe("parseReport", () => {
     expect(VM.parseReport(withFlags).length).toBe(1);
   });
 
+  it("reads a token table too, so tokens-hot can be picked from the window", () => {
+    // The shape tokens-hot prints, copied from a real run: one buyers column and
+    // three more numbers after it. Requiring "minters" in the header gave the
+    // picker to `hot` alone; reading the shape off the row turned xfers and
+    // decimals into a mint/minter pair and printed "8 minters · 8" for a token
+    // with 8 buyers.
+    const blockToken = [
+      "ink — 15m — top 4 by distinct buyers (91 \u00d7 10-block pages)",
+      "  #  contract (full CA)                        sym    name                  buyers  xfers  decimals  flags",
+      `   1 ${A1} sento\u2026 Advanced Strategies\u2026 8      8      8        `,
+      "     supply 8280 \u00b7 reserves unknown \u00b7 liquidity unknown",
+      `   2 ${A2} sento\u2026 Boosted Yield USDC   2      2      6        `,
+      "  flags are observations, not safety verdicts \u2014 verify liquidity first.",
+      "",
+    ];
+    const rows = VM.parseReport(blockToken);
+    expect(rows.map((r: { rank: number }) => r.rank)).toEqual([1, 2]);
+    expect(rows.map((r: { address: string }) => r.address)).toEqual([A1, A2]);
+    // 8 buyers, not "8 minters", and the extra columns are not a cost and a cap.
+    expect(rows[0].count).toBe(8);
+    expect(rows[0].minters).toBeNull();
+    expect(rows[0].mints).toBeNull();
+    expect(rows[0].cost).toBe("");
+    expect(rows[0].limit).toBe("");
+    expect(rows[0].name).toMatch(/Advanced Strategies/);
+  });
+
+  it("keeps the NFT shape it already had, cost and limit included", () => {
+    const blockNft = [
+      "ink \u2014 15m \u2014 top 2 by distinct minters",
+      "  #  contract                                        name                  type       mints  minters  cost                 limit",
+      "     limit = cap only (no wallet loaded, so minted count cannot be read)",
+      "   1 0x79ad509dde317148c50a7a887b9a891083acfa84 Wobbly Walruses       ERC721       369      369  free                 1111/1111",
+      "   2 0x646c6488da55233f0aab9e9061861ab6fffacd6d INKTERNS             ERC721       119      103  100000.0 ETH (guess: PRICE())  ?",
+    ];
+    const rows = VM.parseReport(blockNft);
+    expect(rows.map((r: { minters: number | null }) => r.minters)).toEqual([369, 103]);
+    expect(rows.map((r: { cost: string }) => r.cost)).toEqual(["free", "100000.0 ETH (guess: PRICE())"]);
+    expect(rows.map((r: { limit: string }) => r.limit)).toEqual(["1111/1111", "?"]);
+    // No buyers count on an NFT row, so the menu must not invent one.
+    expect(rows[0].count).toBeUndefined();
+  });
+
   it("returns nothing rather than guessing when there is no table", () => {
     expect(VM.parseReport([])).toEqual([]);
     expect(VM.parseReport(["minter --hot --chain ink-sepolia", "Nothing minted in this window."])).toEqual([]);

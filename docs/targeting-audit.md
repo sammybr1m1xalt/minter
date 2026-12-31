@@ -121,3 +121,93 @@ sends that address, the CLI refuses an address it cannot find instead of guessin
 2. **D3** — without it, three actions can never be picked at all, and D1 has nothing
    to be safe about.
 3. **D2** — the paint: a cue is not a refusal.
+
+---
+
+# Fix — v1.10.0
+
+All three defects are fixed, plus the menu the operator asked for after the audit:
+*"after every report there should be a menu that asks for the user's choice(s) of
+target, and it should be able to target more than one contract sequentially, like
+the TUI does."*
+
+## D1 — a rank expires; an address does not
+
+* `hot-cli.ts` and `token-ape.ts` resolve `--target` through
+  `resolveTargetPicks(spec, addresses)`: a `0x…` token is mapped to its position in
+  **this** run's ranking; `N`, `N-M` and `all` keep their meaning, so a terminal
+  needs no change. An address that is not in the ranking is refused **by name** —
+  silently skipping it would look like a run that worked.
+* The flag parser now accepts either spelling (`--target 1,3`, `--target 0x…,0x…`,
+  and a mix), so the window's argv is legal before a scan is spent on it. Before
+  this, the first address-bearing press died on `--target must be a rank…` — the
+  window's own validation was the last thing still insisting on ranks.
+* The picker writes **addresses**: a tick holds `0x…`, the target field shows
+  `0x…,0x…`, and the command line under the form shows the same thing.
+
+Measured, live (`hot --window 15m --chain ink --top 3`, a throwaway zero-balance
+key, so every target stops at the pre-mint screen):
+
+```
+── target 1/2: rank 1 · 0xc0fd9481f1ae7125f7dbec2c1b8526a9585b49a8 (ink) ──
+⚠ target 1 failed: Pre-mint screen blocked 0x… — moving on.
+── target 2/2: rank 2 · 0x646c6488da55233f0aab9e9061861ab6fffacd6d (ink) ──
+⚠ target 2 failed: Pre-mint screen blocked 0x… — moving on.
+0 sent, 0 cancelled, 2 failed of 2 targets.
+```
+
+That is the TUI's loop, driven from the window: one contract at a time, in the
+order shown, one failure never aborting the rest.
+
+And the guarantee itself, measured: ticking two rows and pressing after a 30 s gap
+produced
+
+```
+❌ invalid --target "0x0bca…,0x0898…": 0x08987fb44aa6e8d8968034bc07ece728bbc0368d is
+   not in this ranking — it may have left the window or never been reported.
+   Re-read the report and pick again; nothing was sent.
+```
+
+Nothing was sent, and the window says so in its own words ("left the window")
+rather than as a bare exit code. Refusing is the point: the alternative is minting
+whatever now occupies "rank 2".
+
+## D2 — a cue is not a refusal
+
+`driver.ts` sets `MINTER_GUI_DRIVEN=1` in the child's environment, beside
+`FORCE_COLOR`. `noTargetLine(count, driven)` then returns a grey cue and the run
+exits **0**; with nothing driving it the line stays the red `❌ No TTY: pass
+--target … Nothing was sent.` and exit 2. Measured in the window: `exit chip:
+"exit 0"` on the first press, where it used to be `exit 2`.
+
+## D3 — every ranked table is a menu
+
+`parseReport` no longer requires one table caption's word. The header test is
+`/^\s*#\s+.*contract/i`, and the row shape comes from **that header**: `minters` ⇒
+the NFT pair (`mints`, `minters`, cost, limit), `buyers` ⇒ a single count column.
+Reading the shape off the row instead made `tokens-hot`'s `xfers`/`decimals` look
+like a mint/minter pair, so the menu printed `8 minters · 8` for a token with 8
+buyers — fixed, and pinned by a test built from the CLI's real output.
+
+Measured in the window: `tokens-hot` now renders `menu rows: 4`, `7 buyers`,
+`exit 0`, and a tick writes the token's address.
+
+## The menu
+
+After **every** report, under the fields, the window asks the question in the
+operator's words:
+
+> TARGET WHICH CONTRACTS? · ink · 5 reported — tick one or more, they run in order
+
+* rows are the report's own rows, in its order, with the address they will send;
+* `all` / `none` / `N picked`, and a **`target N contracts ›`** button that presses
+  the press. For an action that can spend, that button drives the same run bar and
+  therefore the same 400 ms hold — the deliberate-act gesture is not bypassed by a
+  shortcut beside it;
+* the menu scrolls itself into view when it arrives, because a menu nobody can see
+  is not a menu;
+* ticks survive a re-scan only while the address is still in the report.
+
+Boundary, stated: `volume-sweep` and `drop-uri` print ranked contracts but take no
+`--target` of their own, so they get no menu. A control that produces an argv the
+CLI rejects would be worse than no control.

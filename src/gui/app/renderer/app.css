@@ -3131,8 +3131,15 @@ main {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The meta cell is the one that gives way: a long "100000.0 ETH (guess: PRICE())"
+   used to print straight over the address beside it. */
 .rp-meta {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font: 400 11px/1 var(--mono);
   color: var(--ink-3);
 }
@@ -3146,4 +3153,14 @@ main {
 .rp-count {
   font: 500 11px/1 var(--ui);
   color: var(--ink-3);
+}
+/* The menu's answer sits at the far end of the bar: read the rows, then press. */
+.rp-go {
+  margin-left: auto;
+  font: 600 11px/1 var(--ui);
+  letter-spacing: 0.02em;
+}
+.rp-go:disabled {
+  opacity: 0.45;
+  cursor: default;
 }

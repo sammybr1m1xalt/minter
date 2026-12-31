@@ -17,7 +17,7 @@
 
 import chalk from "chalk";
 import { CHAINS } from "./chains";
-import { parseTargetRanks } from "./hot-cli";
+import { parseTargetRanks, resolveTargetPicks, noTargetLine, windowDriven } from "./hot-cli";
 import { askText, askYesNo } from "./prompt";
 import { getValidApiKey } from "./opensea-key";
 import { scanHotTokens, type HotTokenPick } from "./token-hot";
@@ -166,8 +166,11 @@ export async function runTokenApePicks(
     "Read-only so far — nothing signed."
   ));
   let ranks: number[];
+  // `picks` carries the addresses, so a window can name what it ticked instead of
+  // a position that moves with the next scan (see resolveTargetPicks).
+  const addresses = picks.map((p) => p.candidate?.address ?? "").filter(Boolean);
   if (opts.target) {
-    try { ranks = parseTargetRanks(opts.target, picks.length, "--target"); }
+    try { ranks = resolveTargetPicks(opts.target, addresses, "--target"); }
     catch (e: any) { console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`)); return 2; }
   } else if (process.stdin.isTTY) {
     const spec = (await askText(
@@ -177,8 +180,15 @@ export async function runTokenApePicks(
     try { ranks = parseTargetRanks(spec, picks.length, "rank"); }
     catch (e: any) { console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`)); return 2; }
   } else {
-    console.error(chalk.red("\n❌ No TTY: pass --target <rank> or --no-buy for read-only. Nothing was sent.\n"));
-    return 2;
+    const cue = noTargetLine(picks.length, windowDriven(), "token(s)");
+    if (cue.refusal) {
+      console.error(chalk.red("\n❌ No TTY: pass --target <rank> or --no-buy for read-only. Nothing was sent.\n"));
+      return 2;
+    }
+    // A window has the menu on screen: this run ranked what was asked and stopped
+    // where the pick happens, which is a success, not a refusal.
+    console.log(chalk.gray(`\n${cue.line}\n`));
+    return 0;
   }
   if (ranks.length > MAX_PICKS) {
     console.error(chalk.red(`\n❌ At most ${MAX_PICKS} tokens per ape run (got ${ranks.length}).\n`));

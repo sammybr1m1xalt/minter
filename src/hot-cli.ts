@@ -167,8 +167,18 @@ export function parseHotArgs(argv: string[]): HotArgs {
       out.top = n;
     } else if (a === "--target" || a === "--targets") {
       const spec = value(a).trim();
-      if (!/^(?:all|\*|\d[\d,\s-]*)$/i.test(spec)) {
-        throw new Error(`--target must be a rank, list (1,3), range (1-3) or all (got "${spec}").`);
+      // A window sends addresses: a rank is a position in one report, and the run
+      // that acts builds its own. So the flag takes either spelling — `0x…` for a
+      // contract that must be the same one, ranks for a person reading a table —
+      // and refuses anything else here rather than at the far end of a scan.
+      const parts = spec.split(/[\s,]+/).filter(Boolean);
+      const entryOk = (p: string) =>
+        /^0x[0-9a-fA-F]{40}$/.test(p) || /^\d+$/.test(p) || /^\d+\s*-\s*\d+$/.test(p);
+      const ok = /^(?:all|\*)$/i.test(spec) || (parts.length > 0 && parts.every(entryOk));
+      if (!ok) {
+        throw new Error(
+          `--target must be a rank, a contract address, a list or range of either, or all (got "${spec}").`
+        );
       }
       out.target = spec;
     } else if (a === "--new") {
@@ -226,6 +236,64 @@ export function parseTargetRanks(spec: string, count: number, label = "--target"
   }
   // Preserve the exact order the operator typed (Set keeps first-seen order).
   return [...ranks];
+}
+
+/**
+ * What `--target` names, when the caller is a window rather than a person.
+ *
+ * A rank is a position in one report, and reports are rebuilt: three scans of the
+ * same chain 25s apart had rank 1 and rank 2 swap contracts. So a window cannot
+ * safely say "rank 1" — by the time the run acts, rank 1 may be a different
+ * contract. It can say `0x…`, which means the same thing in every scan.
+ *
+ * A token that looks like an address is resolved to its position in the ranking
+ * this run just built, and an address that is not there is refused by name rather
+ * than skipped: silently dropping it would leave a run that looks like it worked.
+ * Ranks, ranges and `all` keep their meaning, so a terminal needs no change.
+ */
+export function resolveTargetPicks(spec: string, addresses: string[], label = "--target"): number[] {
+  const raw = String(spec ?? "").trim();
+  if (!raw) throw new Error(`invalid ${label} "": empty spec`);
+  const lower = addresses.map((a) => a.toLowerCase());
+  const parts = raw.split(/[\s,]+/).filter(Boolean).map((part) => {
+    const p = part.trim();
+    if (!/^0x[0-9a-fA-F]{40}$/.test(p)) return p;
+    const at = lower.indexOf(p.toLowerCase());
+    if (at === -1) {
+      throw new Error(
+        `invalid ${label} "${spec}": ${p} is not in this ranking — it may have left the window or never been reported. Re-read the report and pick again; nothing was sent.`
+      );
+    }
+    return String(at + 1);
+  });
+  return parseTargetRanks(parts.join(","), addresses.length, label);
+}
+
+/**
+ * The line a run prints when it ranked contracts and has nobody to ask.
+ *
+ * Driven by the window there is a menu on screen, so this is a cue and the run was
+ * a success: exit 0. In a terminal-shaped run with no TTY there is nowhere to pick,
+ * so it stays a refusal with the one instruction that can be followed.
+ */
+export function noTargetLine(count: number, driven: boolean, what = "contracts"): { line: string; refusal: boolean } {
+  if (driven) {
+    return {
+      line:
+        `  ranked ${count} ${what} — pick them in the window; the run to target them ` +
+        `starts when you press again (a window has no terminal for the CLI to ask in).`,
+      refusal: false,
+    };
+  }
+  return {
+    line: `❌ No TTY: pass --target <rank> (or 1,3 / 1-3 / all) to target contracts headlessly. Nothing was sent.`,
+    refusal: true,
+  };
+}
+
+/** True when this process was started by the window rather than by a person. */
+export function windowDriven(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.MINTER_GUI_DRIVEN === "1";
 }
 
 /**
@@ -1431,17 +1499,25 @@ export async function runHotCli(args: string[]): Promise<number> {
     return 2;
   }
   if (!opts.target && !process.stdin.isTTY) {
-    console.error(
-      chalk.red("\n❌ No TTY: pass --target <rank> (or 1,3 / 1-3 / all) to target contracts headlessly. Nothing was sent.")
+    const cue = noTargetLine(
+      allRows.reduce((n, g) => n + g.rows.length, 0),
+      windowDriven()
     );
-    return 2;
+    if (cue.refusal) {
+      console.error(chalk.red(`\n${cue.line}`));
+      return 2;
+    }
+    // The window holds the menu: the rows above are the picker, so this run did
+    // exactly what was asked. Saying "refused" here painted a working flow red.
+    console.log(chalk.gray(`\n${cue.line}`));
+    return 0;
   }
   const flat = allRows.flatMap((g) => g.rows.map((r) => ({ row: r, chain: g.chain, rpc: g.rpc })));
 
   let ranks: number[];
   if (opts.target) {
     try {
-      ranks = parseTargetRanks(opts.target, flat.length);
+      ranks = resolveTargetPicks(opts.target, flat.map((x) => x.row.address));
     } catch (e: any) {
       console.error(chalk.red(`\n❌ ${e?.message ?? e} Nothing was sent.`));
       return 2;

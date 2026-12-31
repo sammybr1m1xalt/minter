@@ -294,6 +294,11 @@ export class GuiDriver {
     // The app's console parses ANSI, but chalk turns colour off when stdout is a
     // pipe. Ask for it explicitly so the log looks like the terminal's.
     env.FORCE_COLOR = "1";
+    // This run is driven by the window, which is the menu. The CLI uses it to tell
+    // "ranked, now pick" (exit 0, with a line saying so) from the headless case that
+    // really has nobody to ask. An environment mark rather than a flag: a flag would
+    // be one more thing in the operator's way on the command line.
+    env.MINTER_GUI_DRIVEN = "1";
     if (this.runAsNode) env.ELECTRON_RUN_AS_NODE = "1";
     else delete env.ELECTRON_RUN_AS_NODE;
 

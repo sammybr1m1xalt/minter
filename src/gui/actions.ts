@@ -349,7 +349,14 @@ export const ACTIONS: GuiAction[] = [
     fields: [
       f.window(),
       chain(),
-      { key: "target", label: "Target ranks", flag: "--target", type: "text", placeholder: "1,3 | all" },
+      {
+        key: "target",
+        label: "Targets",
+        flag: "--target",
+        type: "text",
+        placeholder: "tick below, or 1,3 | all",
+        help: "Ranks or contract addresses; a window sends addresses, because a rank means a different contract in the next scan.",
+      },
       { key: "chains", label: "Also scan (chains)", flag: "--chains", type: "text", placeholder: "base,ink", help: "Rank several chains in one run. Repeatable on the CLI; comma-separated here." },
       // `--new` is not a switch: hot-cli.ts reads `--new <hours>` and refuses a bare
       // flag with "--new requires a value", which was the whole of this field's
@@ -566,7 +573,14 @@ export const ACTIONS: GuiAction[] = [
       f.window(),
       chain(),
       { key: "noBuy", label: "Read-only (no buy)", flag: "--no-buy", type: "bool" },
-      { key: "target", label: "Target", flag: "--target", type: "text" },
+      {
+        key: "target",
+        label: "Targets",
+        flag: "--target",
+        type: "text",
+        placeholder: "tick below, or 1,3 | all",
+        help: "Ranks or contract addresses; a window sends addresses, because a rank means a different token in the next scan.",
+      },
       { key: "chains", label: "Also scan (chains)", flag: "--chains", type: "text", placeholder: "base,bnb" },
       { key: "maxPriceImpact", label: "Max price impact (%)", flag: "--max-price-impact", type: "number", placeholder: "5" },
       { key: "noEnrich", label: "Skip the OpenSea enrichment", flag: "--no-enrich", type: "bool", help: "On-chain fields only — no key check, no API call." },

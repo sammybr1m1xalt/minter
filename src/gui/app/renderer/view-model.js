@@ -692,12 +692,18 @@
     let inTable = false;
     let offset = 0;
     let widest = 0;
+    // What the open table's header said its rows look like: "pair" (mints +
+    // minters, as `hot` prints), "count" (one buyers column, as `tokens-hot`
+    // prints), or "either" when the header says neither and the row is tried both
+    // ways.
+    let tableShape = "either";
     // Close the table we were in: its rows occupy the next ranks in the run.
     const endTable = () => {
       if (!inTable) return;
       offset += widest;
       inTable = false;
       widest = 0;
+      tableShape = "either";
     };
     for (const raw of lines) {
       const line = stripAnsi(String(raw === null || raw === undefined ? "" : raw));
@@ -710,9 +716,20 @@
         tableWindow = title[3];
         continue;
       }
-      if (/^\s*#\s+contract\b/i.test(line) && /minters/i.test(line)) {
+      // Any ranked table about contracts, not one table's caption: `hot` prints
+      // "# contract … minters", `tokens-hot` prints "# contract (full CA) … buyers",
+      // and a listing table prints its own words. Requiring the word "minters" gave
+      // the picker to `hot` alone, which made the other ranked actions untargetable
+      // from the window. The rows are what a table is; the header is just a hint.
+      if (/^\s*#\s+.*contract/i.test(line)) {
         endTable();
         inTable = true;
+        // Which row shape this table prints. Only the header says it: `hot` prints
+        // "mints minters cost limit", `tokens-hot` prints "buyers xfers decimals
+        // flags". Reading the shape off the row instead made the token scanner's
+        // xfers/decimals look like a mint/minter pair, so the menu showed
+        // "8 minters · 8" for a token with 8 buyers.
+        tableShape = /\bminters?\b/i.test(line) ? "pair" : /\bbuyers?\b/i.test(line) ? "count" : "either";
         continue;
       }
       if (!inTable) continue;
@@ -723,17 +740,39 @@
       const m = /^\s{1,4}(\d{1,3})\s+(0x[0-9a-fA-F]{40})(.*)$/.exec(line);
       if (!m) continue;
       const rest = m[3];
-      const pair = lastIntPair(rest);
-      if (!pair) continue;
-      const head = rest.slice(0, pair.index).trim();
-      const words = head.split(/\s+/).filter(Boolean);
-      const type = words.length ? words[words.length - 1] : "";
-      const name = words.length > 1 ? words.slice(0, -1).join(" ") : "";
-      const tail = rest
-        .slice(pair.index + pair.length)
-        .split(/\s{2,}/)
-        .map((v) => v.trim())
-        .filter(Boolean);
+      const pair = tableShape === "count" ? null : lastIntPair(rest);
+      // Two table shapes print under the same "# contract" header: the NFT scanner
+      // prints mints AND minters then cost/limit columns, and the token scanner
+      // prints one count (buyers) and no type. Read the pair when there is one and
+      // fall back to a single trailing count when there is not — a row the window
+      // cannot read is a contract the operator cannot pick.
+      let head = "";
+      let type = "";
+      let name = "";
+      let tail = [];
+      let count = null;
+      if (pair) {
+        head = rest.slice(0, pair.index).trim();
+        const words = head.split(/\s+/).filter(Boolean);
+        type = words.length ? words[words.length - 1] : "";
+        name = words.length > 1 ? words.slice(0, -1).join(" ") : "";
+        tail = rest
+          .slice(pair.index + pair.length)
+          .split(/\s{2,}/)
+          .map((v) => v.trim())
+          .filter(Boolean);
+      } else {
+        // The count is the first whole number on the row, not the last: a token row
+        // continues with xfers, decimals and flags, so the last number on it is the
+        // number of decimals, not the number of buyers.
+        const single = /(?:^|\s)(\d{1,9})(?=\s|$)/.exec(rest);
+        if (!single) continue;
+        count = Number(single[1]);
+        head = rest.slice(0, single.index).trim();
+        const words = head.split(/\s+/).filter(Boolean);
+        // No type column here; the tail of the name is the text before the count.
+        name = words.join(" ");
+      }
       const localRank = Number(m[1]);
       if (localRank > widest) widest = localRank;
       rows.push({
@@ -747,8 +786,10 @@
         address: m[2],
         name,
         type,
-        mints: Number(pair.mints),
-        minters: Number(pair.minters),
+        mints: pair ? Number(pair.mints) : null,
+        minters: pair ? Number(pair.minters) : null,
+        // Present only on the single-count shape (a token table's buyers).
+        ...(count === null ? {} : { count }),
         cost: tail[0] || "",
         limit: tail[1] || "",
       });
