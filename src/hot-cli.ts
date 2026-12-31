@@ -15,7 +15,8 @@
 //     again immediately before any send.
 //   - no TTY and no --target means refuse, never block on a picker.
 import chalk from "chalk";
-import { keySource, missingKeyLines } from "./key-source";
+import { keySource } from "./key-source";
+import { resolveDeployAges, describeAges } from "./deploy-age";
 import { fetchExplorerLogs } from "./explorer-logs";
 import { JsonRpcProvider, Wallet, formatEther, id as keccakId, Interface } from "ethers";
 import { CHAINS, explorerTx, resolveChain, type ChainProfile } from "./chains";
@@ -1311,21 +1312,10 @@ export async function runHotCli(args: string[]): Promise<number> {
     console.log(chalk.gray(`scanning ${resolved.length} chains: ${resolved.map((c) => c.key).join(", ")}`));
   }
 
-  if (opts.newHours !== null && resolved.some((c) => c.chainId !== 1)) {
-    console.error(
-      chalk.red("\n❌ --new is served by Etherscan's contractcreation index, which this key only serves on Ethereum. Refuse rather than report a wrong deployment age.")
-    );
-    return 2;
-  }
-  if (opts.newHours !== null && !etherscanKey()) {
-    // Name the file. "not set" sent an operator with the key already exported to
-    // look for a missing key they had; what was missing was the window's path to it.
-    for (const line of missingKeyLines(keySource("ETHERSCAN_API_KEY"), "--new")) {
-      console.error(chalk.red(line.startsWith("  ") ? line : `\n${line}`));
-    }
-    console.error("");
-    return 2;
-  }
+  // `--new` needs no key and no particular chain: the question it asks ("was this
+  // contract on the chain before the cutoff?") is answered by one historical
+  // eth_getCode on the chain's own endpoints. See deploy-age.ts for why the chain
+  // is tried first and what each source can be trusted to know.
 
   // The ranking table shows a per-wallet allowance, so pick the wallet the
   // scan will probe with BEFORE the scan. No passphrase prompt here: the real
@@ -1391,22 +1381,35 @@ export async function runHotCli(args: string[]): Promise<number> {
       if (tokenNote) console.log(chalk.gray(`  ${tokenNote}`));
       if (!rows.length) continue;
       if (opts.newHours !== null) {
-        let times: Map<string, number | null>;
-        try {
-          times = await creationTimes(rows.map((r) => r.address));
-        } catch (e: any) {
-          console.log(chalk.yellow(`\n${chain.key}: UNKNOWN deploy times — ${e?.message ?? e}`));
-          continue;
-        }
-        const cutoff = Math.floor(Date.now() / 1000) - opts.newHours * 3600;
         const before = rows.length;
-        rows = rows.filter((r) => {
-          const t = times.get(r.address);
-          return t !== undefined && t !== null && t >= cutoff;
+        const ages = await resolveDeployAges(rows.map((r) => r.address), {
+          chainId: chain.chainId,
+          rpcs: urls,
+          nowSec: Math.floor(Date.now() / 1000),
+          newHours: opts.newHours,
+          // Etherscan covers every contract, not just verified ones, so it is the
+          // best exact source where a key can reach the chain — a source, never a
+          // gate: everything below still answers when it is absent or silent.
+          etherscanCreated: chain.chainId === 1 && etherscanKey() ? creationTimes : undefined,
         });
+        const summary = describeAges(ages);
+        rows = rows.filter((r) => ages.get(r.address.toLowerCase())?.keep === true);
+        const from = Object.entries(summary.counts)
+          .map(([how, n]) => `${n} ${how}`)
+          .join(", ");
         console.log(
-          chalk.gray(`  --new ${opts.newHours}h: kept ${rows.length} of ${before} (deploy time unknown is excluded, not guessed)`)
+          chalk.gray(
+            `  --new ${opts.newHours}h: kept ${summary.kept} of ${before}` +
+              (from ? ` (deploy time from ${from})` : "") +
+              (summary.unknown ? `; ${summary.unknown} unknown, excluded not guessed` : "")
+          )
         );
+        if (summary.unknown) {
+          // A chain where no endpoint serves historical state explains itself once,
+          // with the node's own words, instead of dropping rows silently.
+          const why = [...ages.values()].find((a) => a.how === null && a.why.length)?.why ?? [];
+          for (const line of why.slice(0, 2)) console.log(chalk.gray(`    unknown: ${line}`));
+        }
         if (!rows.length) continue;
       }
       if (rows.every((r) => r.flags.includes("enrich-unknown:no RPC served this chain"))) {

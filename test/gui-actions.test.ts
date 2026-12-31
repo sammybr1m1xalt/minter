@@ -63,7 +63,12 @@ function requiredValues(action: ReturnType<typeof get>): Record<string, unknown>
     expect(field.type).toBe("number");
     expect(field.key).toBe("newHours");
     expect(field.section).toBe("Timing");
-    expect(field.help).toMatch(/ETHERSCAN_API_KEY/);
+    // The help used to promise "Ethereum only, needs ETHERSCAN_API_KEY". Both
+    // halves changed: the chain's own history answers the filter, so the field
+    // works on every chain and needs no key.
+    expect(field.help).toMatch(/no key/i);
+    expect(field.help).toMatch(/Sourcify/);
+    expect(field.help).not.toMatch(/Ethereum only/i);
     // And it reaches argv as a value, with the number the operator typed.
     const { argv } = buildArgv(hot, { window: "5m", chain: "ethereum", newHours: 1 });
     expect(argv[0]).toBe("--hot");

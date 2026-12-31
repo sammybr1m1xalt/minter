@@ -353,7 +353,7 @@ export const ACTIONS: GuiAction[] = [
       { key: "chains", label: "Also scan (chains)", flag: "--chains", type: "text", placeholder: "base,ink", help: "Rank several chains in one run. Repeatable on the CLI; comma-separated here." },
       // `--new` is not a switch: hot-cli.ts reads `--new <hours>` and refuses a bare
       // flag with "--new requires a value", which was the whole of this field's
-      // failure. It is also honoured only on Ethereum (Etherscan's creation index),
+      // failure. It is honoured on every chain: the chain's own history answers it,
       // and needs a key, so the help says both before the run says them for you.
       {
         key: "newHours",
@@ -362,7 +362,7 @@ export const ACTIONS: GuiAction[] = [
         type: "number",
         section: "Timing",
         placeholder: "1",
-        help: "Ethereum only, and needs ETHERSCAN_API_KEY: deployment age comes from Etherscan's creation index. Rows with no known deploy time are excluded, not guessed.",
+        help: "Any chain, no key: deploy age comes from the chain's own history first, then Sourcify, then Etherscan when a key is set. Rows with no known deploy time are excluded, not guessed.",
       },
       f.top(),
       f.wallets(),

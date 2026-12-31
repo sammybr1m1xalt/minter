@@ -322,7 +322,7 @@ target. Aliases are in parentheses; `npm start -- --help` prints the short list.
 | `--target <spec>` (`--targets`) | `N`, `N,M`, `N-M`, `all` / `*` | `--hot` | Pick which numbered hot rows to mint. Ranks are the printed table numbers across all chains and windows, deduplicated and processed in ascending order, serially. Required for a headless run. |
 | `--window <w>` | `5m`, `15m` (default), `30m`, `1h`, `4h`, `6h`, `12h`; comma-separated for several | `--hot` | Log window used to rank contracts by distinct minters. |
 | `--top <n>` | `1..100`, default `10` (`--hot`), `20` (`--reveal-scan`), `50` (`--drop-uri`) | `--hot`, `--reveal-scan`, `--drop-uri` | How many ranked rows to print. |
-| `--new <hours>` | positive hours | `--hot` | Keep contracts deployed within N hours (Etherscan `contractcreation`). Ethereum only, needs `ETHERSCAN_API_KEY`; an unreadable deploy time is excluded, not guessed as old. |
+| `--new <hours>` | positive hours | `--hot` | Keep contracts deployed within N hours, on any chain, no key. Ages come from the chain's own history, then Sourcify, then Etherscan where a key is present; an unreadable deploy time is excluded, not guessed as old. |
 
 #### Read-only and diagnostic flags
 

@@ -153,10 +153,31 @@ fee policy as every other spend path. Plans that use legacy gas pricing are
 left alone rather than re-signed with a bogus cap. A receipt or a consumed nonce
 stops replacement, so a mint that already landed is never replaced.
 
-`--new <hours>` filters to contracts deployed in the last N hours using
-Etherscan's `contractcreation` index. It is Ethereum-only with a free key and
-refuses on other chains; an unreadable deploy time is excluded, never guessed
-as "old".
+`--new <hours>` filters to contracts deployed in the last N hours, on any chain,
+with no key. What it asks is a yes/no — was this contract on the chain at time
+T? — and one historical `eth_getCode` answers it exactly:
+
+    eth_getCode(address, blockAt(now - N h)) === "0x"   -> deployed inside the window
+
+Three sources, in this order, and the run says which answered:
+
+1. **chain state** — the predicate above, tried across the chain's own RPCs. This
+   is the tier that always tries, because the chain knows all of its own
+   contracts, verified or not. Depth is the node's history: 12h on Ethereum
+   (cloudflare-eth.com), Base, Ink, BNB (alchemy public), Soneium and X Layer as
+   measured; publicnode wants a token. Robinhood's public node serves no
+   historical state at all, so its rows come back unknown and it says so with the
+   node's own words.
+2. **Sourcify** — `?fields=deployment`, keyless, an exact deployment block on 9 of
+   minter's 10 chains (longyu is not in Sourcify's chain list). Only contracts
+   somebody verified: 5 of 20 contracts that were hot in a live scan. Its
+   `verifiedAt` is submission time, never deployment time, and is not used.
+3. **Etherscan** — `contractcreation`, exact and covering unverified contracts
+   too, but Ethereum-only on a free key. A source when the key is there, never a
+   gate: with no key, Ethereum still filters on Sourcify and chain state.
+
+An unreadable deploy time is excluded, never guessed as "old" — and the run
+prints how many rows that was.
 
 With a TTY the command re-lists the numbered rows and asks for a rank spec
 (`1,3,5` / `1-3` / `all`, blank = none), re-prompting on a bad entry. Headless
