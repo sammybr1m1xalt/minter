@@ -8,6 +8,7 @@
 import readline from "readline";
 import chalk from "chalk";
 import { finish } from "./output";
+import { windowDriven } from "./gui-driven";
 
 let rl: readline.Interface | null = null;
 let shuttingDown = false;
@@ -27,6 +28,27 @@ let waiter: ((line: string) => void) | null = null;
 // the stdin the process booted with.
 function stdinAnswers(): boolean {
   return Boolean(process.stdin.isTTY);
+}
+
+/** Who is on the other end. One predicate, so no two surfaces can disagree. */
+export type Driver = "tty" | "pipe" | "window";
+
+/**
+ * What is driving this process.
+ *
+ * `tty` — a person at a terminal.
+ * `pipe` — a script, a test, or a parent that pipes answers in.
+ * `window` — the GUI, which pipes *and* says so (`MINTER_GUI_DRIVEN=1`).
+ *
+ * The two piped cases are deliberately different and deliberately spelled once: the
+ * wizard reads piped answers (so it can be scripted and audited), the shell menu
+ * refuses them (every screen is a question, and a menu nobody answers just spins).
+ * A study on 2026-12-31 found those two contracts living in two places with no single
+ * statement between them; this is that statement.
+ */
+export function driver(env: NodeJS.ProcessEnv = process.env): Driver {
+  if (windowDriven(env)) return "window";
+  return stdinAnswers() ? "tty" : "pipe";
 }
 
 /**
@@ -95,6 +117,21 @@ export function closePrompts(): void {
  */
 export function reopenPrompts(): void {
   shuttingDown = false;
+}
+
+/**
+ * Throw away every line that arrived while someone else owned stdin.
+ *
+ * The shell menu spawns the CLI with inherited stdio, so the child reads the terminal
+ * for as long as it runs — including, in a script, from a pipe that has already been
+ * written in full. Any line the child did not consume is still sitting in this queue,
+ * and the menu's next question ("press enter to return") would take it as an answer:
+ * a stale `2` typed for a prompt the child never reached would pick action 2.
+ * Dropping the queue across the hand-over is the difference between "the child may
+ * answer" and "the child's answers are mine too".
+ */
+export function dropQueued(): void {
+  queue.length = 0;
 }
 
 function readLine(): Promise<string> {

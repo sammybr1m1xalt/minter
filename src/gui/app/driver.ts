@@ -12,7 +12,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { CLI_ENTRY } from "./paths";
 import { randomBytes } from "node:crypto";
-import { ACTIONS, actionById, buildArgv, type GuiAction } from "../actions";
+import { ACTIONS, actionById, actionsWithFlags, buildArgv, type GuiAction } from "../actions";
 import { checkWalletPassphrase, type WalletPassCheck } from "../wallet-check";
 import { WALLET_LOCKED_EXIT } from "../../wallet-gate";
 import { buildCommit, buildStamp, buildVersion } from "../../build-identity";
@@ -185,7 +185,9 @@ export class GuiDriver {
   }
 
   listActions(): GuiAction[] {
-    return ACTIONS;
+    // With their subcommand flags attached: the renderer's argv preview reads the
+    // flag from the action instead of keeping a second copy of the table.
+    return actionsWithFlags();
   }
 
   action(id: string): GuiAction | undefined {

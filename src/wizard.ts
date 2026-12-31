@@ -54,6 +54,7 @@ import { buildLocalMintPlanOnAnyRpc } from "./seadrop-public";
 import { localPublicSnipe } from "./local-mint";
 import { reconcileQuantity } from "./mint-cap";
 import { askChoice, askHidden, askNumber, askText, askYesNo, closePrompts, promptsAvailable } from "./prompt";
+import { windowDriven } from "./gui-driven";
 import { markWalletLocked } from "./wallet-gate";
 import {
   promptGasGwei,
@@ -251,8 +252,15 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
   // Remember the choice. CHAIN in .env is a default for the prompt, never a
   // bypass, so the user is always asked — but the answer used to die with the
   // run, and the next run silently used the stale value.
-  rememberChain(chainKey);
-  console.log(chalk.gray(`  CHAIN=${chainKey} saved to .env`));
+  // CHAIN in .env is written only when a person answered. A piped run — a script, or
+  // the window, which pipes — is not a decision to change the operator's config: the
+  // TUI study on 2026-12-31 found a probe rewriting CHAIN simply by answering a menu.
+  if (promptsAvailable()) {
+    rememberChain(chainKey);
+    console.log(chalk.gray(`  CHAIN=${chainKey} saved to .env`));
+  } else {
+    console.log(chalk.gray(`  CHAIN=${chainKey} for this run only — nothing was written to .env (no terminal answered).`));
+  }
   let chainProfile = resolveChain(chainKey)!;
 
   // ── 2b. Operation domain: NFTs vs fungible tokens ──────────────────────
@@ -347,7 +355,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
     log.field("chain_override", `${chainProfile.key} -> ${targetProfile.key}`);
     // The target moved us to another chain; remember that too, or the next run
     // starts from the chain we just learned is wrong.
-    rememberChain(targetProfile.key);
+    if (promptsAvailable()) rememberChain(targetProfile.key);
   }
   chainProfile = targetProfile;
   // `nftInput` is the RESOLVED contract, not necessarily what was typed: a pasted
@@ -787,7 +795,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
           }
           if (!rbfDecided) {
             const enabled = opts.rbf ?? (process.stdin.isTTY
-              ? await askYesNo("Enable replace-by-fee if a mint has no receipt after 2.5s?", false)
+              ? await askRbf()
               : false);
             rbfOpts = { enabled };
             rbfDecided = true;
@@ -907,7 +915,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
         // execute it directly — there is no phase matrix to pick from.
         if (!rbfDecided) {
           const enabled = opts.rbf ?? (process.stdin.isTTY
-            ? await askYesNo("Enable replace-by-fee if the mint has no receipt after 2.5s?", false)
+            ? await askRbf()
             : false);
           rbfOpts = { enabled };
           rbfDecided = true;
@@ -1180,7 +1188,7 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
     // --rbf sets it headlessly; without it, ask only on a TTY.
     if (!rbfDecided) {
       const enabled = opts.rbf ?? (process.stdin.isTTY
-        ? await askYesNo("Enable replace-by-fee if the mint has no receipt after 2.5s?", false)
+        ? await askRbf()
         : false);
       rbfOpts = { enabled };
       rbfDecided = true;
@@ -2557,6 +2565,18 @@ export function refuseLockedWallet(): null {
 }
 
 /**
+ * The replace-by-fee question, asked in three branches.
+ *
+ * It used to be three copies, and two of them had already drifted — "a mint has no
+ * receipt after 2.5s" and "the mint has no receipt after 2.5s" were the same question
+ * asked in different words, in the same run. One function, so the next edit lands in
+ * three places at once.
+ */
+async function askRbf(): Promise<boolean> {
+  return askYesNo("Enable replace-by-fee if a mint has no receipt after 2.5s?", false);
+}
+
+/**
  * The error for "there are no keys and no terminal to paste them on".
  *
  * Thrown by the wizard, `--scatter` and the FCFS branch, and it carries the gate
@@ -2573,10 +2593,16 @@ export function noKeysError(context?: string): Error {
         `Set WALLETS_PASSPHRASE (or unlock the wallet in the window) and run again.${context ? ` ${context}` : ""}`
     );
   }
-  return new Error(
-    "No wallet keys available. Set PRIVATE_KEY (or PRIVATE_KEYS) or WALLETS_FILE, " +
-      `or run interactively so keys can be pasted.${context ? ` ${context}` : ""}`
-  );
+  // The same ending in three drivers, each naming the thing that is actually in front
+  // of the operator. A window has no terminal to paste into and no shell to export a
+  // variable in, so telling it to "run interactively" is advice it cannot take — the
+  // affordance there is the wallet screen.
+  const line = windowDriven()
+    ? "No wallet keys available. Add one in the window's Wallet screen (Import or Create), " +
+      "or point WALLETS_FILE at a key file and run again."
+    : "No wallet keys available. Set PRIVATE_KEY (or PRIVATE_KEYS) or WALLETS_FILE, " +
+      "or run interactively so keys can be pasted.";
+  return new Error(`${line}${context ? ` ${context}` : ""}`);
 }
 
 export function loadEnvKeys(): LoadedWallet[] {

@@ -64,6 +64,16 @@ export interface PickTarget {
 }
 
 export interface GuiAction {
+  /**
+   * The flag that selects this subcommand, attached on the way to the window.
+   *
+   * It is here because the renderer used to keep its own copy of `COMMAND_FLAG` to
+   * draw the argv preview, and a second table beside the first is a table that
+   * drifts: adding `tokens-ape` produced a rail entry whose preview read
+   * `minter --chain ink` while the run would have been correct. One table, sent
+   * with the action.
+   */
+  commandFlag?: string;
   id: string;
   label: string;
   group: string;
@@ -656,6 +666,39 @@ export const ACTIONS: GuiAction[] = [
     ],
   },
   {
+    // F4 from the TUI study: `--tokens-ape` implemented `noTargetLine` — it knows it
+    // has rows to offer — and had no action, so its cue pointed at a menu that did not
+    // list it. A cue with no door is worse than a refusal: it tells the operator
+    // something is waiting for them and then hides where.
+    id: "tokens-ape",
+    label: "Tokens ape — buy the top ranked ERC-20s",
+    group: "Trade",
+    summary: "Rank ERC-20s, then buy the ones you name: the Tokens hot report with the press that spends.",
+    canSend: true,
+    needsWalletPass: true,
+    // Same direct rule as `hot` and `tokens-hot`: the picked token carries to the buy,
+    // so the window acts on the address instead of re-ranking the pair to find it again.
+    pick: { kind: "contract", writes: "target", many: true, then: ["token-buy"] },
+    fields: [
+      f.window(),
+      chain(),
+      {
+        key: "target",
+        label: "Targets",
+        flag: "--target",
+        type: "text",
+        placeholder: "tick below, or 1,3 | all",
+        help: "Ranks from this run's report.",
+      },
+      { key: "maxPriceImpact", label: "Max price impact (%)", flag: "--max-price-impact", type: "number", placeholder: "5" },
+      { key: "noEnrich", label: "Skip the OpenSea enrichment", flag: "--no-enrich", type: "bool", help: "On-chain fields only — no key check, no API call." },
+      { key: "rbf", label: "Replace-by-fee if a buy stalls", flag: "--rbf", type: "bool" },
+      f.top(),
+      f.yes(),
+      f.rpc(),
+    ],
+  },
+  {
     id: "token-buy",
     label: "Token buy — simulated swap",
     group: "Trade",
@@ -997,6 +1040,11 @@ export function buildArgv(action: GuiAction, values: Record<string, unknown>): B
   return { argv, warnings };
 }
 
+/** The registry as the window receives it: each action carries its own subcommand flag. */
+export function actionsWithFlags(): GuiAction[] {
+  return ACTIONS.map((a) => ({ ...a, commandFlag: COMMAND_FLAG[a.id] }));
+}
+
 /** The flag that selects each subcommand (absent from the form on purpose). */
 export const COMMAND_FLAG: Record<string, string> = {
   mints: "--mints",
@@ -1013,6 +1061,7 @@ export const COMMAND_FLAG: Record<string, string> = {
   eligibility: "--eligibility",
   snipe: "--snipe",
   "tokens-hot": "--tokens-hot",
+  "tokens-ape": "--tokens-ape",
   "token-buy": "--token-buy",
   "volume-sweep": "--volume-sweep",
   "lp-inspect": "--lp-inspect",

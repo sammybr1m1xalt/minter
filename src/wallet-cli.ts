@@ -94,16 +94,12 @@ async function encrypt(): Promise<number> {
     return 1;
   }
 
-  // A passphrase is typed, so this needs a terminal: on a closed stdin the prompt
-  // would come back empty and the command would blame the passphrase.
-  if (!promptsAvailable()) {
-    console.error(
-      chalk.red(
-        `\n❌ encrypting ${filePath} needs a terminal to type the passphrase on — the file is unchanged.\n`
-      )
-    );
-    return 2;
-  }
+  // The passphrase is typed, never a flag, never an argument: it arrives on stdin.
+  // That used to require a terminal, and the refusal that said so — "needs a terminal
+  // to type the passphrase on" — made encrypt a dead end in a GUI binary, which has no
+  // terminal and never will. askHidden already reads a pipe (it just cannot mask what
+  // was never echoed), so the file can be encrypted by anything that can write two
+  // lines: a script, a test, the window.
   const passphrase = await askHidden("New passphrase: ");
   if (!passphrase) {
     console.error(chalk.red("\n❌ an empty passphrase would leave the file unreadable — aborted.\n"));
@@ -134,14 +130,10 @@ async function decrypt(): Promise<number> {
     return 1;
   }
 
-  if (!process.env.WALLETS_PASSPHRASE && !promptsAvailable()) {
-    console.error(
-      chalk.red(
-        `\n❌ ${filePath} is encrypted: set WALLETS_PASSPHRASE, or run decrypt on a terminal to be asked. The file is unchanged.\n`
-      )
-    );
-    return 2;
-  }
+  // Same rule as encrypt: WALLETS_PASSPHRASE if something handed one over (the
+  // window holds it per session and passes it to the child), otherwise ask — which
+  // works from a pipe too, and on a closed stdin ends as "Input closed", not as a
+  // guess at the passphrase.
   const passphrase = process.env.WALLETS_PASSPHRASE || (await askHidden(`Passphrase for ${filePath}: `));
   let inner: string;
   try {

@@ -21,7 +21,7 @@
 import { spawn } from "node:child_process";
 import chalk from "chalk";
 import { ACTIONS, buildArgv, type ActionField, type GuiAction } from "./actions";
-import { ask, askYesNo, closePrompts, reopenPrompts } from "../prompt";
+import { ask, askYesNo, closePrompts, driver, dropQueued, reopenPrompts } from "../prompt";
 
 // ── Pure helpers (no I/O, so they can be tested without a terminal) ──────────
 
@@ -202,6 +202,8 @@ const defaultIo: TuiIo = {
         resolve(1);
       });
       child.on("exit", (code) => {
+        // Lines the child never read are not answers to our next question.
+        dropQueued();
         reopenPrompts();
         resolve(code ?? 1);
       });
@@ -302,11 +304,17 @@ export async function runGuiTui(opts: TuiOptions = {}): Promise<number> {
   const io: TuiIo = { ...defaultIo, ...opts.io };
 
   if (!io.isTty()) {
+    // `driver()` is the single statement of this rule (src/prompt.ts). The menu
+    // refuses a pipe on purpose — every screen is a question — while the wizard
+    // accepts one; saying both here is what stops a reader concluding the tool is
+    // inconsistent rather than deliberate.
+    const who = driver();
     io.say(
       chalk.red(
-        "❌ the shell menu needs an interactive terminal: every screen here is a question.\n" +
-          "   Use the CLI flags directly when scripting, run --menu from a real shell,\n" +
-          "   or run --gui if you wanted the window."
+        `❌ the shell menu needs an interactive terminal (this is a ${who}): every screen here is a question.\n` +
+          "   Use the CLI flags directly when scripting. The interactive wizard does read piped\n" +
+          "   answers; this menu does not, because a menu nobody answers only spins.\n" +
+          "   Run --menu from a real shell, or run --gui if you wanted the window."
       )
     );
     return 2;

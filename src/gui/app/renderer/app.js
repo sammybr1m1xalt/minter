@@ -863,20 +863,11 @@
       if (field.flag) argv.push(field.flag, String(raw));
       else argv.push(String(raw));
     }
-    const prefix = COMMAND_FLAGS[action.id];
-    if (prefix) argv.unshift(prefix);
+    // The flag travels with the action from the registry (actionsWithFlags). Keeping a
+    // copy of the table here is how `tokens-ape` came to preview as `minter --chain ink`.
+    if (action.commandFlag) argv.unshift(action.commandFlag);
     return argv;
   }
-
-  const COMMAND_FLAGS = {
-    mints: "--mints", hot: "--hot", doctor: "--doctor", classify: "--classify",
-    selectors: "--selectors", "auth-scan": "--auth-scan", "site-plan": "--site-plan",
-    scan: "--scan", fcfs: "--fcfs", scatter: "--scatter", eligibility: "--eligibility",
-    snipe: "--snipe", "tokens-hot": "--tokens-hot", "token-buy": "--token-buy",
-    "volume-sweep": "--volume-sweep", "lp-inspect": "--lp-inspect", "lp-create": "--lp-create",
-    "lp-supply": "--lp-supply", "reveal-scan": "--reveal-scan", "drop-uri": "--drop-uri",
-    confirm: "--confirm", logger: "--logger",
-  };
 
   // ── the docket's total ─────────────────────────────────────────────────────
   //

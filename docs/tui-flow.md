@@ -253,3 +253,24 @@ matter: `MINTER_GUI_DRIVEN=1` turns "no terminal" from a refusal into a cue
    echoed answers like the wizard, or the wizard refuses one like the menu. Today both
    exist.
 4. **A test for the parent/child queue seam** (F6), and a note where RBF is asked (F7).
+
+---
+
+## 8. Resolutions
+
+Every finding above was fixed, and each fix is held by `test/tui-findings.test.ts`
+(15 assertions) rather than by this paragraph.
+
+| # | what changed | how it is held |
+|---|---|---|
+| **F1** | `noKeysError()` now words itself per driver: a window is pointed at the **Wallet screen** (Import or Create) plus `WALLETS_FILE`; a pipe is told what to export; a terminal still gets the paste prompt. Telling a window to "run interactively" was advice it could not take. | `noKeysError()` read under `MINTER_GUI_DRIVEN=1` and without |
+| **F2** | one predicate, `driver(): "tty" \| "pipe" \| "window"` in `prompt.ts`. The menu still refuses a pipe — deliberately, because a menu nobody answers only spins — and now says so *and* says that the wizard does read piped answers, so the asymmetry reads as a decision rather than an inconsistency. | `driver()` returns `window` / `pipe`; the refusal text is generated from it |
+| **F3** | `CHAIN` is written to `.env` only when a **person** answered. A piped run prints `CHAIN=… for this run only — nothing was written to .env (no terminal answered)`. | every `rememberChain(` call is inside `promptsAvailable()` |
+| **F4** | `tokens-ape` is an action: `Trade` group, can send, picks carry to `token-buy`. Its `--tokens-ape` flag went into `COMMAND_FLAG`, and the window's argv preview stopped keeping a second copy of that table — the flag now travels with the action (`actionsWithFlags()`), which is why the preview first read `minter --chain ink`. | registry + `COMMAND_FLAG` + a live probe: `minter --tokens-ape --chain ink` |
+| **F5** | `wallet encrypt` / `decrypt` take the passphrase from **stdin**. The refusal that made them a dead end in a GUI binary — "needs a terminal to type the passphrase on" — is gone. A closed stdin ends as `Input closed — aborting` (exit 130), not as a guess. | encrypt → decrypt over a pipe, twice, plus an EOF case |
+| **F6** | `dropQueued()` clears lines that arrived while the child owned stdin, called on the child's exit before `reopenPrompts()`. A stale `2` typed for a prompt the child never reached can no longer pick action 2. | the hand-over order is asserted |
+| **F7** | one `askRbf()`. The three branches had already drifted in wording ("a mint has no receipt" vs "the mint has no receipt"). | the sentence appears exactly once; three call sites |
+
+Still open, and deliberately: the menu's refusal of a pipe is a **decision**, not a
+bug — if automation of the menu is wanted, that is a new contract to design, not a
+guard to remove.
