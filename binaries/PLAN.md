@@ -214,7 +214,115 @@ The risky part. Rules the window must keep, most of which it already keeps:
 - **Refusals surface in the editor**: a chain that does not resolve, a key that is not a
   key, a file that is world-readable — in the same words the CLI uses.
 
-## 7. Phase 3b — the workspace panel: locate, view, edit
+## 7. Phase 3a — the vault: keys are made and moved, never displayed
+
+The operator's requirement, exactly: *keys should be creatable, encrypted and
+decrypted from the binary.* That is the right ask — a tool that can mint needs a way
+to make and hold the key it mints with, and today the wallet verbs are read-mostly:
+`status`, `encrypt`, `decrypt`, no way to create one, and `encrypt` refuses in a
+window with *"needs a terminal to type the passphrase on"* — the same "no TTY"
+defect that was fixed for `hot`, `mints` and `snipe`.
+
+### 7.1 The rule that replaces "keys are write-only"
+
+The earlier draft of this plan said secrets are write-only. That was too blunt — it
+forbids exactly what is wanted. The precise rule is:
+
+> **A passphrase may live in the driver's memory for a session. A private key never
+> exists outside the sidecar's memory and the encrypted file.**
+
+Everything below follows from that sentence:
+
+| where a key could appear | allowed | why |
+|---|---|---|
+| the wallet file, **encrypted** | yes | that is the vault |
+| the wallet file, plaintext | only as an explicit export | a plaintext vault defeats the envelope |
+| sidecar memory while a run is live | yes | it has to sign |
+| the driver's held session state | **no** — passphrase only | the driver never needs a key, only to unlock |
+| a channel's return value | no | the renderer gets addresses and counts |
+| the renderer's DOM | **once**, on import, then cleared | the operator has to type it somewhere |
+| argv / shell history / `ps` | no | the existing rule: "never a command-line flag" |
+| `.env` | discouraged, and actively migrated out | see `adopt-env` |
+| logs, `--debug`, screenshots | no | redaction test |
+
+The single unavoidable crossing is **import**: a person pastes a key. That gets one
+dedicated channel, a `type=password` field with `autocomplete=off`, the value sent
+straight to the sidecar's **stdin**, and the field cleared as soon as the call
+resolves. It is never put in `localStorage` (the window deliberately does not remember
+values), never appended to the transcript, never echoed in a toast.
+
+### 7.2 The verbs (additive, one writer, no secret in argv)
+
+```
+wallet list    [--json]              address, label, source (vault|env), state — no key
+wallet new     --count N [--label]   generate with the sidecar's crypto.randomBytes(32)
+wallet import  [--label]             key arrives on stdin, never in argv
+wallet remove  <address>             refuses the last key without a typed confirmation
+wallet label   <address> <name>
+wallet verify                        prove the passphrase opens the file; prints a count
+wallet rekey                         change the passphrase (re-encrypt from the old one)
+wallet encrypt | decrypt             exist; now take the passphrase on stdin
+wallet adopt-env                     move PRIVATE_KEY(S) from .env into the vault,
+                                     then unset them there
+```
+
+Three policy changes, each worth stating because they change behaviour:
+
+1. **Encrypted at rest is the default.** `new` and `import` refuse to write a
+   plaintext vault unless the operator passes an explicit `--plaintext` and is told
+   what that means. If no passphrase is available, they ask for one instead of
+   writing cleartext.
+2. **`decrypt` is an export, not a state.** It writes a copy
+   (`wallets.plaintext-<stamp>.json`, 0600) and says so, leaving the vault encrypted.
+   The window's button is labelled "export plaintext copy", requires a typed
+   confirmation, and prints the path — it never renders a key.
+3. **`adopt-env` exists because `.env` keys are the weak link.** The window shows an
+   env key as a warning row: *"1 key found in .env (plaintext) — move it into the
+   vault"*. Migrating is one click; leaving it is allowed and visible.
+
+`encrypt`, `decrypt` and `rekey` read the passphrase from stdin when there is no
+terminal, so the window can drive them with the passphrase it already holds
+(`wallet:unlock` → the driver's session state → stdin). That is the fix for the
+"needs a terminal" refusal, and it is the same shape as `noTargetLine`: a cue when a
+window can answer, a refusal when nothing can.
+
+### 7.3 The screen
+
+The registry's "Wallet file" action becomes a vault screen:
+
+- one row per key: address, label, source badge (`vault` / `env`), and nothing else;
+- actions: **Create N · Import · Remove · Label · Encrypt · Export plaintext ·
+  Rekey · Verify · Unlock / Lock**;
+- a passphrase field with a strength hint and a confirm, plus "hold for this session"
+  (the existing unlock) and, on Tauri, an optional **remember on this device** backed
+  by the OS keyring. That is strictly better than `WALLETS_PASSPHRASE` in `.env`,
+  which — as the code says — "defends against nothing but a stray copy of that one
+  file". Opt-in, and labelled with what it actually protects.
+- every operation appends a line to the run log: action, address, timestamp. Never a
+  key, never a passphrase. `wallet status` and the log reader then show the history.
+
+### 7.4 Threat model, stated rather than implied
+
+Encryption here protects the file **at rest**: a copied backup, a synced folder, an
+accidental commit, a log scrape, someone reading the directory. It does not protect
+against malware running as you, and it does not protect a key that is unlocked and in
+memory. A passphrase in the OS keyring protects the file against a stray copy and
+nothing more. The plan says this in the UI next to the remember toggle, because the
+alternative — implying more than it does — is the failure this repo keeps writing
+comments about.
+
+### 7.5 Tests this buys
+
+- No verb accepts a key in argv, and a test enumerates the wallet verbs to prove it.
+- A window-shaped encrypt → verify → decrypt-to-file round-trip with no TTY works.
+- No channel's return value and no rendered vault row contains a key-shaped string,
+  asserted against a fixture vault whose keys are known-shaped.
+- `new` and `import` never write plaintext without `--plaintext`.
+- `remove` refuses the last key without the typed confirmation.
+- `adopt-env` leaves `.env` with the key unset and the vault holding it, or leaves
+  both untouched and says why.
+
+## 8. Phase 3b — the workspace panel: locate, view, edit
 
 The requirement in the operator's words: *the tool's env, wallets file,
 `.minter-session/` and `.minter-logs/` should be locatable, viewable and editable from
@@ -241,7 +349,7 @@ What the panel may do, per class:
 | file | locate | view | edit | extra actions |
 |---|---|---|---|---|
 | `.env` | path + rule badge | **redacted** values (`CHAIN`, `OPENSEA_API_KEY=••••`) | yes, via `config set`; secret keys write-only | open containing folder, open in editor |
-| `wallets.json` | path + rule badge | **never** — only "2 wallets, encrypted" | no — the wallet verbs own it | encrypt / decrypt / status, reveal in file manager |
+| `wallets.json` | path + rule badge | **never** — only "2 wallets, encrypted" | only through the vault screen (§7): create, import, remove, label, encrypt, export, rekey, verify | reveal in file manager |
 | `.minter-session/` | path, counts | **summary only**: host, key fingerprint, cookie present/expiry | no | clear all / clear expired (`clean --sessions`) |
 | `.minter-cache/` | path, counts | summary only | no | clear (`clean --cache`) |
 | `.minter-logs/` | path, counts | **yes, redacted** — the `logger` reader already parses these; feed the console pane | no (they are evidence) | open in console, delete one, `clean --logs --older-than 7d` |
@@ -262,7 +370,7 @@ so their view goes through the redacting reader rather than a `<pre>`.
   containing a key-shaped string and asserts nothing secret-shaped appears in the
   output. That test is the panel's licence to exist.
 
-## 8. Phase 4 — distribution
+## 9. Phase 4 — distribution
 
 - **Matrix:** linux x64/arm64 (AppImage + deb), macOS universal (dmg, notarized),
   Windows x64 (msi + portable exe).
@@ -277,13 +385,15 @@ so their view goes through the redacting reader rather than a `<pre>`.
 - **Checksums** published next to each artifact; release notes carry the version +
   commit stamp that `--version` prints.
 
-## 9. Risk register
+## 10. Risk register
 
 | risk | how it bites | mitigation |
 |---|---|---|
 | A second config writer | the class of defect the last three tasks were about | `config`/`clean` own writes; a test asserts no other module writes those files |
 | `.env`/`wallets.json` stay cwd-relative | a double-clicked app reads a file nobody can find | Phase 0 resolver before any bundling |
-| Secrets on screen | keys in DOM, clipboard, screenshots, logs | write-only fields; sessions/cache summarised, never rendered; redaction test |
+| Secrets on screen | keys in DOM, clipboard, screenshots, logs | one crossing (import) into a password field piped to stdin and cleared; sessions/cache summarised, never rendered; redaction test |
+| A plaintext vault is created by accident | `decrypt` leaves keys in the clear and nobody notices | encrypt at rest by default; `decrypt` exports a copy and says so; `adopt-env` surfaces `.env` keys |
+| The last key is removed by a stray click | the tool cannot sign until the file is restored | typed confirmation for remove/export; the CLI refuses the last key |
 | Workspace panel writes state directly | a corrupted session file that looks like an auth bug | panel mutations go through CLI verbs only |
 | Sidecar drifts from `dist/` | tests cover one, users run the other | Phase 1 battery runs against the sidecar in CI |
 | Bundler silently drops a feature | `playwright-core` path crashes in the binary | explicit "not available in this build" refusal + a test |
@@ -291,7 +401,7 @@ so their view goes through the redacting reader rather than a `<pre>`.
 | Two artifact pipelines | `release/` and `binaries/` diverge | retire `release/` in the PR that makes `binaries/` primary |
 | Signing cost surprises | a download page with unsigned installers | decide before Phase 4 starts |
 
-## 10. Open questions
+## 11. Open questions
 
 1. **Four shells is one too many.** Which two survive the port? (Standing instruction:
    node-gtk stays, Electron is not deleted — so this is a "when", not an "if".)
@@ -299,9 +409,14 @@ so their view goes through the redacting reader rather than a `<pre>`.
    start, and whether the wallet envelope and the loopback bridge behave identically.
 3. **Order:** Phase 0 + the workspace panel are cheaper in the existing window and
    useful either way. Doing them in Electron/GTK first is the lower-risk sequence.
-4. Who signs? A certificate is a named person and a recurring cost.
+4. **OS keyring for "remember this device"?** A real improvement over
+   `WALLETS_PASSPHRASE` in `.env`, but it is a second place a passphrase lives. Opt-in,
+   or not at all — decide before the vault screen is built.
+5. **Plaintext export at all?** It exists for interop (backup, another tool). Keeping it
+   is defensible; making it hard to find is also defensible. The plan keeps it, loudly.
+6. Who signs? A certificate is a named person and a recurring cost.
 
-## 11. Verification recipes (so the plan can be checked, not believed)
+## 12. Verification recipes (so the plan can be checked, not believed)
 
 ```bash
 # the sidecar behaves like the tree it was built from
@@ -315,6 +430,15 @@ binaries/minter-cli config show | grep -i 'key=' | grep -v '••••'   # mu
 binaries/minter-cli config set CHAIN=nonsense                    # must fail, naming the chains
 stat -c '%a' "$(binaries/minter-cli config path --file-only)"     # 600
 binaries/minter-cli config roots --json | head -20               # five entries, each with a rule
+
+# the vault: made, moved, never displayed
+binaries/minter-cli wallet list --json                 # addresses only
+printf '%s\n' "<backup key>" | binaries/minter-cli wallet import --label backup
+printf '%s\n' "$PASS" | binaries/minter-cli wallet encrypt      # a window can do this too
+printf '%s\n' "$PASS" | binaries/minter-cli wallet verify       # prints a count, not keys
+binaries/minter-cli wallet remove <address>            # must refuse the last key without confirmation
+binaries/minter-cli wallet new --count 1 --plaintext   # must refuse without an explicit opt-in
+ps aux | grep minter-cli                               # no key, no passphrase in the argv column
 
 # the workspace panel cannot leak
 binaries/minter-cli config roots --json | grep -i 'sk-\|private\|0x[0-9a-f]\{64\}'   # nothing
