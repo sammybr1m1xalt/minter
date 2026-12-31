@@ -120,6 +120,31 @@ export function keySource(
 }
 
 /**
+ * Wrap a paragraph to the width the CLI's own output uses, so a diagnostic can be
+ * read without scrolling the transcript sideways.
+ *
+ * The window keeps the transcript's lines whole on purpose — the CLI prints
+ * aligned tables and wrapping them destroys the alignment — so a long line is not
+ * wrapped by the renderer, it is cut off until the operator scrolls. A message
+ * that has to be *read* therefore has to wrap itself.
+ */
+function wrap(text: string, indent: string, width = 78): string[] {
+  const room = Math.max(24, width - indent.length);
+  const out: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    if (!line) line = word;
+    else if (line.length + 1 + word.length <= room) line += ` ${word}`;
+    else {
+      out.push(indent + line);
+      line = word;
+    }
+  }
+  if (line) out.push(indent + line);
+  return out;
+}
+
+/**
  * The lines to print when a run needs a key it does not have. Every branch names
  * the file that was read, because the fix is a file, not a restart.
  */
@@ -127,27 +152,39 @@ export function missingKeyLines(s: KeySource, whatFor: string): string[] {
   // What the file the run read actually contains. A key in "the .env inside the
   // minter folder" and a run that reads a .env with two names and neither is the
   // key are both true — the list is what shows they are about two files.
-  const contents = !s.fileNames.length
-    ? "not found, or it assigns nothing"
-    : `it assigns ${s.fileNames.join(", ")}` + (s.caseNearMiss ? ` — and ${s.caseNearMiss}, which differs only by case: .env names are case-sensitive` : "");
+  const contents = s.fileNames.length
+    ? `it assigns ${s.fileNames.join(", ")}`
+    : "it does not exist, or it assigns nothing";
   const where = [
-    `  environment: ${s.fromShell ? "set (exported by the shell)" : "not set"}`,
-    `  ${s.envPath}: ${s.fromFile ? "set" : `no ${s.name} — ${contents}`}`,
+    `  environment: ${
+      s.shadowedByEmpty
+        ? "set, but empty — and empty wins"
+        : s.fromShell
+          ? "set (exported by the shell)"
+          : "not set"
+    }`,
+    `  ${s.envPath}: ${s.fromFile ? "set" : `no ${s.name}`}`,
+    ...(s.fromFile ? [] : [`    ${contents}`]),
+    ...(s.caseNearMiss
+      ? [`    ${s.caseNearMiss} differs only by case — names in .env are case-sensitive`]
+      : []),
   ];
   if (s.shadowedByEmpty) {
     return [
       `❌ ${whatFor} needs ${s.name}, and this run has no usable one.`,
       ...where,
-      `  The environment defines ${s.name} as an empty value, and an existing variable`,
-      `  wins over .env — so the value in the file was never used. Unset it (or give it`,
-      `  a value) in the shell that launches this, or drop the empty export entirely.`,
+      ...wrap(
+        `The environment defines ${s.name} as an empty value, and an existing variable wins over .env — so the value in the file was never used. Unset the empty export, give it a value, or drop it from the shell that launches this.`,
+        "  "
+      ),
     ];
   }
   return [
     `❌ ${whatFor} needs ${s.name}, and this run has no usable one.`,
     ...where,
-    `  A key exported in your shell reaches runs started from that shell, not a window`,
-    `  opened from a desktop entry. Put ${s.name} in the .env above and every surface`,
-    `  reads it — \`minter --doctor\` shows what a run can actually see.`,
+    ...wrap(
+      `A key exported in your shell reaches runs started from that shell, not a window opened from a desktop entry. Put ${s.name} in the .env above and every surface reads it — \`minter --doctor\` shows what a run can actually see.`,
+      "  "
+    ),
   ];
 }

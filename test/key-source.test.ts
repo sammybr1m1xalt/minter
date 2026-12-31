@@ -178,6 +178,31 @@ describe("what the file it read actually contains", () => {
       envPath: "/nonexistent/dir/.env",
     });
     expect(s.fileNames).toEqual([]);
-    expect(missingKeyLines(s, "--new").join("\n")).toMatch(/no ETHERSCAN_API_KEY — not found/);
+    const msg = missingKeyLines(s, "--new").join("\n");
+    expect(msg).toMatch(/no ETHERSCAN_API_KEY/);
+    expect(msg).toMatch(/does not exist, or it assigns nothing/);
+  });
+
+  it("wraps itself, because the transcript does not wrap and a cut-off fix is no fix", () => {
+    const long = "/very/deep/install/path/that/is/long/on/purpose/nested/again/.env";
+    const states = [
+      keySource("ETHERSCAN_API_KEY", { env: {} as NodeJS.ProcessEnv, envPath: long }),
+      keySource("ETHERSCAN_API_KEY", {
+        env: {} as NodeJS.ProcessEnv,
+        envPath: envFile("etherscan_api_key=abc123\n"),
+      }),
+      keySource("ETHERSCAN_API_KEY", {
+        env: { ETHERSCAN_API_KEY: "" } as NodeJS.ProcessEnv,
+        envPath: envFile("ETHERSCAN_API_KEY=abc123\n"),
+      }),
+    ];
+    for (const s of states) {
+      for (const line of missingKeyLines(s, "--new")) {
+        // The file path line is however long the install path is; everything the
+        // message adds around it has to fit the terminal.
+        if (line.includes(s.envPath)) continue;
+        expect(line.length).toBeLessThanOrEqual(78);
+      }
+    }
   });
 });
