@@ -29,6 +29,7 @@ Facts, because the plan has to fit them rather than the other way round:
 | Loopback bridge already exists | `src/gui/app/web.ts`: HTTP + SSE, `x-minter-token`, token in the URL | Can be the Tauri transport on day one, with zero renderer change |
 | Runtime deps are **pure JS** | `chalk`, `dotenv`, `ethers`, `ora`, `playwright-core` — no native modules | A single-file Node sidecar is viable (`node --experimental-sea-config` or `bun build --compile`) |
 | Secrets live in two places, on purpose | `.env` (values) and `wallets.json` (encrypted: scrypt N=2¹⁷/8/1, AES-256-GCM, passphrase never stored) | An in-app config editor is the highest-risk piece of this work, not the shell |
+| Runtime state is three more places | `.minter-cache/` (OpenSea key pool), `.minter-session/` (sessions), `.minter-logs/` (run logs) | All three are **project-relative** today; a packaged app has no project |
 | `MINTER_GUI_DRIVEN` decides cue vs refusal | `src/gui-driven.ts`, used by `hot`, `tokens-hot`, `mints`, `snipe` | The sidecar must be spawned with it, or every menu starts printing red |
 | Packaging today | `npm run package:*` → `release/minter-<platform>-<arch>/` with `minter` + `minter-cli` (`@electron/packager`) | Two artifact dirs for a while: `release/` (Electron) and `binaries/` (Tauri) |
 | `--update` pulls git and rebuilds | `src/update-cli.ts`, `src/build-identity.ts` | A binary cannot pull git; the updater story has to change with the packaging |
@@ -52,148 +53,275 @@ mint from going wrong lives in it.
 **Non-goals:** mobile; a second config writer; a second argv builder; changing any
 CLI flag or refusal. The window stays a driver.
 
-## 3. Phase 0 — make config a first-class CLI surface
+### 2.1 What Tauri can and cannot run from `dist/`
 
-Do this first even if Tauri never happens: the current shells need it too, and it is
-the API the editor will call.
+`dist/` is not one thing. It is two runtimes' output that shares a directory:
+
+| output | runtime it needs | can a Tauri webview run it? |
+|---|---|---|
+| `dist/gui/app/renderer/` — `index.html`, `app.js`, `view-model.js`, `app.css` | a browser | **Yes, as-is.** `frontendDist` points at that folder: no Vite, no bundler, no rebuild. It is already what `scripts/copy-renderer.cjs` produces. |
+| `dist/index.js` and the ~120 modules beside it | Node (`node:fs`, `node:crypto` for the wallet envelope, `node:child_process`, `node:http`, `readline`, `process.env`) | **No.** A webview has no filesystem, no child processes, no sockets. It is a browser, not a runtime. |
+
+So the shell swap is cheap and the runtime question is the real one. Tauri's own
+answer for it is `externalBin`: a binary declared in `tauri.conf.json`, shipped in the
+bundle, spawned by the Rust side with the platform suffix Tauri expects
+(`minter-cli-x86_64-unknown-linux-gnu`, `-aarch64-apple-darwin`,
+`-x86_64-pc-windows-msvc.exe`). That is why this folder exists and why the artifact
+names in it are part of the design rather than an afterthought.
+
+What Tauri must **not** do: reimplement any CLI behaviour in Rust. The sidecar is
+the only thing that knows what `--target` accepts, what a cue is versus a refusal, or
+which chain is real. Rust's job is: find it, spawn it, pipe it, kill it, and offer a
+file-manager on paths the *CLI* resolved.
+
+## 3. Phase 0 — make config and location first-class CLI surfaces
+
+Do this first even if Tauri never happens: the current windows need it too, and it is
+the API the editor and the workspace panel call.
 
 ```
-minter config path                 # resolved file, and WHY it resolved there
+minter config path                 # resolved env file, and WHY it resolved there
 minter config show                 # every key, secrets redacted (never a value)
 minter config set CHAIN=base       # validated by the same code the run uses
 minter config unset OPENSEA_API_KEY
 minter config check                # parse + validate; non-zero on a bad value
+minter config roots --json         # every file this tool reads or writes
 ```
 
-Rules, all of which the existing code already believes:
+### 3.1 One home, or nothing lands anywhere sensible
 
-- **One writer.** Config changes go through this verb — including from the app. Rust
-  and the renderer never touch `.env` bytes. That is what stops a bad `CHAIN` being
-  refused at 3am mid-mint instead of in the editor.
-- **Resolution order, stated out loud:** explicit flag → process environment →
-  the file the app resolved → "not set". Today the repo `.env` and the environment
-  are both consulted; a packaged binary has no repo folder, so the file side becomes
-  `$XDG_CONFIG_HOME/minter/.env` (Linux), `%APPDATA%\minter\.env` (Windows),
-  `~/Library/Application Support/minter/.env` (macOS), with `MINTER_ENV_FILE` as the
-  override. `config path` prints which one won and why.
+Today the locations are inconsistent, and every one of them breaks the day the app is
+a double-clickable binary:
+
+| file | resolved by | today |
+|---|---|---|
+| `.env` | `src/index.ts` | `path.resolve(process.cwd(), ".env")` — **cwd**, wherever you launched from |
+| `wallets.json` | `src/wallet-cli.ts` | `WALLETS_FILE` else `wallets.json` — **cwd** |
+| `.minter-logs/` | `src/paths.ts` | `MINTER_LOG_DIR` else next to the build (`installRoot()`) |
+| `.minter-cache/` | `src/opensea-key.ts` | package root |
+| `.minter-session/` | `src/opensea-session.ts` | package root |
+
+`paths.ts` already carries the lesson: four modules used to work the log directory out
+for themselves "and they agreed by luck". The fix now is one resolver for all five,
+with an explicit order:
+
+1. `MINTER_HOME` — one directory holds all of it, for a portable install or a
+   container or a test;
+2. per-file overrides (`WALLETS_FILE`, `MINTER_LOG_DIR`, `MINTER_ENV_FILE`, …);
+3. the platform's own place — `$XDG_CONFIG_HOME/minter` (Linux),
+   `~/Library/Application Support/minter` (macOS), `%APPDATA%\minter` (Windows);
+4. a checkout in cwd, so `npm start` keeps behaving exactly as it does today.
+
+`config path` and `config roots --json` print which rule won for each file, and that
+provenance is what the app shows. A user should never have to guess which `.env` is
+live — that is the same rule as "a chain is never assumed", applied to files.
+
+### 3.2 The rules the writer keeps
+
+- **One writer.** Config changes go through `config set`, including from the app.
+  Nothing in Rust and nothing in the renderer ever writes `.env` bytes. That is what
+  stops a bad `CHAIN` being refused at 3am mid-mint instead of in the editor.
 - **Atomic, 0600, one backup.** `src/atomic-write.ts` already exists; reuse it, and
   refuse to write a file that is world-readable.
-- **Secrets are write-only.** `config show` never prints a key, only
-  `KEY=•••• (set, 64 chars)`; `config set` accepts a secret but the app offers no
-  field that reads one back. Keys belong in the wallet path below, not in a textarea.
-- **No new flags on the money path.** `config` is a new verb, and it is the only
-  addition this whole plan asks of the CLI.
+- **Secrets are write-only.** `config show` prints `OPENSEA_API_KEY=•••• (set, 64
+  chars)`, never the value; the app has no field that reads one back. Keys belong in
+  the wallet path, not in a textarea.
+- **No new flags on the money path.** `config` and `clean` are the only verbs this
+  plan adds.
 
-Acceptance: `config set CHAIN=nonsense` exits non-zero with the same message the run
-would give; `config show` output contains no value that could be a key; a test proves
-both, and that the file is written atomically and 0600.
+Acceptance: `config set CHAIN=nonsense` exits non-zero with the same words the run
+would give; `config show` output contains no secret-shaped value; the file is written
+atomically and 0600; `config roots --json` lists all five locations with the rule that
+chose each.
 
 ## 4. Phase 1 — one-file sidecar
 
-- **Build:** `bun build --compile src/index.ts --outfile binaries/minter-cli` (fallback
-  path: `node --experimental-sea-config`, since `sea` is supported but needs a postject
-  step per platform). Verify no dynamic `require` and no `__dirname` assumptions that
-  survive only in `dist/`.
-- **Size budget:** measure it. If a single file is >80 MB, ship the tarball variant
-  instead and say so — this plan prefers an honest size over a marketing number.
-- **Prove it behaves identically:** run the existing verification battery against the
-  sidecar, not against `dist/index.js` —
-  `--version`, `--doctor`, `--help`, `--hot` (no TTY: refusal, exit 2),
-  `--hot` with `MINTER_GUI_DRIVEN=1` (grey cue, exit 0), `--tokens-hot --no-buy`,
-  `--selectors <ca> --chain ink`, `--scan <url>`, and a `--mints` run with no wallet
-  (must still say "No usable wallet key … nothing was sent").
-- **Identity:** `build-identity.ts` must stamp the sidecar the same way it stamps the
-  window, or "did my update land?" gets a new wrong answer.
+Built **from `dist/`**, not from a second toolchain: `dist/` is already the compiled
+shape the tests run against, so the sidecar is a packaging step, not a rebuild.
+
+| option | size (est.) | risk |
+|---|---|---|
+| `bun build --compile dist/index.js` | single file, ~55–90 MB | Simplest one-command build. Compatibility is bun's, not Node's: needs a real run of the battery, especially `node:crypto` scrypt/AES-GCM (the wallet envelope) and `node:http` (the loopback bridge). |
+| Node SEA (`--experimental-sea-config`) | single file, ~80–110 MB | Vendor runtime, so behaviour matches Node exactly; but needs `postject` per platform, and the blob is built from a specific `node` binary. Keep as the fallback. |
+| Node + pruned `node_modules` in the bundle | a directory, ~30–60 MB | Zero bundling risk, but "one binary" is lost. Acceptable inside an AppImage/dmg/msi; not a download on its own. |
+| Electron-as-node (`ELECTRON_RUN_AS_NODE=1`) | has to carry Electron | That is what `release/` does today. Pointless once Tauri owns the window. |
+
+**Choose by measurement, not taste.** Whichever wins, `node dist/index.js` stays the
+development path and the tests keep running against it, so the bundler can be replaced
+later without the window noticing — the contract is argv in, stdout/exit-code out.
+
+Bundling traps to check, in order:
+
+1. **Dynamic requires.** `playwright-core` is used by the site-browser path and is
+   loaded in a way a bundler may not see statically. If it cannot be bundled, that one
+   feature must fail *cleanly* in the binary ("not available in this build"), not crash
+   the process.
+2. **`__dirname`.** `installRoot()` in `paths.ts` keys off it. After Phase 0 it should
+   read the resolver's answer instead, or a compiled binary will look for `.minter-logs`
+   inside itself.
+3. **`process.cwd()`.** `.env` and `wallets.json` are cwd-relative today; a
+   double-clicked app has an arbitrary cwd. Phase 0 fixes this; do not bundle before it.
+4. **Startup time**, measured cold, not warm: the window's "did it work" feel is
+   dominated by how fast the first `--version` returns.
+
+### 4.1 Proving the sidecar is the same program
+
+Run the existing battery against the sidecar, not against `dist/`:
+
+```bash
+binaries/minter-cli --version                      # stamp matches the tree
+binaries/minter-cli --doctor
+binaries/minter-cli --hot --chain ink --window 15m           # no TTY: exit 2, red refusal
+MINTER_GUI_DRIVEN=1 binaries/minter-cli --hot --chain ink --window 15m   # grey cue, exit 0
+binaries/minter-cli --tokens-hot --chain ink --window 15m --no-buy
+binaries/minter-cli --selectors <ca> --chain ink
+binaries/minter-cli --scan <url>
+binaries/minter-cli --mints <ca> --chain ink       # "No usable wallet key … nothing was sent"
+binaries/minter-cli config roots --json
+```
 
 ## 5. Phase 2 — the Tauri v2 shell
 
-- **Transport first, commands later.** Load the existing renderer and point it at the
-  loopback bridge that `web.ts` already serves (`x-minter-token`, SSE). The renderer
-  does not change at all; `preload`/`bridgeSource` is where a fourth implementation
-  goes. Use Tauri commands only for things a webview cannot do well: native file
-  dialogs, tray, updater, opening the resolved `.env` in the OS editor.
-- **`channels.ts` stays the only copy** of what a channel means. The new transport
-  must be a thin adapter over `handleChannel`, and a test asserts every channel is
-  answered by every transport the way `gui-audit-wiring` does today.
+- **Transport first, commands later.** Load the renderer over the loopback bridge
+  `web.ts` already serves (`x-minter-token`, SSE). The renderer does not change at all;
+  a fourth implementation lands in `preload`/`bridgeSource`. Tauri commands are for
+  what a webview cannot do: native file dialogs, tray, updater, revealing a file in the
+  OS file manager, opening one in the default editor.
+- **`channels.ts` stays the only copy** of what a channel means. The new transport is a
+  thin adapter over `handleChannel`, and a test asserts every channel is answered by
+  every transport — the same test `gui-audit-wiring` does today.
 - **Spawn contract:** sidecar path resolved relative to the app binary; env includes
-  `MINTER_GUI_DRIVEN=1`, `FORCE_COLOR`, `WALLETS_FILE` when set; piped stdio; the same
-  stop path (`run:stop` → SIGTERM then SIGKILL).
-- **Capabilities:** default-deny. The webview needs no filesystem scope of its own —
-  every file decision happens in the sidecar.
+  `MINTER_GUI_DRIVEN=1`, `FORCE_COLOR`, and whatever `MINTER_HOME` the app computed;
+  piped stdio; the same stop path (`run:stop` → SIGTERM then SIGKILL).
+- **Capabilities:** default-deny. The webview gets no filesystem scope of its own —
+  every file decision happens in the sidecar, and the only paths Rust touches are the
+  ones the CLI returned.
 
-## 6. Phase 3 — the config editor in the app
+## 6. Phase 3 — the config editor
 
 The risky part. Rules the window must keep, most of which it already keeps:
 
-- The editor is a **front-end for `config set`/`config show`**, nothing more. No
-  second validator, no second writer.
+- The editor is a **front-end for `config set`/`config show`**, nothing more. No second
+  validator, no second writer.
 - **Which file is on screen** is always visible (`config path`), with the provenance
   line, because "it's in the .env inside the minter folder" stops being true the day
   the app is a binary.
-- **Secrets:** no field reads a key back. A key typed into the app goes the wallet
-  way — `wallet encrypt` → `wallets.json` — and the editor should say so rather than
-  invite a paste into `.env`. Never into `localStorage` (the window deliberately does
-  not remember values), never into the run log, never into `--debug` output.
+- **Secrets:** no field reads a key back. A key typed into the app goes the wallet way —
+  `wallet encrypt` → `wallets.json` — and the editor should say so rather than invite a
+  paste into `.env`. Never into `localStorage` (the window deliberately does not
+  remember values), never into the run log, never into `--debug` output.
 - **Apply on next run**, stated in the UI: a live child has already read the old file.
-- **Refusals surface in the editor**: a chain that does not resolve, a key that is not
-  a key, a file that is world-readable — the same words the CLI uses.
+- **Refusals surface in the editor**: a chain that does not resolve, a key that is not a
+  key, a file that is world-readable — in the same words the CLI uses.
 
-## 7. Phase 4 — distribution
+## 7. Phase 3b — the workspace panel: locate, view, edit
+
+The requirement in the operator's words: *the tool's env, wallets file,
+`.minter-session/` and `.minter-logs/` should be locatable, viewable and editable from
+the app.* That is one panel with five rows, and each row is honest about what it holds.
+
+**Backed entirely by `config roots --json`**, so the app never guesses a path:
+
+```json
+{ "entries": [
+  { "kind": "env",     "path": "/home/x/.config/minter/.env", "rule": "platform",
+    "exists": true, "bytes": 412, "mode": "600", "class": "secret-write-only" },
+  { "kind": "wallets", "path": "/home/x/.config/minter/wallets.json", "rule": "MINTER_HOME",
+    "exists": true, "bytes": 9210, "mode": "600", "class": "secret",
+    "summary": { "wallets": 2, "encrypted": true } },
+  { "kind": "sessions","path": "…/.minter-session", "class": "volatile-secret",
+    "entries": 3, "bytes": 5120 },
+  { "kind": "cache",   "path": "…/.minter-cache",   "class": "volatile-secret", "entries": 1 },
+  { "kind": "logs",    "path": "…/.minter-logs",    "class": "log", "entries": 42, "bytes": 1840000 }
+] }
+```
+
+What the panel may do, per class:
+
+| file | locate | view | edit | extra actions |
+|---|---|---|---|---|
+| `.env` | path + rule badge | **redacted** values (`CHAIN`, `OPENSEA_API_KEY=••••`) | yes, via `config set`; secret keys write-only | open containing folder, open in editor |
+| `wallets.json` | path + rule badge | **never** — only "2 wallets, encrypted" | no — the wallet verbs own it | encrypt / decrypt / status, reveal in file manager |
+| `.minter-session/` | path, counts | **summary only**: host, key fingerprint, cookie present/expiry | no | clear all / clear expired (`clean --sessions`) |
+| `.minter-cache/` | path, counts | summary only | no | clear (`clean --cache`) |
+| `.minter-logs/` | path, counts | **yes, redacted** — the `logger` reader already parses these; feed the console pane | no (they are evidence) | open in console, delete one, `clean --logs --older-than 7d` |
+
+Two of those rules are not fussiness. The repository's own `.gitignore` says it in
+plain words: `.minter-cache/` and `.minter-session/` "contain live API keys in
+plaintext, never commit". A viewer that renders those files would put a live key on
+screen, in a screenshot, and in the clipboard — the same failure the config editor is
+designed to avoid. And run logs carry RPC endpoints, targets and partial diagnostics,
+so their view goes through the redacting reader rather than a `<pre>`.
+
+- **One writer, still.** The app never touches these files. Reads go through
+  `config roots --json` and the log reader; the only mutations are `config set` and
+  `clean`, both in the CLI.
+- **`clean`** is the one new verb this adds: `clean --logs | --cache | --sessions
+  [--older-than 7d] [--dry-run]`, refusing anything outside the resolved roots.
+- **Testable safety:** a test renders every workspace row for a fixture home directory
+  containing a key-shaped string and asserts nothing secret-shaped appears in the
+  output. That test is the panel's licence to exist.
+
+## 8. Phase 4 — distribution
 
 - **Matrix:** linux x64/arm64 (AppImage + deb), macOS universal (dmg, notarized),
   Windows x64 (msi + portable exe).
-- **Signing:** Windows Authenticode, Apple Developer ID + notarisation. This is a
-  per-release cost in money and CI time; decide before promising a download page.
+- **Signing:** Windows Authenticode, Apple Developer ID + notarisation. Per-release
+  cost in money and CI time; decide before promising a download page.
 - **Updater:** Tauri's updater with signed manifests replaces `--update`'s
   `git pull && npm run build`. Keep `--update --check` working in a checkout — a
-  developer running from source and a user running a binary need different answers,
-  and `build-identity` must make it obvious which one is asking.
-- **Naming:** `minter-<version>-<platform>-<arch>`. Sidecar name is stable
-  (`minter-cli`), as `release/` already uses.
-- **Checksums** published next to each artifact, and the release notes carry the
-  version + commit stamp that `--version` prints.
+  developer running from source and a user running a binary need different answers, and
+  `build-identity` must make it obvious which one is asking.
+- **Naming:** `minter-<version>-<platform>-<arch>`, sidecar `minter-cli-<target-triple>`
+  as Tauri's `externalBin` expects.
+- **Checksums** published next to each artifact; release notes carry the version +
+  commit stamp that `--version` prints.
 
-## 8. Risk register
+## 9. Risk register
 
 | risk | how it bites | mitigation |
 |---|---|---|
-| Node sidecar drifts from `dist/` | tests cover one, users run the other | Phase 1 runs the verification battery against the sidecar in CI |
-| A second config writer | the class of defect the last three tasks were about | `config` verb owns writes; test asserts no other module writes the env file |
-| Secrets leak through the editor | keys in DOM, clipboard, screenshots, logs | write-only fields, wallet path, redaction test on `config show` |
-| `.env` location is wrong on a packaged app | user edits a file the app never reads | `config path` provenance shown in the UI; a test per platform root |
-| Webview differences | CSS/JS that works in WebKitGTK breaks in WebView2 | renderer already uses inline CSS and no external assets; smoke test per platform in the matrix |
-| Two artifact pipelines | `release/` and `binaries/` diverge | retire `release/` in the same PR that makes `binaries/` the primary, or keep one documented as legacy |
-| Signing cost surprises | a "download" page with unsigned installers | decide before Phase 4 starts, not during |
+| A second config writer | the class of defect the last three tasks were about | `config`/`clean` own writes; a test asserts no other module writes those files |
+| `.env`/`wallets.json` stay cwd-relative | a double-clicked app reads a file nobody can find | Phase 0 resolver before any bundling |
+| Secrets on screen | keys in DOM, clipboard, screenshots, logs | write-only fields; sessions/cache summarised, never rendered; redaction test |
+| Workspace panel writes state directly | a corrupted session file that looks like an auth bug | panel mutations go through CLI verbs only |
+| Sidecar drifts from `dist/` | tests cover one, users run the other | Phase 1 battery runs against the sidecar in CI |
+| Bundler silently drops a feature | `playwright-core` path crashes in the binary | explicit "not available in this build" refusal + a test |
+| Webview differences | CSS/JS that works in WebKitGTK breaks in WebView2 | inline CSS, no external assets; smoke test per platform |
+| Two artifact pipelines | `release/` and `binaries/` diverge | retire `release/` in the PR that makes `binaries/` primary |
+| Signing cost surprises | a download page with unsigned installers | decide before Phase 4 starts |
 
-## 9. Open questions
+## 10. Open questions
 
-1. **Electron, node-gtk, Tauri, browser — four shells is one too many.** Which two
-   survive the port? (Standing instruction: node-gtk stays, Electron is not deleted —
-   so this is a "when", not an "if".)
-2. **`bun build --compile` vs Node SEA** for the sidecar: bun is simpler, SEA is the
-   vendor's own runtime. Decide in Phase 1 on measurements, not taste.
-3. Does the config editor come **before** the Tauri shell? It is cheaper in the
-   existing window and useful either way — the argument for doing Phase 0 + Phase 3
-   in Electron/GTK first is real.
+1. **Four shells is one too many.** Which two survive the port? (Standing instruction:
+   node-gtk stays, Electron is not deleted — so this is a "when", not an "if".)
+2. **bun vs Node SEA** for the sidecar: decide in Phase 1 on measurements — size, cold
+   start, and whether the wallet envelope and the loopback bridge behave identically.
+3. **Order:** Phase 0 + the workspace panel are cheaper in the existing window and
+   useful either way. Doing them in Electron/GTK first is the lower-risk sequence.
 4. Who signs? A certificate is a named person and a recurring cost.
 
-## 10. Verification recipes (so the plan can be checked, not believed)
+## 11. Verification recipes (so the plan can be checked, not believed)
 
 ```bash
 # the sidecar behaves like the tree it was built from
 binaries/minter-cli --version
-binaries/minter-cli --hot --chain ink --window 15m          # no TTY: exit 2, red refusal
+binaries/minter-cli --hot --chain ink --window 15m                       # exit 2, red refusal
 MINTER_GUI_DRIVEN=1 binaries/minter-cli --hot --chain ink --window 15m   # grey cue, exit 0
 
-# config owns its file
-binaries/minter-cli config path                              # prints the file and why
+# config and location own their files
+binaries/minter-cli config path                                  # prints the file and why
 binaries/minter-cli config show | grep -i 'key=' | grep -v '••••'   # must print nothing
-binaries/minter-cli config set CHAIN=nonsense                # must fail, naming the chains it knows
-stat -c '%a' "$(binaries/minter-cli config path --file-only)"  # 600
+binaries/minter-cli config set CHAIN=nonsense                    # must fail, naming the chains
+stat -c '%a' "$(binaries/minter-cli config path --file-only)"     # 600
+binaries/minter-cli config roots --json | head -20               # five entries, each with a rule
+
+# the workspace panel cannot leak
+binaries/minter-cli config roots --json | grep -i 'sk-\|private\|0x[0-9a-f]\{64\}'   # nothing
 
 # the window still drives
-node scripts/gui-web.cjs                                     # open the printed ?t= URL
-node scripts/audit-picks.cjs "<url>" mints                   # menu -> --select 1,3
+node scripts/gui-web.cjs                                         # open the printed ?t= URL
+node scripts/audit-picks.cjs "<url>" mints                       # menu -> --select 1,3
 ```
 
 ---

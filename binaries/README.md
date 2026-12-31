@@ -16,4 +16,15 @@ retired in the same change rather than left to drift.
 
 - Current packaging: [`docs/gui.md`](../docs/gui.md#building-a-single-binary) and
   `scripts/package-app.cjs`.
-- The port: [`PLAN.md`](PLAN.md).
+- The port: [`PLAN.md`](PLAN.md) — including which half of `dist/` a Tauri webview can
+  run as-is (the renderer) and which half needs a Node-shaped runtime (the CLI), and the
+  workspace panel that locates, views and edits `.env`, `wallets.json`,
+  `.minter-session/`, `.minter-cache/` and `.minter-logs/` from the app.
+
+Sidecar names in here are Tauri's `externalBin` convention, not taste:
+
+```
+binaries/minter-cli-x86_64-unknown-linux-gnu
+binaries/minter-cli-aarch64-apple-darwin
+binaries/minter-cli-x86_64-pc-windows-msvc.exe
+```
