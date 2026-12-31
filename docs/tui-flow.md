@@ -274,3 +274,42 @@ Every finding above was fixed, and each fix is held by `test/tui-findings.test.t
 Still open, and deliberately: the menu's refusal of a pipe is a **decision**, not a
 bug — if automation of the menu is wanted, that is a new contract to design, not a
 guard to remove.
+
+## 9. A pick acts on the contract, not on the scanner that found it
+
+Same rule as the window's target pick (task 99), one layer down and missed then: in
+the window, ticking a row of a `--hot` table ran `--hot --window 15m --target 0x…`,
+which **fell through the whole scan** and only then looked the address up in the
+table it had just built. Picking row 16 meant paying for the window a second time.
+
+Measured on xlayer, same command, before and after (the window's own driver, so
+this is the path the rail uses):
+
+| | before | after |
+|---|---|---|
+| lines for one pick | 52 (a 47-line table, then the screen) | 11 |
+| first line | ~20s (all of it arrived in one burst at the end of the scan) | 2s (0.95s in-process) |
+| if the contract left the window meanwhile | `invalid --target … it may have left the window or never been reported` — a pick that was valid when it was made could not be acted on | not asked; the name is the answer |
+| scan time actually spent | 20-100s depending on which xlayer RPC answered | none |
+
+`directTargetAddresses()` decides: a `--target` spec of nothing but addresses goes
+straight to `enrich()` + the pre-mint screen + `targetOne()` — the same mint path,
+entered at the contract instead of through a ranking. Ranks (`1,3`, `1-3`, `all`)
+still scan, because they only mean something relative to a table, and a **mixed**
+spec keeps the old behaviour rather than acting on half of itself.
+
+No new flag: the argv the window sends is byte-for-byte what it was, so nothing in
+the operator's way changed — `test/hot-direct-target.test.ts` pins the argv as well
+as the behaviour. A named pick also stopped calling itself `rank 1`: `rank` is a
+number the operator never saw, and the note and outcome lines now use the address.
+
+The `--new` filter was extracted (`filterByDeployAge`) so both paths apply it: the
+age of a named contract is still worth checking, and it costs two calls rather than
+two minutes.
+
+**The token rails have the same shape and have not been changed.** `--tokens-hot` /
+`--tokens-ape` resolve `--target 0x…` through `resolveTargetPicks` against the scan
+they just did (`token-ape.ts:169`), so a token pick re-scans and can be refused the
+same way. It is a bigger change than the NFT side — the dossier's pool and swap data
+come out of the scan's candidate, not out of the address — so it is recorded here
+rather than guessed at.

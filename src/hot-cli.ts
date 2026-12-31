@@ -243,6 +243,47 @@ export function parseTargetRanks(spec: string, count: number, label = "--target"
  * than skipped: silently dropping it would leave a run that looks like it worked.
  * Ranks, ranges and `all` keep their meaning, so a terminal needs no change.
  */
+/**
+ * The addresses a `--target` spec names outright, or null when it names ranks too.
+ *
+ * `--target 0x…` is an operator telling this run which contract to act on — they
+ * already picked it out of a table. Re-running the scan to prove the address is
+ * still in the ranking spends their time to answer a question they did not ask,
+ * and on a long window it spends a lot of it: a 15m xlayer window is 20-100s of
+ * RPC before the first useful word, and a pick that was valid when it was made is
+ * *refused* once the contract has moved out of the window.
+ *
+ * So a spec of nothing but addresses goes straight to the contract. Ranks
+ * (`1,3`, `1-3`, `all`) still scan, because they only mean something relative to
+ * a table, and a spec that mixes the two keeps the old behaviour rather than
+ * acting on half of itself.
+ */
+export function directTargetAddresses(spec: string | null | undefined): string[] | null {
+  const raw = String(spec ?? "").trim();
+  if (!raw) return null;
+  const parts = raw.split(/[\s,]+/).filter(Boolean);
+  if (!parts.length) return null;
+  const addrs: string[] = [];
+  for (const part of parts) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(part)) return null;
+    const lower = part.toLowerCase();
+    if (!addrs.includes(lower)) addrs.push(lower);
+  }
+  return addrs.length ? addrs : null;
+}
+
+/** A candidate for a named contract: no scan ran, so there are no counts to carry. */
+function namedCandidate(address: string): HotCandidate {
+  return {
+    address,
+    mintEvents: 0,
+    minters: new Set<string>(),
+    tokenIds: new Set<string>(),
+    firstBlock: 0,
+    shapes: new Set<string>(),
+  };
+}
+
 export function resolveTargetPicks(spec: string, addresses: string[], label = "--target"): number[] {
   const raw = String(spec ?? "").trim();
   if (!raw) throw new Error(`invalid ${label} "": empty spec`);
@@ -1329,6 +1370,52 @@ async function askTargetRanks(
   }
 }
 
+/**
+ * Drop the rows `--new` did not ask for, saying where each deploy time came from.
+ *
+ * A function because two callers need it now: the scan, and a `--target 0x…` that
+ * never scans. The age of a named contract is still worth checking — the operator
+ * asked for it, and it costs two calls rather than two minutes.
+ */
+async function filterByDeployAge(
+  rows: Enriched[],
+  chain: ChainProfile,
+  urls: string[],
+  newHours: number
+): Promise<Enriched[]> {
+  if (!rows.length) return rows;
+  const before = rows.length;
+  const ages = await resolveDeployAges(rows.map((r) => r.address), {
+    chainId: chain.chainId,
+    rpcs: urls,
+    nowSec: Math.floor(Date.now() / 1000),
+    newHours,
+    // Etherscan covers every contract, not just verified ones, so it is the best
+    // exact source where a key can reach the chain — a source, never a gate:
+    // everything here still answers when it is absent or silent.
+    etherscanCreated: chain.chainId === 1 && etherscanKey() ? creationTimes : undefined,
+  });
+  const summary = describeAges(ages);
+  rows = rows.filter((r) => ages.get(r.address.toLowerCase())?.keep === true);
+  const from = Object.entries(summary.counts)
+    .map(([how, n]) => `${n} ${how}`)
+    .join(", ");
+  console.log(
+    chalk.gray(
+      `  --new ${newHours}h: kept ${summary.kept} of ${before}` +
+        (from ? ` (deploy time from ${from})` : "") +
+        (summary.unknown ? `; ${summary.unknown} unknown, excluded not guessed` : "")
+    )
+  );
+  if (summary.unknown) {
+    // A chain where no endpoint serves historical state explains itself once,
+    // with the node's own words, instead of dropping rows silently.
+    const why = [...ages.values()].find((a) => a.how === null && a.why.length)?.why ?? [];
+    for (const line of why.slice(0, 2)) console.log(chalk.gray(`    unknown: ${line}`));
+  }
+  return rows;
+}
+
 export async function runHotCli(args: string[]): Promise<number> {
   const opts = parseHotArgs(args);
   // No chain is invented here. `--hot` scans logs on a specific network, so it has
@@ -1371,7 +1458,44 @@ export async function runHotCli(args: string[]): Promise<number> {
   }
 
   const allRows: Array<{ chain: ChainProfile; rows: Enriched[]; rpc: string[] }> = [];
-  for (const window of opts.windows) {
+
+  // ── A named contract is not a ranking ────────────────────────────────────
+  // `--target 0x…` used to fall through the scan and then look the address up in
+  // the table it had just built, which meant picking a row and then paying for the
+  // whole window again — on xlayer, 20-100s of silence before the first line, and a
+  // refusal if the contract had left the window in the meantime. The operator
+  // picked the contract; the scan was already done by the run that showed it to
+  // them. So the name goes straight in, exactly as the table would have enriched it.
+  const namedAddresses = directTargetAddresses(opts.target ?? null);
+  if (namedAddresses) {
+    for (const chain of resolved) {
+      const rpcs = resolveRpcsForChain(chain.key, opts.rpc);
+      const urls = rpcs.urls;
+      if (!urls.length) {
+        console.log(chalk.yellow(`\n${chain.key}: UNKNOWN — no RPC configured.`));
+        continue;
+      }
+      console.log(
+        chalk.gray(
+          `\n${chain.key} — probing ${namedAddresses.length === 1 ? "the named contract" : `${namedAddresses.length} named contracts`} directly (no scan: --target named ${namedAddresses.length === 1 ? "it" : "them"})`
+        )
+      );
+      let rows = await Promise.all(
+        namedAddresses.map((address) => enrich(namedCandidate(address), chain, urls, probeFrom))
+      );
+      if (opts.newHours !== null) {
+        rows = await filterByDeployAge(rows, chain, urls, opts.newHours);
+      }
+      if (!rows.length) continue;
+      // One line per contract, in the same words as a table row: this is the whole
+      // report for a named target, so it has to be readable rather than terse.
+      for (const r of rows) {
+        const limit = r.limit.exhausted ? chalk.red(r.limit.text) : chalk.gray(r.limit.text);
+        console.log(`  ${r.address}  ${r.name} — ${r.type} · ${r.cost} · ${limit}`);
+      }
+      allRows.push({ chain, rows, rpc: urls });
+    }
+  } else for (const window of opts.windows) {
     for (const chain of resolved) {
       const rpcs = resolveRpcsForChain(chain.key, opts.rpc);
       const urls = rpcs.urls;
@@ -1418,35 +1542,7 @@ export async function runHotCli(args: string[]): Promise<number> {
       if (tokenNote) console.log(chalk.gray(`  ${tokenNote}`));
       if (!rows.length) continue;
       if (opts.newHours !== null) {
-        const before = rows.length;
-        const ages = await resolveDeployAges(rows.map((r) => r.address), {
-          chainId: chain.chainId,
-          rpcs: urls,
-          nowSec: Math.floor(Date.now() / 1000),
-          newHours: opts.newHours,
-          // Etherscan covers every contract, not just verified ones, so it is the
-          // best exact source where a key can reach the chain — a source, never a
-          // gate: everything below still answers when it is absent or silent.
-          etherscanCreated: chain.chainId === 1 && etherscanKey() ? creationTimes : undefined,
-        });
-        const summary = describeAges(ages);
-        rows = rows.filter((r) => ages.get(r.address.toLowerCase())?.keep === true);
-        const from = Object.entries(summary.counts)
-          .map(([how, n]) => `${n} ${how}`)
-          .join(", ");
-        console.log(
-          chalk.gray(
-            `  --new ${opts.newHours}h: kept ${summary.kept} of ${before}` +
-              (from ? ` (deploy time from ${from})` : "") +
-              (summary.unknown ? `; ${summary.unknown} unknown, excluded not guessed` : "")
-          )
-        );
-        if (summary.unknown) {
-          // A chain where no endpoint serves historical state explains itself once,
-          // with the node's own words, instead of dropping rows silently.
-          const why = [...ages.values()].find((a) => a.how === null && a.why.length)?.why ?? [];
-          for (const line of why.slice(0, 2)) console.log(chalk.gray(`    unknown: ${line}`));
-        }
+        rows = await filterByDeployAge(rows, chain, urls, opts.newHours);
         if (!rows.length) continue;
       }
       if (rows.every((r) => r.flags.includes("enrich-unknown:no RPC served this chain"))) {
@@ -1523,42 +1619,49 @@ export async function runHotCli(args: string[]): Promise<number> {
     console.log(chalk.gray(`  ${wallets.length} wallets selected — assigned round-robin to targets.`));
   }
 
+  const targetLabel = (rank: number) => (namedAddresses ? `target ${flat[rank - 1]?.row.address ?? rank}` : `target ${rank}`);
+
   let sent = 0;
   let cancelled = 0;
   let failed = 0;
   for (let i = 0; i < ranks.length; i++) {
     const rank = ranks[i];
     const t = flat[rank - 1];
+    // A named contract has no rank: it was not in a table, so "rank 1" would be a
+    // number the operator never saw. Same message, honest noun.
+    const named = namedAddresses !== null;
     if (t.row.tokenLike) {
       // Reported means targetable: the row is sent to like any other. It is a token
       // mint, so the pre-mint screen is what decides — and it says so, with
       // findings, rather than this loop guessing on the table's behalf.
       console.log(
         chalk.gray(
-          `  note: rank ${rank} (${t.row.address}) is ${kindArticle(t.row.type)} mint — the pre-mint screen decides whether a mint can be built.`
+          `  note: ${named ? t.row.address : `rank ${rank} (${t.row.address})`} is ${kindArticle(t.row.type)} mint — the pre-mint screen decides whether a mint can be built.`
         )
       );
     }
     if (ranks.length > 1) {
       console.log(
-        chalk.bold.white(`\n── target ${i + 1}/${ranks.length}: rank ${rank} · ${t.row.address} (${t.chain.key}) ──`)
+        chalk.bold.white(
+          `\n── target ${i + 1}/${ranks.length}: ${named ? "" : `rank ${rank} · `}${t.row.address} (${t.chain.key}) ──`
+        )
       );
     }
     const wallet = wallets[i % wallets.length];
     const outcome = await targetOne(t.row, t.chain, t.rpc, opts, wallet, rbfOpts);
     if (outcome.status === "sent") {
       sent++;
-      console.log(chalk.green(`  ✓ target ${rank} sent — ${outcome.txHash}`));
+      console.log(chalk.green(`  ✓ ${targetLabel(rank)} sent — ${outcome.txHash}`));
     } else if (outcome.status === "cancelled") {
       cancelled++;
       console.log(
         chalk.gray(
-          `  – target ${rank} cancelled${outcome.reason ? `: ${outcome.reason}` : ""} — moving on.`
+          `  – ${targetLabel(rank)} cancelled${outcome.reason ? `: ${outcome.reason}` : ""} — moving on.`
         )
       );
     } else {
       failed++;
-      console.log(chalk.yellow(`  ⚠ target ${rank} failed: ${outcome.reason} — moving on.`));
+      console.log(chalk.yellow(`  ⚠ ${targetLabel(rank)} failed: ${outcome.reason} — moving on.`));
     }
   }
   if (ranks.length > 1) {
