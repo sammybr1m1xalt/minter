@@ -51,13 +51,14 @@
      */
     reported: { chain: null, actionId: null, rows: [], at: 0 },
     /**
-     * Which reported contracts are ticked, held as addresses.
+     * Which reported rows are ticked, keyed by what the row IS.
      *
-     * Addresses, not ranks: a rank is a position in one report, and the run that
-     * acts re-scans — measured, rank 1 and rank 2 swapped contracts inside 25s. An
-     * address names the same contract in every scan, and `--target` takes either.
+     * A contract row is keyed by its address, never its rank: a rank is a position
+     * in one report, and the run that acts re-scans — measured, rank 1 and rank 2
+     * swapped contracts inside 25s. A selector row is keyed by its rank (that is
+     * exactly what `--select` takes) and a token row by its id.
      */
-    pickedTargets: new Set(),
+    picked: new Set(),
     /**
      * How many rows the last run ranked without being told which to target.
      *
@@ -415,40 +416,52 @@
   }
 
   /**
-   * The reported contracts, offered where they are needed: under the target field.
+   * The menu after a report: what the run reported, offered as the choice the CLI
+   * would have asked for in a terminal.
    *
-   * Two shapes, because the CLI has two: actions that take an address get a list
-   * that fills the address in, and `--hot` — whose `--target` is a set of ranks —
-   * gets checkboxes that build `1,3` from the rows on screen. Both write into the
-   * form, so the command line under the form shows exactly what will run.
+   * The registry says what an action reports and what a tick means (`pick`), so this
+   * one block serves every feature: `hot` and `tokens-hot` tick contracts into
+   * `--target`, `mints` ticks selector rows into `--select`, `snipe` names one token
+   * id, and a feature that reports contracts without a target of its own —
+   * `volume-sweep`, a site scan, `drop-uri` — carries the tick to a feature that has
+   * one. Nothing here invents a field: the plan names a field the CLI already reads,
+   * or names the action that does.
    */
   function reportPicker(action) {
+    const plan = VM.pickPlan(action);
     const rows = state.reported.rows;
-    if (!rows.length) return null;
-    if (!action.fields || !action.fields.some((f) => f.key === "target")) return null;
+    if (!plan || !rows.length) return null;
 
-    const byRank = VM.targetsByRank(action);
-    // A `--chains ink,robinhood` run prints one table per chain and numbers its
-    // menu across all of them; the picker has to hold every row or the later chains
-    // are simply not targetable here.
+    const kind = plan.kind;
+    const noun = kind === "selector" ? "selector" : kind === "tokenId" ? "token" : "contract";
+    // A `--chains ink,robinhood` run prints one table per chain and numbers its menu
+    // across all of them; the picker has to hold every row or the later chains are
+    // simply not targetable here.
     const chains = [...new Set(rows.map((r) => r.chain).filter(Boolean))];
     const multi = chains.length > 1;
     const box = el("div", "report-pick");
     const head = el("div", "rp-head");
-    // The menu, not a field: after every report this is the question the window
-    // asks, and its rows are the only answers that exist — an address that is not
-    // in this report cannot be targeted by it.
-    head.appendChild(el("span", "rp-title", byRank ? "target which contracts?" : "reported contracts"));
-    head.appendChild(el("span", "rp-chain", multi ? `${chains.length} chains` : chains[0] || ""));
+    const title =
+      kind === "selector"
+        ? "mint which selectors?"
+        : kind === "tokenId"
+          ? "which token?"
+          : plan.then
+            ? "work on which of these?"
+            : "target which contracts?";
+    head.appendChild(el("span", "rp-title", title));
+    if (chains.length) head.appendChild(el("span", "rp-chain", multi ? `${chains.length} chains` : chains[0]));
     head.appendChild(
       el(
         "span",
         "rp-note",
-        byRank
-          ? multi
-            ? `${rows.length} across ${chains.length} chains — tick one or more, they run in order`
-            : `${rows.length} reported — tick one or more, they run in order`
-          : "click one to use it as the target"
+        plan.writes === "select"
+          ? `${rows.length} selector${rows.length === 1 ? "" : "s"} — tick one or more, each is minted in turn`
+          : plan.writes === "tokenId"
+            ? `${rows.length} token${rows.length === 1 ? "" : "s"} — tick one, a snipe takes one id`
+            : plan.writes
+              ? `${rows.length} reported — tick one or more, they run in order`
+              : `${rows.length} reported — tick one or more, then choose where to use them`
       )
     );
     // Five rows that all read "unknown · cap ? · no wallet" should say it once, not
@@ -456,115 +469,225 @@
     const sameCost = new Set(rows.map((r) => r.cost || "")).size === 1;
     const sameLimit = new Set(rows.map((r) => r.limit || "")).size === 1;
     box.appendChild(head);
-    if (sameCost && sameLimit && (rows[0].cost || rows[0].limit)) {
+    if (kind === "contract" && sameCost && sameLimit && (rows[0].cost || rows[0].limit)) {
       box.appendChild(el("div", "rp-shared", `every row: ${[rows[0].cost, rows[0].limit].filter(Boolean).join(" · ")}`));
     }
 
     let shownChain = null;
     for (const row of rows) {
+      const key = keyFor(kind, row);
       if (multi && row.chain && row.chain !== shownChain) {
         shownChain = row.chain;
         box.appendChild(el("div", "rp-group", row.chainId ? `${row.chain} (${row.chainId})` : row.chain));
       }
-      const item = el("button", byRank ? "rp-row pick" : "rp-row");
+      const item = el("button", "rp-row pick");
       item.type = "button";
       item.dataset.rank = String(row.rank);
-      item.dataset.address = row.address;
-      item.title = `${row.address}\nrank ${row.rank}${row.name ? ` · ${row.name}` : ""}${row.type ? ` · ${row.type}` : ""}`;
-      if (byRank) {
-        const on = state.pickedTargets.has(String(row.address).toLowerCase());
-        item.classList.toggle("on", on);
-        item.setAttribute("aria-pressed", on ? "true" : "false");
-        // The rank cell doubles as the checkbox's own label, so say what a pick does.
-        item.setAttribute("aria-label", `rank ${row.rank} · ${shortAddress(row.address)}${row.name ? ` · ${row.name}` : ""}`);
-      }
+      item.dataset.key = key;
+      if (row.address) item.dataset.address = row.address;
+      item.title = describeRow(kind, row);
+      const on = state.picked.has(key);
+      item.classList.toggle("on", on);
+      item.setAttribute("aria-pressed", on ? "true" : "false");
+      item.setAttribute("aria-label", describeRow(kind, row).replace(/\n/g, " · "));
 
       item.appendChild(el("span", "rp-rank", String(row.rank).padStart(2, "0")));
       const who = el("span", "rp-who");
-      who.appendChild(el("span", "rp-addr", shortAddress(row.address)));
-      if (row.name) who.appendChild(el("span", "rp-name", row.name));
+      if (kind === "contract") {
+        who.appendChild(el("span", "rp-addr", shortAddress(row.address)));
+        if (row.name) who.appendChild(el("span", "rp-name", row.name));
+      } else if (kind === "selector") {
+        who.appendChild(el("span", "rp-addr", row.selector));
+        who.appendChild(el("span", "rp-name", row.signature || ""));
+      } else {
+        who.appendChild(el("span", "rp-addr", `#${row.tokenId}`));
+        if (row.name) who.appendChild(el("span", "rp-name", row.name));
+      }
       item.appendChild(who);
-      const meta = [
-        row.count != null ? `${row.count} ${row.count === 1 ? "buyer" : "buyers"}` : "",
-        row.minters ? `${row.minters} ${row.minters === 1 ? "minter" : "minters"}` : "",
-        sameCost ? "" : row.cost || "",
-        sameLimit ? "" : row.limit || "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      item.appendChild(el("span", "rp-meta", meta));
+      const meta =
+        kind === "selector"
+          ? (row.cols || []).slice(1, 4).filter(Boolean).join(" · ")
+          : kind === "tokenId"
+            ? ""
+            : [
+                row.count != null ? `${row.count} ${row.count === 1 ? "buyer" : "buyers"}` : "",
+                row.minters ? `${row.minters} ${row.minters === 1 ? "minter" : "minters"}` : "",
+                sameCost ? "" : row.cost || "",
+                sameLimit ? "" : row.limit || "",
+              ]
+                .filter(Boolean)
+                .join(" · ");
+      if (meta) item.appendChild(el("span", "rp-meta", meta));
 
       item.addEventListener("click", () => {
-        if (!byRank) {
-          state.values.target = row.address;
-          state.touched.add("target");
-          paintPick();
-          refresh();
-          toast(`Target set to ${shortAddress(row.address)}`, "ok", "target");
-          return;
-        }
-        const key = String(row.address).toLowerCase();
-        if (state.pickedTargets.has(key)) state.pickedTargets.delete(key);
-        else state.pickedTargets.add(key);
+        // A field that takes one value cannot hold two, so a second tick replaces the
+        // first and says so, rather than quietly joining ids the CLI cannot parse.
+        if (state.picked.has(key)) state.picked.delete(key);
+        else if (plan.writes && plan.many === false) state.picked = new Set([key]);
+        else state.picked.add(key);
         state.awaitingTarget = null;
         paintRunNote();
-        // Keep the report's own order, so the command line reads the way the table does.
-        const picked = rows.map((r) => String(r.address).toLowerCase()).filter((a) => state.pickedTargets.has(a));
-        state.values.target = picked.join(",");
-        state.touched.add("target");
+        if (plan.writes) writePicks(plan, rows);
         paintPick();
         refresh();
       });
       box.appendChild(item);
     }
 
-    if (byRank) {
-      const bar = el("div", "rp-bar");
-      const all = el("button", "btn tiny", "all");
-      all.type = "button";
-      all.addEventListener("click", () => {
-        state.pickedTargets = new Set(rows.map((r) => String(r.address).toLowerCase()));
-        state.awaitingTarget = null;
-        paintRunNote();
-        state.values.target = "all";
-        paintPick();
-        refresh();
-      });
-      const none = el("button", "btn tiny", "none");
-      none.type = "button";
-      none.addEventListener("click", () => {
-        state.pickedTargets.clear();
-        state.awaitingTarget = null;
-        paintRunNote();
-        state.values.target = "";
-        paintPick();
-        refresh();
-      });
+    const bar = el("div", "rp-bar");
+    const all = el("button", "btn tiny", "all");
+    all.type = "button";
+    all.addEventListener("click", () => {
+      state.picked = new Set(plan.writes && plan.many === false ? rows.slice(0, 1).map((r) => keyFor(kind, r)) : rows.map((r) => keyFor(kind, r)));
+      state.awaitingTarget = null;
+      paintRunNote();
+      if (plan.writes) writePicks(plan, rows);
+      paintPick();
+      refresh();
+    });
+    const none = el("button", "btn tiny", "none");
+    none.type = "button";
+    none.addEventListener("click", () => {
+      state.picked.clear();
+      state.awaitingTarget = null;
+      paintRunNote();
+      if (plan.writes) writePicks(plan, rows);
+      paintPick();
+      refresh();
+    });
+    bar.appendChild(all);
+    bar.appendChild(none);
+    bar.appendChild(el("span", "rp-count", state.picked.size ? `${state.picked.size} picked` : "none picked"));
+
+    if (plan.writes) {
       // The menu's own answer. It writes nothing new into the form — the ticks
       // already did — it presses the press, so a pick is one click away from the
       // run the way a terminal menu is. For an action that can spend this drives
       // the same bar, and therefore the same 400 ms hold, so the deliberate-act
       // gesture is not bypassed by a shortcut living beside it.
-      const go = el("button", "btn tiny rp-go", "pick at least one");
+      const go = el("button", "btn tiny rp-go", pickButtonLabel(plan, state.picked.size));
       go.type = "button";
+      go.disabled = !state.picked.size;
       go.addEventListener("click", () => {
         if (state.running) return;
         if (action.canSend) beginHold(null);
         else void run();
       });
-      bar.appendChild(all);
-      bar.appendChild(none);
-      bar.appendChild(el("span", "rp-count", state.pickedTargets.size ? `${state.pickedTargets.size} picked` : "none picked"));
       bar.appendChild(go);
-      go.disabled = !state.pickedTargets.size;
-      // Repaint now: the button's label is part of the menu's answer, and a freshly
-      // built picker has not been through `paintPick` yet.
-      if (state.pickedTargets.size) {
-        go.textContent = `target ${state.pickedTargets.size} ${state.pickedTargets.size === 1 ? "contract" : "contracts"} ›`;
+    } else if (plan.then && plan.then.length) {
+      // No target of its own: carry the pick to the feature that has one. The list
+      // is the registry's, so a destination that does not exist cannot be offered.
+      const dest = el("select", "rp-dest");
+      for (const id of plan.then) {
+        const target = state.actions.find((a) => a.id === id);
+        if (!target) continue;
+        const opt = el("option", null, target.label.replace(/ — .*$/, ""));
+        opt.value = id;
+        dest.appendChild(opt);
       }
-      box.appendChild(bar);
+      const go = el("button", "btn tiny rp-go", "use in ›");
+      go.type = "button";
+      go.disabled = !state.picked.size;
+      go.addEventListener("click", () => handOff(dest.value));
+      bar.appendChild(dest);
+      bar.appendChild(go);
     }
+    box.appendChild(bar);
     return box;
+  }
+
+  /** The key a row is picked by: an address, a rank, or a token id. */
+  function keyFor(kind, row) {
+    if (kind === "selector") return String(row.rank);
+    if (kind === "tokenId") return String(row.tokenId);
+    return String(row.address || "").toLowerCase();
+  }
+
+  function describeRow(kind, row) {
+    if (kind === "selector") return `selector ${row.selector}\n${(row.cols || []).join(" · ")}`;
+    if (kind === "tokenId") return `token ${row.tokenId}\n${row.name || ""}`;
+    return `${row.address}\nrank ${row.rank}${row.name ? ` · ${row.name}` : ""}${row.type ? ` · ${row.type}` : ""}`;
+  }
+
+  function pickButtonLabel(plan, n) {
+    if (!n) return "pick at least one";
+    if (plan.writes === "select") return `mint ${n} selector${n === 1 ? "" : "s"} ›`;
+    if (plan.writes === "tokenId") return "snipe this token ›";
+    return `target ${n} contract${n === 1 ? "" : "s"} ›`;
+  }
+
+  /** Write the ticks into the field the plan names, in the report's own order. */
+  function writePicks(plan, rows) {
+    const picked = rows.filter((r) => state.picked.has(keyFor(plan.kind, r)));
+    let value = "";
+    if (plan.writes === "target") value = picked.map((r) => r.address).filter(Boolean).join(",");
+    else if (plan.writes === "select") value = picked.map((r) => r.rank).join(",");
+    else if (plan.writes === "tokenId") value = picked.length ? String(picked[picked.length - 1].tokenId) : "";
+    state.values[plan.writes] = value;
+    state.touched.add(plan.writes);
+    return value;
+  }
+
+  /**
+   * Carry the picked rows to another action and prefill what it can read.
+   *
+   * Selector ranks are not carried: they number one table, and the destination
+   * ranks its own. Writing them across would be a control that produces an argv the
+   * CLI rejects, or worse, one it accepts and means something else by.
+   */
+  function handOff(destId) {
+    const dest = state.actions.find((a) => a.id === destId);
+    if (!dest) return;
+    const plan = VM.pickPlan(state.selected);
+    const rows = state.reported.rows.filter((r) => state.picked.has(keyFor(plan.kind, r)));
+    if (!rows.length) {
+      toast("Tick a row first — nothing was carried.", "warn", "not yet");
+      return;
+    }
+    const from = state.selected;
+    const chain = state.values.chain || "";
+    // What the destination can RECEIVE, which is a different question from what it
+    // reports: `mints` reports selectors but receives a contract in its target.
+    const takes = VM.pickTarget(dest);
+    const carried = [];
+    let dropped = 0;
+    selectAction(dest);
+    if (takes) {
+      let value = "";
+      if (takes.kind === "tokenId") {
+        const ids = rows.map((r) => r.tokenId).filter(Boolean);
+        value = takes.many ? ids.join(",") : String(ids[0] ?? "");
+        dropped = takes.many ? 0 : Math.max(0, ids.length - 1);
+      } else {
+        const addrs = rows.map((r) => r.address).filter(Boolean);
+        value = takes.many ? addrs.join(",") : addrs.slice(0, 1).join(",");
+        dropped = takes.many ? 0 : Math.max(0, addrs.length - 1);
+      }
+      if (value) {
+        state.values[takes.field] = value;
+        state.touched.add(takes.field);
+        carried.push(takes.field);
+      }
+    }
+    if (chain && (dest.fields || []).some((f) => f.key === "chain")) {
+      state.values.chain = chain;
+      state.touched.add("chain");
+    }
+    renderForm();
+    refresh();
+    const what = carried.length ? `carried ${carried.join(", ")}` : "carried no value — this action takes none";
+    toast(
+      `${rows.length} row${rows.length === 1 ? "" : "s"} into ${dest.label.replace(/ — .*$/, "")}: ${what}` +
+        (dropped ? ` — ${dropped} left behind, it takes one` : "") +
+        ".",
+      dropped ? "warn" : "ok",
+      "carried"
+    );
+    appendLine(
+      "out",
+      `  picked from ${from.label.replace(/ — .*$/, "")}: ` +
+        rows.map((r) => describeRow(plan.kind, r).split("\n")[0]).join(", ")
+    );
   }
 
   function shortAddress(address) {
@@ -577,31 +700,27 @@
   function paintPick() {
     // Reached through the form, not by id: the field's id is built from its key, so
     // a literal "f-target" would be a name the markup has never seen.
-    const target = $("form").querySelector('.field[data-key="target"] input, .field[data-key="target"] textarea');
-    if (target && typeof state.values.target === "string" && target.value !== state.values.target) {
-      target.value = state.values.target;
+    const plan = VM.pickPlan(state.selected);
+    if (plan && plan.writes) {
+      const input = $("form").querySelector(`.field[data-key="${plan.writes}"] input, .field[data-key="${plan.writes}"] textarea`);
+      const value = state.values[plan.writes];
+      if (input && typeof value === "string" && input.value !== value) input.value = value;
     }
     for (const row of document.querySelectorAll(".rp-row")) {
-      // Ranks are a ranked action's idea; in address mode the same rows are
-      // single-pick, so a leftover rank tick would be a lie about what arms the run.
-      const ranked = row.classList.contains("pick");
-      const on = ranked && state.pickedTargets.has(String(row.dataset.address || "").toLowerCase());
+      const on = row.classList.contains("pick") && state.picked.has(String(row.dataset.key || ""));
       row.classList.toggle("on", on);
-      if (ranked) row.setAttribute("aria-pressed", on ? "true" : "false");
+      if (row.classList.contains("pick")) row.setAttribute("aria-pressed", on ? "true" : "false");
     }
     const count = document.querySelector(".rp-count");
     if (count) {
-      count.textContent = state.pickedTargets.size
-        ? `${state.pickedTargets.size} picked`
-        : "none picked";
+      count.textContent = state.picked.size ? `${state.picked.size} picked` : "none picked";
     }
     // The button says what the press will do, in the same words the terminal menu
     // counts in, and cannot be pressed on an empty pick.
     const go = document.querySelector(".report-pick .rp-go");
-    if (go) {
-      const n = state.pickedTargets.size;
-      go.textContent = n ? `target ${n} ${n === 1 ? "contract" : "contracts"} ›` : "pick at least one";
-      go.disabled = !n;
+    if (go && plan) {
+      if (plan.writes) go.textContent = pickButtonLabel(plan, state.picked.size);
+      go.disabled = !state.picked.size;
     }
   }
 
@@ -1447,7 +1566,7 @@
           : state.awaitingWallet
             ? "that run stopped at the locked wallet — type the passphrase in the console to re-run"
             : state.awaitingTarget
-            ? `${state.awaitingTarget} contract${state.awaitingTarget === 1 ? "" : "s"} ranked — tick them in the menu under the form, then press target`
+            ? `${state.awaitingTarget} row${state.awaitingTarget === 1 ? "" : "s"} reported — tick them in the menu under the form to act on them`
             : !state.wallet.held
               ? "can spend, wallet locked — the run does its reading first, then asks for the key"
               : VM.isReady(action, state.values)
@@ -1568,10 +1687,21 @@
       appendStamp(stopped ? "stopped" : exitCode === 0 ? "exit 0" : word(exitCode), ms, !stopped && exitCode === 0);
     }
     // Read the scan back out of the transcript. A report that is in the window is a
-    // report a person can act on, whichever action produced it.
-    const reported = VM.parseReport(state.lines.map((entry) => entry.line ?? entry.text ?? ""));
-    // Ranks the child was given: `--target` or `--target=…`, in any position.
-    const sentTarget = (state.lastArgv || []).some((a) => a === "--target" || String(a).startsWith("--target="));
+    // report a person can act on, whichever action produced it — parsed as whatever
+    // THIS action reports (contracts, mint selectors, token ids), per the registry.
+    const plan = state.selected ? VM.pickPlan(state.selected) : null;
+    const reported = VM.reportRows(
+      state.selected,
+      state.lines.map((entry) => entry.line ?? entry.text ?? "")
+    );
+    // Whether the child was already told what to act on: `--target`, `--select` or
+    // `--token-id`, in any position.
+    const sentPick = (state.lastArgv || []).some(
+      (a) => a === "--target" || String(a).startsWith("--target=") ||
+        a === "--select" || String(a).startsWith("--select=") ||
+        a === "--token-id" || String(a).startsWith("--token-id=")
+    );
+    const noun = plan && plan.kind === "selector" ? "selector" : plan && plan.kind === "tokenId" ? "token" : "contract";
     if (reported.length) {
       state.reported = {
         chain: state.values.chain || null,
@@ -1579,57 +1709,62 @@
         rows: reported,
         at: Date.now(),
       };
-      // Keep the ticks this run was given: the target field still says them, and a
-      // picker reading "nothing selected" over a filled field is a lie about what
-      // the next press will send. Addresses are matched as addresses and numbers as
-      // ranks, so a field holding either shape still lights the rows it names.
-      const spec = String(state.values.target || "").trim();
-      const lower = reported.map((r) => String(r.address).toLowerCase());
+      // Keep the ticks this run was given: the field still says them, and a picker
+      // reading "nothing selected" over a filled field is a lie about what the next
+      // press will send. Addresses match addresses, ranks match ranks, ids match ids.
+      const spec = String((plan && plan.writes && state.values[plan.writes]) || state.values.target || "").trim();
       const asked = /^\s*all\s*$/i.test(spec)
-        ? lower
+        ? reported.map((r) => keyFor(plan ? plan.kind : "contract", r))
         : spec
             .split(/[\s,]+/)
             .map((v) => v.trim())
             .filter(Boolean)
-            .map((v) => (/^0x[0-9a-fA-F]{40}$/.test(v) ? v.toLowerCase() : null))
+            .map((v) => {
+              if (plan && plan.kind === "selector") return String(Number(v)) === "NaN" ? null : String(Number(v));
+              if (plan && plan.kind === "tokenId") return v;
+              return /^0x[0-9a-fA-F]{40}$/.test(v) ? v.toLowerCase() : null;
+            })
             .filter((v) => v !== null);
+      // A field can still hold the other spelling (a person typed ranks into the
+      // target field before ticking anything), so ranks are matched too.
       const askedRanks = /^\s*all\s*$/i.test(spec)
-        ? reported.map((r) => r.rank)
+        ? []
         : spec
             .split(/[\s,]+/)
             .map((v) => Number(v.trim()))
             .filter((n) => Number.isInteger(n) && n > 0);
-      state.pickedTargets = new Set([
-        ...asked.filter((a) => lower.includes(a)),
-        ...reported.filter((r) => askedRanks.includes(r.rank)).map((r) => String(r.address).toLowerCase()),
+      state.picked = new Set([
+        ...asked.filter((k) => reported.some((r) => keyFor(plan ? plan.kind : "contract", r) === k)),
+        ...reported.filter((r) => askedRanks.includes(r.rank)).map((r) => keyFor(plan ? plan.kind : "contract", r)),
       ]);
       // The picker lives inside the form, and `refresh()` only repaints values — so a
       // report that arrives after the form was built needs the form rebuilt around it.
       renderForm();
-      if (!sentTarget && state.selected && VM.targetsByRank(state.selected)) {
-        // The scan asked which rows to target and there is no terminal in here to
-        // ask in: the child printed its menu, refused with "no TTY" and exited. That
-        // refusal is the window's cue, not a failure — the rows above are the menu,
-        // so say so in the window's own words and leave the run one tick away.
+      if (!sentPick && plan) {
+        // The run ranked rows and there is no terminal in here to ask in: the child
+        // printed its menu, refused with "no TTY" and exited. That refusal is the
+        // window's cue, not a failure — the rows above are the menu, so say so in the
+        // window's own words and leave the run one tick away.
         state.awaitingTarget = reported.length;
         const chains = [...new Set(reported.map((r) => r.chain).filter(Boolean))];
         appendLine(
           "out",
-          `  ranked ${reported.length} contract${reported.length === 1 ? "" : "s"}` +
+          `  reported ${reported.length} ${noun}${reported.length === 1 ? "" : "s"}` +
             (chains.length > 1 ? ` across ${chains.join(", ")}` : "") +
-            " — tick one or more in the menu, then press target; they run one at a time " +
-            "(a window has no terminal for the CLI to ask in)."
+            " — tick one or more in the menu, then press " +
+            (plan.writes === "select" ? "mint" : plan.writes === "tokenId" ? "snipe" : plan.then ? "use in" : "target") +
+            " (a window has no terminal for the CLI to ask in)."
         );
         toast(
-          `${reported.length} contract${reported.length === 1 ? "" : "s"} ranked. Tick them in the menu to target them.`,
+          `${reported.length} ${noun}${reported.length === 1 ? "" : "s"} reported. Tick them in the menu to act on them.`,
           "ok",
           "awaiting a pick"
         );
       } else {
-        // The run was already given a target and has now reported: the menu holds
-        // the same rows, so the next target is a tick away instead of a re-scan.
+        // The run was already told what to act on, and has now reported: the menu
+        // holds the same rows, so the next pick is a tick away instead of a re-scan.
         toast(
-          `${reported.length} contract${reported.length === 1 ? "" : "s"} reported — the menu keeps them targetable`,
+          `${reported.length} ${noun}${reported.length === 1 ? "" : "s"} reported — the menu keeps them workable`,
           "ok",
           "reported"
         );

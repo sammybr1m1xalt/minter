@@ -721,7 +721,22 @@
       // and a listing table prints its own words. Requiring the word "minters" gave
       // the picker to `hot` alone, which made the other ranked actions untargetable
       // from the window. The rows are what a table is; the header is just a hint.
-      if (/^\s*#\s+.*contract/i.test(line)) {
+      // "Discovered contract addresses (full CAs, copyable)" is volume-sweep's last
+      // word on the same contracts, and it is the list meant for copying: the table
+      // above it truncates the symbol into the address column, so half those rows
+      // cannot even be read. Like `mints`, the LAST list wins.
+      if (/^\s*Discovered contract addresses/i.test(line)) {
+        endTable();
+        rows.length = 0;
+        // The discarded table's ranks die with it, or the surviving three would be
+        // numbered 04, 05, 06 and a person reading the menu would look for 01–03.
+        offset = 0;
+        widest = 0;
+        inTable = true;
+        tableShape = "either";
+        continue;
+      }
+      if (/^\s*#\s+.*contract/i.test(line) || /^\s*contract\s+block\s+uri/i.test(line)) {
         endTable();
         inTable = true;
         // Which row shape this table prints. Only the header says it: `hot` prints
@@ -732,26 +747,80 @@
         tableShape = /\bminters?\b/i.test(line) ? "pair" : /\bbuyers?\b/i.test(line) ? "count" : "either";
         continue;
       }
-      if (!inTable) continue;
+      // A blank line closes the open table; a row-shaped line may also OPEN one,
+      // because three printers caption their rows somewhere other than a `#` header
+      // (a site scan has no header at all).
       if (/^\s*$/.test(line)) {
         endTable();
         continue;
       }
-      const m = /^\s{1,4}(\d{1,3})\s+(0x[0-9a-fA-F]{40})(.*)$/.exec(line);
-      if (!m) continue;
-      const rest = m[3];
+      // Five printers put a contract on a line, and the shapes are matched by form
+      // rather than by which command produced them, so a new table is readable
+      // without editing this file:
+      //   rank then address        `hot`, `tokens-hot`
+      //   rank then symbol then CA `volume-sweep`
+      //   `1.` / `1)` then address a site scan, and volume-sweep's copyable list
+      //   address first, no rank   `drop-uri` (contract, block, uri)
+      // A shape with no `#` header of its own opens the table: these printers put
+      // their caption somewhere else, and a row the window cannot read is a contract
+      // the operator cannot pick.
+      let ranked = null;
+      let address = null;
+      let rest = "";
+      let costOverride = null;
+      let shape = null;
+      let m = /^\s{1,4}(\d{1,3})\s+(0x[0-9a-fA-F]{40})(.*)$/.exec(line);
+      if (m && inTable) {
+        shape = "columns";
+        ranked = m[1];
+        address = m[2];
+        rest = m[3];
+      } else if ((m = /^\s{1,4}(\d{1,3})\s+(\S{1,12})\s+(0x[0-9a-fA-F]{40})(.*)$/.exec(line))) {
+        shape = "symbol";
+        ranked = m[1];
+        address = m[3];
+        rest = " " + m[2] + "    " + m[4];
+      } else if ((m = /^\s{1,4}(\d{1,3})[.)]\s+(0x[0-9a-fA-F]{40})(.*)$/.exec(line))) {
+        shape = "listed";
+        ranked = m[1];
+        address = m[2];
+        rest = m[3];
+      } else if ((m = /^\s{1,4}(0x[0-9a-fA-F]{40})\s+(\d+)\s+(\S.*)$/.exec(line))) {
+        shape = "headline";
+        address = m[1];
+        rest = " " + m[3];
+        costOverride = m[2];
+      }
+      if (!address) continue;
+      if (!inTable) {
+        // No caption matched, but this is unmistakably a row: open the table here so
+        // the rows below it are read, and let the shape be inferred per row.
+        inTable = true;
+        tableShape = "either";
+      }
+      // What the columns after the address say. Two table shapes share these
+      // printers: the NFT scanner prints mints AND minters then cost/limit, the
+      // token scanner prints one count (buyers); `drop-uri` prints a block and a
+      // uri, and a site scan prints a score and the evidence.
       const pair = tableShape === "count" ? null : lastIntPair(rest);
-      // Two table shapes print under the same "# contract" header: the NFT scanner
-      // prints mints AND minters then cost/limit columns, and the token scanner
-      // prints one count (buyers) and no type. Read the pair when there is one and
-      // fall back to a single trailing count when there is not — a row the window
-      // cannot read is a contract the operator cannot pick.
       let head = "";
       let type = "";
       let name = "";
       let tail = [];
       let count = null;
-      if (pair) {
+      if (shape === "symbol") {
+        // volume-sweep: `<rank> <symbol> <contract> <market columns>`. The symbol is
+        // what a person recognises the token by; the mcap/liquidity columns are the
+        // screener's own argument and do not belong in a pick row.
+        name = rest.trim().split(/\s+/)[0] || "";
+      } else if (shape === "listed") {
+        // `1.`/`1)` then the address: a site scan's evidence, volume-sweep's copyable
+        // list. Everything after the address is what the row has to say about it.
+        name = rest.replace(/^[\s·:—-]+/, "").trim();
+      } else if (shape === "headline") {
+        // address, block, uri — the uri is the human-meaningful half of the row.
+        name = rest.trim();
+      } else if (pair) {
         head = rest.slice(0, pair.index).trim();
         const words = head.split(/\s+/).filter(Boolean);
         type = words.length ? words[words.length - 1] : "";
@@ -766,14 +835,18 @@
         // continues with xfers, decimals and flags, so the last number on it is the
         // number of decimals, not the number of buyers.
         const single = /(?:^|\s)(\d{1,9})(?=\s|$)/.exec(rest);
-        if (!single) continue;
-        count = Number(single[1]);
-        head = rest.slice(0, single.index).trim();
-        const words = head.split(/\s+/).filter(Boolean);
-        // No type column here; the tail of the name is the text before the count.
-        name = words.join(" ");
+        head = (single ? rest.slice(0, single.index) : rest).trim();
+        name = head;
+        if (single) {
+          count = Number(single[1]);
+          // Everything after the count is a column, not part of the name.
+          const after = rest.slice(single.index + single[0].length).trim();
+          // A token table's remaining columns are xfers/decimals/flags — none of them
+          // is a cost or a cap, and printing one as "cost" was wrong twice over.
+          if (after && tableShape !== "count") tail = after.split(/\s{2,}/).map((v) => v.trim()).filter(Boolean);
+        }
       }
-      const localRank = Number(m[1]);
+      const localRank = ranked ? Number(ranked) : widest + 1;
       if (localRank > widest) widest = localRank;
       rows.push({
         // Global rank across every table in the run — what `--target` takes.
@@ -783,18 +856,127 @@
         chain,
         chainId,
         window: tableWindow,
-        address: m[2],
+        address,
         name,
         type,
         mints: pair ? Number(pair.mints) : null,
         minters: pair ? Number(pair.minters) : null,
         // Present only on the single-count shape (a token table's buyers).
         ...(count === null ? {} : { count }),
-        cost: tail[0] || "",
+        cost: costOverride !== null ? costOverride : tail[0] || "",
         limit: tail[1] || "",
       });
     }
+    // One row per contract: a printer that repeats a contract in a second list must
+    // not give the menu two rows with one key, which would make one tick count twice.
+    const seen = new Set();
+    return rows.filter((r) => {
+      const key = String(r.address || "").toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  /**
+   * Rows of a mint-selector table: `mints` and `selectors`.
+   *
+   * Both print `# | selector | function | …` with the columns separated by pipes and
+   * padded with spaces, so the pipes are the delimiter and the padding is noise. The
+   * rank is the number the CLI's own `--select` takes — that is the whole point of
+   * reading this table: a tick has to become `--select 1,3`, not a copied string.
+   */
+  function parseSelectorRows(lines) {
+    const rows = [];
+    let inTable = false;
+    for (const raw of lines) {
+      const line = stripAnsi(String(raw === null || raw === undefined ? "" : raw));
+      if (/^\s*#\s*\|\s*selector/i.test(line)) {
+        // A new header starts a new table, and the LAST one is the one that counts:
+        // `--mints` prints the full selector report first and its mint-targetable
+        // subset second, and `--select` numbers the subset. Reading both together
+        // gave 53 rows for a 3-row menu, and ranks 1 and 3 existed in both tables —
+        // so two ticks wrote `--select 1,3,1,3`.
+        rows.length = 0;
+        inTable = true;
+        continue;
+      }
+      if (!inTable) continue;
+      if (/^\s*$/.test(line)) {
+        inTable = false;
+        continue;
+      }
+      const m = /^\s*(\d{1,3})\s*\|\s*(0x[0-9a-fA-F]{8})\s*\|(.*)$/.exec(line);
+      if (!m) continue;
+      const cols = m[3].split("|").map((c) => c.trim());
+      rows.push({
+        kind: "selector",
+        rank: Number(m[1]),
+        localRank: Number(m[1]),
+        selector: m[2].toLowerCase(),
+        // The signature is the first column on both tables; the rest are the words
+        // that table chose to put beside it.
+        signature: cols[0] || "",
+        cols,
+        name: cols[0] || m[2],
+        address: null,
+      });
+    }
     return rows;
+  }
+
+  /**
+   * Rows of a token-id table: `snipe` ("probed tokens") and `reveal-scan`.
+   *
+   * `reveal-scan` numbers its rows (`1. token 12345 score …`); `snipe` does not
+   * (`token 12345 listed 0.01 ETH …`), so an unnumbered row takes the next rank.
+   */
+  function parseTokenRows(lines) {
+    const rows = [];
+    for (const raw of lines) {
+      const line = stripAnsi(String(raw === null || raw === undefined ? "" : raw));
+      const m = /^\s*(?:(\d{1,3})\.\s*)?token\s+(\d{1,12})\b(.*)$/.exec(line);
+      if (!m) continue;
+      const rest = m[3].trim();
+      rows.push({
+        kind: "tokenId",
+        rank: m[1] ? Number(m[1]) : rows.length + 1,
+        localRank: m[1] ? Number(m[1]) : rows.length + 1,
+        tokenId: m[2],
+        name: rest,
+        address: null,
+      });
+    }
+    return rows;
+  }
+
+  /**
+   * What an action reports, and what a tick means — read off the registry.
+   *
+   * An action that declares `pick` says it outright. The rest fall back to what the
+   * form already implies: a `--target` that takes a rank list is a contract menu;
+   * a positional contract field is single-pick; nothing else reports contracts.
+   */
+  function pickPlan(action) {
+    // Declared, never inferred. An earlier version fell back to "has a target
+    // field", which gave `logger` a menu of contract rows that would have written a
+    // contract address into a log-file path — a control whose argv the CLI rejects.
+    if (!action || !action.pick) return null;
+    return action.pick;
+  }
+
+  /** What an action can receive from another feature's menu, if anything. */
+  function pickTarget(action) {
+    return (action && action.accepts) || null;
+  }
+
+  /** The rows of the last report, parsed as whatever this action reports. */
+  function reportRows(action, lines) {
+    const plan = pickPlan(action);
+    const kind = plan ? plan.kind : "contract";
+    if (kind === "selector") return parseSelectorRows(lines);
+    if (kind === "tokenId") return parseTokenRows(lines);
+    return parseReport(lines);
   }
 
   /**
@@ -828,6 +1010,11 @@
     ansiSegments,
     stripAnsi,
     parseTable,
+    parseSelectorRows,
+    parseTokenRows,
+    pickPlan,
+    pickTarget,
+    reportRows,
     parseReport,
     targetsByRank,
     ansi256To16,

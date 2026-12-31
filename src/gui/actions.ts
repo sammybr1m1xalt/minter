@@ -31,6 +31,38 @@ export interface ActionField {
   showWhen?: { key: string; equals?: string | boolean };
 }
 
+/**
+ * What a feature's report rows ARE, and what a tick can do with one.
+ *
+ * Declared here rather than sniffed in the window: the registry is where the flags
+ * live, and a pick is only honest if the field it writes is one the CLI reads. A
+ * report of contract addresses can be targeted (`hot`, `tokens-hot` write
+ * `--target`); a report of mint selectors can be selected (`mints` writes
+ * `--select`); a report of token ids can name one (`snipe` writes `--token-id`).
+ * A feature that reports contracts but has no target of its own — a screener, a
+ * site scanner, an event reader — carries the pick to a feature that does, which
+ * is the only way a tick there can become a command instead of a copied string.
+ */
+export interface PickPlan {
+  /** What the rows are. Decides the parser the window uses. */
+  kind: "contract" | "selector" | "tokenId";
+  /** Field the ticks fill, when this action can act on its own report. */
+  writes?: "target" | "select" | "tokenId";
+  /** True when the field takes several values (`1,3`, `0x…,0x…`). */
+  many?: boolean;
+  /** Action ids this report can be handed to, in the order the window offers them. */
+  then?: string[];
+}
+
+export interface PickTarget {
+  /** Field key the value lands in. */
+  field: string;
+  /** True when that field takes a list (`0x…,0x…`, `1,3`). */
+  many?: boolean;
+  /** What value it takes. A token id is not a contract. */
+  kind: "contract" | "tokenId";
+}
+
 export interface GuiAction {
   id: string;
   label: string;
@@ -41,6 +73,17 @@ export interface GuiAction {
   /** True when the child needs WALLETS_PASSPHRASE to unlock the wallet file. */
   needsWalletPass?: boolean;
   fields: ActionField[];
+  /** What this action reports, and what a tick on a reported row means. */
+  pick?: PickPlan;
+  /**
+   * The field this action can RECEIVE from another feature's menu.
+   *
+   * Separate from `pick`, because the two are different questions: `mints` reports
+   * mint selectors (so its menu writes `--select`) but receives a contract (its
+   * positional target). Keeping them apart is what stops the window from writing a
+   * log path, a site URL or a slug into "target" just because the field exists.
+   */
+  accepts?: PickTarget;
 }
 
 const CHAIN_OPTIONS = CHAINS.map((c) => ({ value: c.key, label: `${c.name} (${c.chainId})` }));
@@ -296,6 +339,8 @@ export const ACTIONS: GuiAction[] = [
       "Full selector report for a contract or site, then send the selected rows. Honours --max-price, the contract screen and the site auth-gate scan.",
     canSend: true,
     needsWalletPass: true,
+    pick: { kind: "selector", writes: "select", many: true },
+    accepts: { field: "target", many: false, kind: "contract" },
     fields: [
       { key: "target", label: "Contract or site", flag: null, type: "text", required: true, placeholder: "0x… or https://…" },
       chain(),
@@ -346,6 +391,8 @@ export const ACTIONS: GuiAction[] = [
     // already been printed.
     canSend: true,
     needsWalletPass: true,
+    pick: { kind: "contract", writes: "target", many: true },
+    accepts: { field: "target", many: true, kind: "contract" },
     fields: [
       f.window(),
       chain(),
@@ -410,6 +457,7 @@ export const ACTIONS: GuiAction[] = [
     label: "Classify — ERC-20 vs NFT, and routing",
     group: "Inspect",
     summary: "Reads the standards a contract declares and says which path the tool would take.",
+    accepts: { field: "target", many: false, kind: "contract" },
     fields: [
       { key: "target", label: "Contract", flag: null, type: "text", required: true, placeholder: "0x…" },
       chain(),
@@ -421,6 +469,8 @@ export const ACTIONS: GuiAction[] = [
     label: "Selectors — full dispatch surface",
     group: "Inspect",
     summary: "Every selector the contract dispatches, with names when an ABI can be found.",
+    pick: { kind: "selector", then: ["mints"] },
+    accepts: { field: "target", many: false, kind: "contract" },
     fields: [
       { key: "target", label: "Contract", flag: null, type: "text", required: true, placeholder: "0x…" },
       chain(),
@@ -469,6 +519,7 @@ export const ACTIONS: GuiAction[] = [
     label: "Scan — addresses and API endpoints on a page",
     group: "Inspect",
     summary: "Crawls a page and its bundles for contract addresses and data endpoints.",
+    pick: { kind: "contract", then: ["classify", "selectors", "mints", "hot"] },
     fields: [
       { key: "target", label: "URL", flag: null, type: "text", required: true, placeholder: "https://…" },
       { key: "timeout", label: "Fetch timeout (ms)", flag: "--timeout", type: "number", placeholder: "15000" },
@@ -534,6 +585,8 @@ export const ACTIONS: GuiAction[] = [
     // needs --yes in a window — exactly like `hot --target`.
     canSend: true,
     needsWalletPass: true,
+    pick: { kind: "tokenId", writes: "tokenId", many: false },
+    accepts: { field: "tokenId", many: false, kind: "tokenId" },
     fields: [
       { key: "target", label: "Collection", flag: null, type: "text", placeholder: "slug or 0x…" },
       // Required: the form has no other way to state a chain, and the CLI will
@@ -569,6 +622,8 @@ export const ACTIONS: GuiAction[] = [
     summary: "Rank ERC-20s by activity, load a dossier, optionally buy.",
     canSend: true,
     needsWalletPass: true,
+    pick: { kind: "contract", writes: "target", many: true },
+    accepts: { field: "target", many: true, kind: "contract" },
     fields: [
       f.window(),
       chain(),
@@ -599,6 +654,7 @@ export const ACTIONS: GuiAction[] = [
     summary: "Quote and buy an ERC-20 through OpenSea or a verified PancakeSwap V2 pair.",
     canSend: true,
     needsWalletPass: true,
+    accepts: { field: "target", many: false, kind: "contract" },
     fields: [
       { key: "target", label: "ERC-20", flag: null, type: "text", required: true, placeholder: "0x…" },
       chain(),
@@ -630,6 +686,7 @@ export const ACTIONS: GuiAction[] = [
     group: "Trade",
     summary: "Rank high-volume ERC-20s whose liquidity is thin against their market cap.",
     // Required: a sweep reads volume on one named chain.
+    pick: { kind: "contract", then: ["token-buy", "tokens-hot"] },
     fields: [
       chain(),
       f.top(),
@@ -651,6 +708,7 @@ export const ACTIONS: GuiAction[] = [
     label: "LP inspect — depth, fees, break-even",
     group: "Liquidity",
     summary: "Pool depth, fee tier, impermanent loss and the turnover needed to break even.",
+    accepts: { field: "target", many: false, kind: "contract" },
     fields: [
       { key: "target", label: "Pool or token", flag: null, type: "text", required: true },
       chain(),
@@ -771,6 +829,7 @@ export const ACTIONS: GuiAction[] = [
     label: "Reveal scan — how art maps to token ids",
     group: "Inspect",
     summary: "Resolve the id → artwork mapping (needed by --token-id position targets), and optionally score rarity.",
+    pick: { kind: "tokenId", then: ["snipe"] },
     fields: [
       f.scanTarget(),
       chain(),
@@ -786,6 +845,7 @@ export const ACTIONS: GuiAction[] = [
     label: "Drop URI — SeaDrop metadata history",
     group: "Inspect",
     summary: "Read every DropURIUpdated event; the pointer exists only as a log.",
+    pick: { kind: "contract", then: ["mints", "selectors", "hot"] },
     fields: [
       { key: "fromBlock", label: "From block", flag: "--from-block", type: "number" },
       { key: "toBlock", label: "To block", flag: "--to-block", type: "number" },

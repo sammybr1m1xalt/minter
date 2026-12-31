@@ -7,7 +7,8 @@ import {
   loadEnvKeys, promptWalletPassphrase, refuseLockedWallet, selectFromLoaded, walletFileLocked,
 } from "./wizard";
 import { walletStopCode } from "./wallet-gate";
-import { askText, askYesNo, closePrompts } from "./prompt";
+import { askText, askYesNo, closePrompts, promptsAvailable } from "./prompt";
+import { noTargetLine, windowDriven } from "./gui-driven";
 import { resolveChain, chainKeyFromId } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { normalizeIpfsLink } from "./reveal-scan-cli";
@@ -516,6 +517,15 @@ export async function runSnipeCli(args: string[]): Promise<number> {
   }
   let tokenId = o.tokenId;
   if (!tokenId) {
+    // A piped run cannot answer a prompt: without --token-id this used to fall into
+    // readline, hit a closed stdin and abort with "Input closed" — a crash dressed
+    // as the operator's mistake. The rows are printed above either way, so say which
+    // ending this is: a cue when the window has them tickable, a refusal otherwise.
+    if (!promptsAvailable()) {
+      const cue = noTargetLine(choices.length, windowDriven(), "listed tokens", "--token-id <id>");
+      console.log((cue.refusal ? chalk.red : chalk.gray)(`\n  ${cue.line}\n`));
+      return cue.refusal ? 2 : 0;
+    }
     tokenId = (await askText(`Token id to snipe (${choices.slice(0, 8).join(", ")}…), blank to skip`, "")).trim();
   }
   if (!tokenId) {

@@ -3155,6 +3155,21 @@ main {
   color: var(--ink-3);
 }
 /* The menu's answer sits at the far end of the bar: read the rows, then press. */
+.rp-dest {
+  margin-left: auto;
+  max-width: 190px;
+  padding: 5px 8px;
+  font: 500 11.5px/1 var(--ui);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+}
+/* A handoff bar carries a destination and then the button: only the first of them
+   takes the free space, so the pair reads as one control. */
+.rp-dest + .rp-go {
+  margin-left: 6px;
+}
 .rp-go {
   margin-left: auto;
   font: 600 11px/1 var(--ui);

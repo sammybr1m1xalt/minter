@@ -211,3 +211,85 @@ operator's words:
 Boundary, stated: `volume-sweep` and `drop-uri` print ranked contracts but take no
 `--target` of their own, so they get no menu. A control that produces an argv the
 CLI rejects would be worse than no control.
+
+---
+
+# Every feature that reports — v1.11.0
+
+*"implement it for every minter feature that reports contracts … contracts reported
+from volume sweep can be targeted for buys, and selectors reported from a contract
+can be targeted for mints, and everything that it reports can be worked on from the
+tool."*
+
+## The audit: what each feature reports, and what a tick can become
+
+Nine features print pickable rows. Only two can act on a contract by themselves; the
+rest were audited for the honest route, and every route is declared in the registry
+(`src/gui/actions.ts`) rather than sniffed in the window.
+
+| feature | rows printed | a tick means | field / destination |
+|---|---|---|---|
+| `hot` | contracts | `--target 0x…,0x…` | `target` (list) |
+| `tokens-hot` | tokens | `--target 0x…,0x…` | `target` (list) |
+| `mints` | mint selectors | `--select 1,3` | `select` (list) |
+| `snipe` | token ids | `--token-id 12345` | `tokenId` (one) |
+| `selectors` | all selectors | carry the contract to the mint path | `mints` |
+| `volume-sweep` | tokens | carry to a buy | `token-buy`, `tokens-hot` |
+| `scan` (site) | contracts | carry to a report or a mint | `classify`, `selectors`, `mints`, `hot` |
+| `drop-uri` | contracts | carry to a report or a mint | `mints`, `selectors`, `hot` |
+| `reveal-scan` | token ids | carry one id to the snipe | `snipe` |
+
+Two things are deliberately separate:
+
+* **`pick`** — what a feature REPORTS (so its own menu knows the field to write);
+* **`accepts`** — what a feature can RECEIVE from another menu.
+
+Conflating them is what would let a menu write a contract address into `logger`'s log
+path, or a site URL into a contract field. A test holds every `pick.writes` to a
+field the CLI reads and every `pick.then` to an action that declares `accepts` of the
+same kind.
+
+## Two printers say the same thing twice, and the last one wins
+
+Found by running them, not by reading them:
+
+* `--mints` prints the **full** selector report (53 rows on INKTERNS) and then its
+  mint-targetable subset (3 rows). `--select` numbers the subset. Reading both
+  tables together gave a 53-row menu for a 3-row answer, and because ranks 1 and 3
+  existed in *both* tables two ticks wrote `--select 1,3,1,3`.
+* `--volume-sweep` prints a table whose symbol is padded **into** the address column
+  (`sentoraUS…0x9761…`, unreadable), then "Discovered contract addresses (full CAs,
+  copyable)" — the list meant for copying. Reading both gave five rows for three
+  contracts, with two rows per address, so one tick counted twice.
+
+Both now reset on their second list, and every contract appears once per report.
+
+## The cue, wherever a picker used to be
+
+`mints` and `snipe` had their own copies of "no TTY, refuse": `--mints` threw
+`no TTY: pass --select <ranks>`, and `snipe` fell into readline and died with
+*Input closed — aborting*. Both read `MINTER_GUI_DRIVEN` now (through
+`src/gui-driven.ts`, shared with `hot`), so a window gets a grey cue and exit 0 and a
+pipe still gets the refusal that names the flag.
+
+## Verified live, in the window
+
+* `mints` on INKTERNS: `exit chip: "exit 0"` on the first press, menu
+  *MINT WHICH SELECTORS? · 3 selectors — tick one or more, each is minted in turn*,
+  two ticks → `select field: "1,3"` → `$ minter --mints 0x646c… --chain ink --select 1,3`.
+  The run's own answer was "Nothing was scheduled or sent." — selector 1 is GATED and
+  3 is UNKNOWN on that contract. That is the CLI's verdict, not the menu's.
+* `volume-sweep --chain ink`: 3 reported, two ticks, `Token buy` offered, and pressing
+  it landed on Token buy with `target = 0x9761…` and the toast *"carried target — 1
+  left behind, it takes one."*
+* a site `scan` of a local mint page: 3 candidates, destinations Classify / Selectors /
+  Mints / Hot, hand-off into Classify with the target filled.
+* `hot` and `tokens-hot` still sequence as before (re-run after the picker rewrite:
+  `target 1/2 … target 2/2 … 0 sent, 0 cancelled, 2 failed of 2 targets`).
+
+**Not verified live:** `snipe`, `reveal-scan`, `drop-uri`. `drop-uri` needs
+`ETHERSCAN_API_KEY` (absent here, and it prints *"UNKNOWN — could not read
+DropURIUpdated logs"*), and the two OpenSea paths need a collection scan worth of
+calls. Their parsers are pinned by tests built from their own printers, and their
+plans by the registry tests — but no session has driven a menu from them, and this
+document will not claim otherwise.

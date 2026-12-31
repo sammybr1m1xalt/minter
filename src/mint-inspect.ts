@@ -3,6 +3,7 @@
 // serially. The raw pieces (ABI candidates, param roles, revert classification)
 // already existed; this module surfaces them instead of collapsing to one plan.
 import chalk from "chalk";
+import { noTargetLine, windowDriven } from "./gui-driven";
 import { JsonRpcProvider, Wallet, Interface, id as keccakId } from "ethers";
 import { CHAINS, explorerTx, formatNative, resolveChain, type ChainProfile } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
@@ -708,6 +709,11 @@ export async function selectSelectorRanks(
   if (hint) console.log(chalk.gray(`  ${hint}`));
   if (spec) return parseTargetRanks(spec, reports.length, "--select");
   if (!process.stdin.isTTY) {
+    // A window has a menu on screen — this very table, ticked — so having no
+    // terminal is not a failure there. In a pipe it is: say which flag works.
+    const cue = noTargetLine(reports.length, windowDriven(), "selectors", "--select <ranks> (or 1,3 / 1-3 / all)");
+    console.log((cue.refusal ? chalk.red : chalk.gray)(` ${cue.line}`));
+    if (!cue.refusal) return [];
     throw new Error("no TTY: pass --select <ranks> to target selectors headlessly");
   }
   for (;;) {

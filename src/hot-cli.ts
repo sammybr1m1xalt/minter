@@ -15,6 +15,7 @@
 //     again immediately before any send.
 //   - no TTY and no --target means refuse, never block on a picker.
 import chalk from "chalk";
+import { noTargetLine, windowDriven } from "./gui-driven";
 import { keySource } from "./key-source";
 import { resolveDeployAges, describeAges } from "./deploy-age";
 import { fetchExplorerLogs } from "./explorer-logs";
@@ -269,32 +270,9 @@ export function resolveTargetPicks(spec: string, addresses: string[], label = "-
   return parseTargetRanks(parts.join(","), addresses.length, label);
 }
 
-/**
- * The line a run prints when it ranked contracts and has nobody to ask.
- *
- * Driven by the window there is a menu on screen, so this is a cue and the run was
- * a success: exit 0. In a terminal-shaped run with no TTY there is nowhere to pick,
- * so it stays a refusal with the one instruction that can be followed.
- */
-export function noTargetLine(count: number, driven: boolean, what = "contracts"): { line: string; refusal: boolean } {
-  if (driven) {
-    return {
-      line:
-        `  ranked ${count} ${what} — pick them in the window; the run to target them ` +
-        `starts when you press again (a window has no terminal for the CLI to ask in).`,
-      refusal: false,
-    };
-  }
-  return {
-    line: `❌ No TTY: pass --target <rank> (or 1,3 / 1-3 / all) to target contracts headlessly. Nothing was sent.`,
-    refusal: true,
-  };
-}
-
-/** True when this process was started by the window rather than by a person. */
-export function windowDriven(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.MINTER_GUI_DRIVEN === "1";
-}
+// The window/host distinction lives in one module: `mints` and `snipe` report rows
+// too, and each of them had its own copy of "no TTY, refuse".
+export { noTargetLine, windowDriven } from "./gui-driven";
 
 /**
  * Resolve --chain keys to unique profiles. `all` expands to every chain;
@@ -1501,7 +1479,9 @@ export async function runHotCli(args: string[]): Promise<number> {
   if (!opts.target && !process.stdin.isTTY) {
     const cue = noTargetLine(
       allRows.reduce((n, g) => n + g.rows.length, 0),
-      windowDriven()
+      windowDriven(),
+      "contracts",
+      "--target <rank|0x…> (or 1,3 / 1-3 / all)"
     );
     if (cue.refusal) {
       console.error(chalk.red(`\n${cue.line}`));
