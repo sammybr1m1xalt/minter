@@ -391,7 +391,13 @@ export const ACTIONS: GuiAction[] = [
     // already been printed.
     canSend: true,
     needsWalletPass: true,
-    pick: { kind: "contract", writes: "target", many: true },
+    // `then` is what the pick bar acts with. `--hot --target 1,3` is a valid argv,
+    // but it RE-RANKS the market and then takes 1 and 3 of the new ranking — which is
+    // not necessarily the contract the operator ticked, and costs a whole scan to say
+    // so. A terminal continues with the rows it already probed; a window has to start
+    // a fresh process, so it starts it on the address: `--mints 0x…` probes that one
+    // contract and nothing else. The rank field stays for anyone who wants the flag.
+    pick: { kind: "contract", writes: "target", many: true, then: ["mints"] },
     accepts: { field: "target", many: true, kind: "contract" },
     fields: [
       f.window(),
@@ -622,7 +628,9 @@ export const ACTIONS: GuiAction[] = [
     summary: "Rank ERC-20s by activity, load a dossier, optionally buy.",
     canSend: true,
     needsWalletPass: true,
-    pick: { kind: "contract", writes: "target", many: true },
+    // Same rule as `hot`, with the ERC-20 destination: picking a ranked token carries
+    // it to the buy, so the window acts on the address instead of re-ranking the pair.
+    pick: { kind: "contract", writes: "target", many: true, then: ["token-buy"] },
     accepts: { field: "target", many: true, kind: "contract" },
     fields: [
       f.window(),

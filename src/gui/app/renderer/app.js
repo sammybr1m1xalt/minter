@@ -559,7 +559,36 @@
     bar.appendChild(none);
     bar.appendChild(el("span", "rp-count", state.picked.size ? `${state.picked.size} picked` : "none picked"));
 
-    if (plan.writes) {
+    const primary = VM.pickPrimary(action);
+    if (primary && primary.kind === "carry" && primary.alsoFills) {
+      // A scanner whose own target would re-derive the rows. The ticks carry to the
+      // destination that starts from an address (`--mints 0x…`), which is the
+      // window's spelling of what a terminal does by simply continuing. The old
+      // press — re-run this scan with the picks in its field — is still here, said
+      // plainly and second, for anyone who wants the flag itself.
+      const destAction = state.actions.find((a) => a.id === primary.dest);
+      const destName = destAction ? destAction.label.replace(/ — .*$/, "") : primary.dest;
+      const n = state.picked.size;
+      const carry = el("button", "btn tiny rp-go", carryLabel(destName, n));
+      carry.type = "button";
+      carry.disabled = !n;
+      carry.title = `Start ${destName} on the picked contract — one contract probed, no re-scan.`;
+      carry.addEventListener("click", () => {
+        if (state.running) return;
+        handOff(primary.dest);
+      });
+      bar.appendChild(carry);
+      const fill = el("button", "btn tiny rp-fill", `fill ${plan.writes} ›`);
+      fill.type = "button";
+      fill.disabled = !n;
+      fill.title = "Re-run this scan with the picked rows in its own field (re-ranks first).";
+      fill.addEventListener("click", () => {
+        if (state.running) return;
+        if (action.canSend) beginHold(null);
+        else void run();
+      });
+      bar.appendChild(fill);
+    } else if (plan.writes) {
       // The menu's own answer. It writes nothing new into the form — the ticks
       // already did — it presses the press, so a pick is one click away from the
       // run the way a terminal menu is. For an action that can spend this drives
@@ -607,6 +636,15 @@
     if (kind === "selector") return `selector ${row.selector}\n${(row.cols || []).join(" · ")}`;
     if (kind === "tokenId") return `token ${row.tokenId}\n${row.name || ""}`;
     return `${row.address}\nrank ${row.rank}${row.name ? ` · ${row.name}` : ""}${row.type ? ` · ${row.type}` : ""}`;
+  }
+
+  /**
+   * The carry button's words. One function, because the bar is painted twice — once
+   * when it is built, once on every tick — and two spellings of the same press is
+   * how a button ends up describing something it no longer does.
+   */
+  function carryLabel(destName, n) {
+    return n ? `probe ${n} in ${destName} ›` : `probe in ${destName} ›`;
   }
 
   function pickButtonLabel(plan, n) {
@@ -719,8 +757,19 @@
     // counts in, and cannot be pressed on an empty pick.
     const go = document.querySelector(".report-pick .rp-go");
     if (go && plan) {
-      if (plan.writes) go.textContent = pickButtonLabel(plan, state.picked.size);
-      go.disabled = !state.picked.size;
+      const n = state.picked.size;
+      const primary = VM.pickPrimary(state.selected);
+      if (plan.writes && primary && primary.kind === "carry") {
+        // The press carries to the action that starts from an address; it does not
+        // re-run this scanner, so it must not be labelled as if it did.
+        const destAction = state.actions.find((a) => a.id === primary.dest);
+        go.textContent = carryLabel(destAction ? destAction.label.replace(/ — .*$/, "") : primary.dest, n);
+      } else if (plan.writes) {
+        go.textContent = pickButtonLabel(plan, n);
+      }
+      go.disabled = !n;
+      const fill = document.querySelector(".report-pick .rp-fill");
+      if (fill) fill.disabled = !n;
     }
   }
 
@@ -1752,7 +1801,13 @@
           `  reported ${reported.length} ${noun}${reported.length === 1 ? "" : "s"}` +
             (chains.length > 1 ? ` across ${chains.join(", ")}` : "") +
             " — tick one or more in the menu, then press " +
-            (plan.writes === "select" ? "mint" : plan.writes === "tokenId" ? "snipe" : plan.then ? "use in" : "target") +
+            (plan.writes === "select"
+              ? "mint"
+              : plan.writes === "tokenId"
+                ? "snipe"
+                : VM.pickPrimary(state.selected)?.kind === "carry"
+                  ? `"probe" to send them to ${(state.actions.find((a) => a.id === VM.pickPrimary(state.selected).dest) || { label: VM.pickPrimary(state.selected).dest }).label.replace(/ — .*$/, "")}`
+                  : "target") +
             " (a window has no terminal for the CLI to ask in)."
         );
         toast(

@@ -129,8 +129,11 @@ describe("a report is parsed as what that feature reports", () => {
 
 describe("every feature that reports pickable rows declares what a pick means", () => {
   const expected: Record<string, { kind: string; writes?: string; many?: boolean; then?: string[] }> = {
-    hot: { kind: "contract", writes: "target", many: true },
-    "tokens-hot": { kind: "contract", writes: "target", many: true },
+    // `then` on a scanner is the whole point of the direct flow: the rows carry to
+    // the action that starts from an address, so the window neither re-ranks the
+    // market nor spends a scan to arrive at a contract it already had.
+    hot: { kind: "contract", writes: "target", many: true, then: ["mints"] },
+    "tokens-hot": { kind: "contract", writes: "target", many: true, then: ["token-buy"] },
     mints: { kind: "selector", writes: "select", many: true },
     snipe: { kind: "tokenId", writes: "tokenId", many: false },
     selectors: { kind: "selector", then: ["mints"] },
@@ -146,6 +149,50 @@ describe("every feature that reports pickable rows declares what a pick means", 
       expect(action, id).toBeTruthy();
       expect(VM.pickPlan(action), id).toEqual(plan);
     }
+  });
+
+  // ── What the pick bar's primary press does ────────────────────────────────
+  //
+  // The TUI continues with the rows it already probed. A window starts a fresh
+  // process per press, so "continue" has to be spelled as the narrowest command
+  // that acts on the address — not as a re-run of the discovery that produced the
+  // rows. `--hot --target 1,3` re-ranks the market and then takes ranks 1 and 3 of
+  // the NEW ranking: a different contract is possible, and a whole scan is spent
+  // finding out.
+  describe("pickPrimary", () => {
+    it("carries a scanner's pick to the action that starts from an address", () => {
+      const hot = VM.pickPrimary(actionById("hot"));
+      expect(hot).toEqual({ kind: "carry", dest: "mints", alsoFills: true });
+      const tokensHot = VM.pickPrimary(actionById("tokens-hot"));
+      expect(tokensHot).toEqual({ kind: "carry", dest: "token-buy", alsoFills: true });
+    });
+
+    it("acts in place where the action's own field is the next step", () => {
+      // `--mints <ca> --select 1,3` mints the pick; `--snipe --token-id 42` snipes
+      // the pick. Neither re-derives its rows, so neither needs carrying.
+      expect(VM.pickPrimary(actionById("mints"))).toEqual({ kind: "fill", dest: null, alsoFills: true });
+      expect(VM.pickPrimary(actionById("snipe"))).toEqual({ kind: "fill", dest: null, alsoFills: true });
+    });
+
+    it("carries a scanner that has no field of its own", () => {
+      expect(VM.pickPrimary(actionById("scan"))).toEqual({ kind: "carry", dest: "classify", alsoFills: false });
+      expect(VM.pickPrimary(actionById("volume-sweep"))).toEqual({ kind: "carry", dest: "token-buy", alsoFills: false });
+    });
+
+    it("says nothing about an action with no menu", () => {
+      expect(VM.pickPrimary(actionById("doctor"))).toBeNull();
+    });
+
+    it("every scanner's direct destination can actually receive its rows", () => {
+      for (const id of ["hot", "tokens-hot"]) {
+        const primary = VM.pickPrimary(actionById(id));
+        const dest = actionById(primary.dest);
+        const takes = VM.pickTarget(dest);
+        expect(takes, `${id} → ${primary.dest}`).toBeTruthy();
+        expect(takes.kind, `${id} → ${primary.dest}`).toBe("contract");
+        expect(dest.fields.some((f: any) => f.key === takes.field)).toBe(true);
+      }
+    });
   });
 
   it("only writes a field the action's own form builds an argv from", () => {

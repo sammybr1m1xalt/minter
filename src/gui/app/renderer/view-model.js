@@ -965,6 +965,39 @@
     return action.pick;
   }
 
+  /**
+   * What the pick bar's primary action should be: act in place, or carry.
+   *
+   * A terminal continues with the rows it just probed — picking rank 3 mints the
+   * contract that was rank 3, with the data already in hand. A window cannot: each
+   * press is a fresh process. So the question is which fresh process, and there are
+   * two bad answers and one good one:
+   *
+   *   fill   write the ticks into this action's own field and re-run it
+   *          ⇒ `--hot --target 1,3`, which re-ranks the market and then takes ranks
+   *            1 and 3 of the NEW ranking. A whole scan spent to arrive at a contract
+   *            that may not be the one ticked.
+   *   carry  start the destination on the ADDRESS  ⇒ `--mints 0x…`, which probes that
+   *          contract and nothing else. This is the window's spelling of what the
+   *          terminal does by continuing.
+   *
+   * `fill` is still right where the action's own field IS the next step: `--mints
+   * --select 1,3` mints the selectors that were picked, and `--snipe --token-id 42`
+   * snipes the token that was picked. Neither re-derives its rows.
+   */
+  function pickPrimary(action) {
+    const plan = pickPlan(action);
+    if (!plan) return null;
+    const dest = (plan.then && plan.then[0]) || null;
+    // A destination plus a field of its own: carry, and keep the field as the
+    // operator's manual alternative.
+    if (dest && plan.writes) return { kind: "carry", dest, alsoFills: true };
+    // A destination and no field of its own: carrying is the only thing it can do.
+    if (dest) return { kind: "carry", dest, alsoFills: false };
+    // No destination: the field is the next step.
+    return { kind: "fill", dest: null, alsoFills: true };
+  }
+
   /** What an action can receive from another feature's menu, if anything. */
   function pickTarget(action) {
     return (action && action.accepts) || null;
@@ -1013,6 +1046,7 @@
     parseSelectorRows,
     parseTokenRows,
     pickPlan,
+    pickPrimary,
     pickTarget,
     reportRows,
     parseReport,
