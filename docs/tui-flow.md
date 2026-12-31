@@ -313,3 +313,52 @@ they just did (`token-ape.ts:169`), so a token pick re-scans and can be refused 
 same way. It is a bigger change than the NFT side — the dossier's pool and swap data
 come out of the scan's candidate, not out of the address — so it is recorded here
 rather than guessed at.
+
+## 10. What the window around a pick now says
+
+Three follow-ups, all of them consequences of §9 plus the silence it exposed. Each
+is held by `test/gui-report-context.test.ts`, `test/scan-progress.test.ts` and
+`test/token-direct-target.test.ts`, and each was also driven in a real window.
+
+**A scan says it is paging.** `scanChainRpc` and `scanTokenChain` take an
+`onProgress(done, total)` and call it once per page; `src/scan-progress.ts` decides
+how that looks. A terminal gets one line rewritten in place (`\r`, cleared when the
+table is about to print). A pipe — and the window's line pump splits on `\r` too, so
+a rewritten line would arrive as debris — gets whole lines, at most one every 5s,
+always including the first page. Measured on xlayer: two lines instead of 47
+arriving in one burst, and `progress line while scanning: true` from the window
+probe.
+
+**A silent run says so.** The readout adds `· no output for 45s` after 20s without a
+line, measured from the run's start before the first line lands. Stop works
+(SIGTERM → exit 143 in 1s), so the note points at something real.
+
+**The table says how old it is.** `state.reported.at` was written on every report and
+read nowhere; the rail now prints `· scanned 4m ago` and refreshes it on its own, so
+the label cannot sit there frozen at a value that was true once. This is the guard
+the pick needs now that it no longer re-validates: `20 reported — tick one or more ·
+scanned 24s ago`.
+
+**The run before this one stays readable.** Starting a run folds the previous one
+above the new output (`previous run · 49 lines · minter --hot --window 15m --chain
+xlayer --top 20`), collapsed, rendered from `state.prev` rather than spliced into
+`state.lines` — so the Table tab and Copy still describe exactly one run. Clear
+drops both. The one seam this exposed: the run-start path cleared `#out` by hand
+instead of going through `rerenderConsole()`, which is the only place the fold is
+painted; the fold therefore never appeared until the clear went through the renderer.
+
+**The token rails take the shortcut too.** `--tokens-hot` and `--tokens-ape` resolved
+`--target 0x…` against the scan they had just run (`token-ape.ts:169`), so a token
+pick re-ran the window and could be refused the same way an NFT pick was.
+`scanHotTokens` now answers a named address directly, using `findTokenPools` — the
+discovery `--lp-inspect <ca>` uses. Not `discoverPools`: it found nothing for a base
+token that `findTokenPools` answers with one v2 pair. What a scan knows and a named
+pick does not — distinct buyers, maker counts — reads `unknown`, which is the truth
+for a token nobody scanned. Live: 6.7s to a picked token, one pool found, price
+read, no scan.
+
+**And the fungible-token refusal names its door.** A contract declaring ERC20 and no
+NFT standard is still refused by the mint path (a wrong target, not a failed mint),
+but the refusal now says where tokens are handled — `--tokens-hot` → `--token-buy`
+(or `--token-buy <contract> --chain <key>` for one) — and names the DN404/ERC-404
+case, which is exactly this: the mint lives on the fungible side.

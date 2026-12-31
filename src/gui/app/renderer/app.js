@@ -27,6 +27,17 @@
     view: "console",
     wallet: { held: false, wallet: null },
     running: false,
+    /** When the last output line arrived: a silent child has to be able to say so. */
+    lastLineAt: 0,
+    /**
+     * The run that was on screen when this one started.
+     *
+     * The table an operator picked from used to vanish the instant the pick ran, so
+     * the row being acted on was gone from the window at exactly the moment it
+     * mattered. Kept here as a fold above the new output, out of `state.lines`, so
+     * the Table tab and Copy still describe the current run only.
+     */
+    prev: null,
     lastExit: null,
     lastExitWord: null,
     startedAt: 0,
@@ -463,7 +474,13 @@
               ? `${rows.length} reported — tick one or more, they run in order`
               : `${rows.length} reported — tick one or more, then choose where to use them`
       )
-    );
+    )
+    // How long ago this table was taken, because a pick no longer re-validates the
+    // row against a fresh scan (see docs/tui-flow.md §9) — the age is the thing that
+    // tells an operator whether the row is still worth trusting.
+    if (rows.length && state.reported.at) {
+      head.appendChild(el("span", "rp-age", ` · scanned ${VM.fmtDuration(Date.now() - state.reported.at)} ago`));
+    }
     // Five rows that all read "unknown · cap ? · no wallet" should say it once, not
     // five times: the repetition is what pushed the names out of the row.
     const sameCost = new Set(rows.map((r) => r.cost || "")).size === 1;
@@ -918,6 +935,9 @@
     }
   }
 
+  /** Silence worth remarking on. A scan legitimately prints nothing while it pages. */
+  const QUIET_AFTER_MS = 20_000;
+
   function paintStrip() {
     const action = state.selected;
     const plan = state.plan;
@@ -936,8 +956,13 @@
 
     $("st-clock").textContent = clockText(plan);
     $("st-clock").className = "v" + (clockDue(plan) ? " hazard" : "");
+    // A run that has printed nothing for a while is the one thing the window could
+    // not say before: a 15m scan on a slow RPC is 20-100s of silence and looked
+    // exactly like a hang. Stop works (SIGTERM, exit 143), so say so and point at it.
+    const quietMs = state.running ? Date.now() - (state.lastLineAt || state.startedAt) : 0;
     $("st-run").textContent = state.running
-      ? `running ${VM.fmtDuration(Date.now() - state.startedAt)}`
+      ? `running ${VM.fmtDuration(Date.now() - state.startedAt)}` +
+        (quietMs >= QUIET_AFTER_MS ? ` · no output for ${VM.fmtDuration(quietMs)}` : "")
       : state.lastExitWord || "idle";
     $("st-run").className =
       "v" + (state.running ? " busy" : state.lastExit === 0 ? " ok" : state.lastExit ? " hazard" : "");
@@ -1087,14 +1112,19 @@
     else toast("The clipboard refused that.", "warn");
   }
 
-  function appendLine(stream, line) {
-    if (state.filter && !VM.stripAnsi(line).toLowerCase().includes(state.filter.toLowerCase())) return;
+  /** One output line as a node, unfiltered: the console and the previous-run fold share it. */
+  function lineNode(stream, line) {
     const node = el("span", "ln");
     for (const seg of VM.ansiSegments(line)) {
       appendCopyWithTokens(node, seg.text, seg.cls);
     }
     if (stream === "err" && !node.querySelector("[class*='fg-']")) node.className = "ln err";
-    $("out").appendChild(node);
+    return node;
+  }
+
+  function appendLine(stream, line) {
+    if (state.filter && !VM.stripAnsi(line).toLowerCase().includes(state.filter.toLowerCase())) return;
+    $("out").appendChild(lineNode(stream, line));
     $("out-empty").hidden = true;
     if (state.follow) $("out").scrollTop = $("out").scrollHeight;
   }
@@ -1124,8 +1154,29 @@
       shown == null ? `${total} line${total === 1 ? "" : "s"}` : `${shown} of ${total} lines`;
   }
 
+  /**
+   * The run before this one, folded. Collapsed by default: it is context, not the
+   * thing being watched. Its lines are kept out of `state.lines` so the Table tab
+   * and Copy describe one run rather than two spliced together.
+   */
+  function paintPrevRun() {
+    const prev = state.prev;
+    if (!prev || !prev.lines.length) return;
+    const fold = el("details", "prev-run");
+    const cmd = prev.argv && prev.argv.length ? ` · minter ${prev.argv.join(" ")}` : "";
+    fold.appendChild(
+      el("summary", "prev-sum", `previous run · ${prev.lines.length} line${prev.lines.length === 1 ? "" : "s"}${cmd}`)
+    );
+    const body = el("div", "prev-body");
+    for (const entry of prev.lines) body.appendChild(lineNode(entry.stream, entry.line));
+    fold.appendChild(body);
+    $("out").appendChild(fold);
+    $("out-empty").hidden = true;
+  }
+
   function rerenderConsole() {
     $("out").textContent = "";
+    paintPrevRun();
     for (const entry of state.lines) appendLine(entry.stream, entry.line);
     $("out-empty").hidden = state.lines.length > 0;
     paintLineCount();
@@ -1542,6 +1593,20 @@
     if (first && first.focus) first.focus();
   }
 
+  /**
+   * The age of a report advances whether or not anything else repaints, so the label
+   * is refreshed on its own rather than frozen at the moment the table was drawn.
+   */
+  function startAgeTick() {
+    setInterval(() => {
+      // Found by class: this span is created when a report arrives, so it has no id
+      // for the markup to declare (and gui-app-assets holds every $("id") to that).
+      const node = document.querySelector(".rp-age");
+      if (!node || !state.reported.at) return;
+      node.textContent = ` · scanned ${VM.fmtDuration(Date.now() - state.reported.at)} ago`;
+    }, 15_000).unref?.();
+  }
+
   function startTimer() {
     stopTimer();
     state.startedAt = Date.now();
@@ -1669,6 +1734,11 @@
       return;
     }
 
+    // Snapshot before the await: by the time the run is accepted, lastArgv and the
+    // exit word already describe the new job.
+    const previous = state.lines.length
+      ? { lines: state.lines.slice(), argv: (state.lastArgv || []).slice(), exitWord: state.lastExitWord }
+      : null;
     const res = await api.run(action.id, VM.collect(action, state.values));
     if (!res.ok) {
       toast(res.error, "bad");
@@ -1677,12 +1747,15 @@
     state.jobId = res.jobId;
     state.lastArgv = res.argv || [];
     state.awaitingTarget = null;
+    state.prev = previous;
     state.lines = [];
     state.running = true;
+    state.lastLineAt = Date.now();
     state.lastExit = null;
     state.lastExitWord = null;
-    $("out").textContent = "";
-    $("out-empty").hidden = true;
+    // Through the renderer, not around it: this is the one moment the previous run
+    // has to be painted, and clearing `#out` by hand here skipped it.
+    rerenderConsole();
     $("run").disabled = true;
     paintRunLabel();
     paintRunNote();
@@ -1692,6 +1765,7 @@
     $("job-time").textContent = "0.0s";
     setJobState(null);
     startTimer();
+    startAgeTick();
     $("run-progress").hidden = false;
     setView("console");
     appendLine("out", `$ ${VM.formatArgv(res.argv)}`);
@@ -2025,6 +2099,7 @@
     });
     $("clear").addEventListener("click", () => {
       state.lines = [];
+      state.prev = null;
       rerenderConsole();
       $("stat-lines").textContent = "0 lines";
     });
@@ -2084,6 +2159,7 @@
     });
 
     api.onLine(({ stream, line }) => {
+      state.lastLineAt = Date.now();
       state.lines.push({ stream, line });
       appendLine(stream, line);
       if (state.lines.length > MAX_LINES) {

@@ -565,8 +565,16 @@ export async function screenMintContract(
       findings.push({
         level: "refuse",
         code: erc20 ? "erc20-not-nft" : "not-an-nft-standard",
+        // A refusal that only says no leaves the operator holding a contract they
+        // were just told is a token, with no word about where tokens *are* handled.
+        // The 404s (DN404 / ERC-404) land here: their fungible side carries the mint,
+        // so the NFT-shaped door refuses and the token door is the one that works.
         detail: erc20
-          ? "The contract declares ERC20 and no NFT standard — a fungible token, not an NFT. Minting here would buy tokens, not an NFT."
+          ? "The contract declares ERC20 and no NFT standard — a fungible token, not an NFT. " +
+            "Minting here would buy tokens, not an NFT. Tokens are handled by their own door: " +
+            "--tokens-hot ranks them and hands a pick to --token-buy (--tokens-ape is the same " +
+            "flow by another name), or --token-buy <contract> --chain <key> reads one directly. " +
+            "A DN404/ERC-404 is exactly this case: it declares ERC20, and the mint lives on the token side."
           : "The contract implements ERC165 but claims neither ERC721 nor ERC1155 — by its own declaration it is not an NFT, so minting here would buy a different kind of token.",
       });
     }

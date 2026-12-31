@@ -19,7 +19,7 @@
 import chalk from "chalk";
 import { AbiCoder, id, Interface } from "ethers";
 import { CHAINS, resolveChain, type ChainProfile } from "./chains";
-import { deriveBlockRange, resolveHotChains } from "./hot-cli";
+import { deriveBlockRange, directTargetAddresses, resolveHotChains } from "./hot-cli";
 import { MULTICALL3 } from "./hot-multicall";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import {
@@ -29,9 +29,11 @@ import { getValidApiKey } from "./opensea-key";
 import { scanSwapVolume } from "./lp-swap-volume";
 import { planLogPages, planLogSlices, fallbackUrlsFor, fetchLogsWithRetry } from "./log-caps";
 import { dexesForChain } from "./lp-dexes";
+import { findTokenPools } from "./lp-find";
 import { swallow } from "./swallow";
 import { noStatedChain, statedChain } from "./chain-choice";
 import { WINDOW_LIST, WINDOW_SECONDS } from "./windows";
+import { scanProgress } from "./scan-progress";
 
 const OPENSEA_BASE = "https://api.opensea.io";
 
@@ -393,7 +395,9 @@ async function scanFactoryOnly(
 
 /** Scan one chain's RPCs for ERC-20 mints and newly created liquidity pools. */
 export async function scanTokenChain(
-  urls: string[], windowSec: number, chainKey: string
+  urls: string[], windowSec: number, chainKey: string,
+  /** Called once per page: a token scan prints nothing until it ends otherwise. */
+  onProgress?: (done: number, total: number) => void
 ): Promise<TokenScanResult> {
   const { from, to, rate, timestampsKnown } = await deriveBlockRange(urls, windowSec);
   if (!timestampsKnown) {
@@ -452,7 +456,11 @@ export async function scanTokenChain(
     { sig: POOL_CREATED, topics: [POOL_CREATED, null, null, null] },
   ];
   const errors: string[] = [];
+  // Every slice is read for each of the shapes, so the work is slices × shapes.
+  let paged = 0;
+  const pagesTotal = slices.length * shapes.length;
   for (const slice of slices) {
+    onProgress?.(++paged, pagesTotal);
     const span = slice.to - slice.from + 1;
     const tryUrls = [slice.url, ...fallbackUrlsFor(plan, span).filter((u) => u !== slice.url)];
     for (const shape of shapes) {
@@ -779,6 +787,8 @@ export interface HotTokenScan {
  */
 export async function scanHotTokens(opts: {
   windows: string[]; chains: string[]; top: number; rpc: string[]; noEnrich: boolean;
+  /** `--target`: a named address is answered without a scan (see below). */
+  target?: string | null;
 }): Promise<HotTokenScan> {
   // Read the logs of a chain that was named, never of a chain we picked for you.
   const chainKeys = opts.chains.length ? opts.chains : [statedChain(null).key].filter(Boolean) as string[];
@@ -790,6 +800,67 @@ export async function scanHotTokens(opts: {
     console.log(chalk.gray("  No usable OpenSea key — reporting on-chain fields only (--no-enrich to skip the check)."));
   }
   const picks: HotTokenPick[] = [];
+
+  // ── A named token is not a ranking ───────────────────────────────────────
+  // The same defect `--hot` had (docs/tui-flow.md §9): `--target 0x…` fell through
+  // the scan and then looked the address up in the table it had just built, so
+  // ticking a token in the window re-ran the window and a token that had drifted out
+  // of it was refused. A token is cheaper to answer without a scan than a contract:
+  // its pools can be discovered directly (the same discovery `--lp-inspect` and
+  // `--lp-fund` use), and the dossier takes its pool set from there.
+  //
+  // What a scan knows and this does not: distinct buyers and on-chain volume only a
+  // Transfer scan can count. Those read `unknown`, which is the truth for a token
+  // nobody scanned — not a zero.
+  const named = directTargetAddresses(opts.target ?? null);
+  if (named) {
+    const window = opts.windows[0] ?? "15m";
+    const windowSec = WINDOW_SECONDS[window] ?? WINDOW_SECONDS["15m"];
+    const which = named.length === 1 ? "the named token" : `${named.length} named tokens`;
+    for (const chain of resolved) {
+      const urls = resolveRpcsForChain(chain.key, opts.rpc).urls;
+      if (!urls.length) {
+        console.log(chalk.yellow(`\n${chain.key}: UNKNOWN — no RPC configured.`));
+        continue;
+      }
+      console.log(chalk.gray(`\n  ${chain.key} — probing ${which} directly (no scan: --target named it)`));
+      for (const address of named) {
+        // `findTokenPools` is the discovery a token address deserves: the same one
+        // `--lp-inspect <ca>` uses, which asks every verified factory's
+        // getPair/getPool *and* reads its creation logs. `discoverPools` (the LPs' own
+        // path) found nothing for a base token that `findTokenPools` answers with one
+        // v2 pair, so this is not a cosmetic choice.
+        const found = await findTokenPools(address, chain, urls);
+        const pools = new Set(found.pools.map((pool) => pool.address.toLowerCase()));
+        const candidate: TokenCandidate = {
+          address,
+          buyers: new Set<string>(),
+          transfers: 0,
+          pools,
+          firstBlock: 0,
+        };
+        const enrichment = await enrichHotToken(candidate, chain, urls, windowSec, apiKey);
+        // Name and symbol come from the contract, not from OpenSea: the screen reads
+        // them even when no key is configured, and a token with neither says so.
+        const { screen, market } = enrichment;
+        console.log(
+          `  ${address}  ${screen.symbol ?? "unknown"} ${screen.name ?? ""}` +
+            ` · ${pools.size} pool${pools.size === 1 ? "" : "s"} found` +
+            (market?.usdPrice != null ? ` · price $${market.usdPrice}` : " · price unknown")
+        );
+        if (!pools.size) {
+          // "No pool" is a claim this run cannot make: say what the factories answered
+          // and let the dossier's unknowns stand.
+          console.log(
+            chalk.gray(`     no pool from the verified factories — ${found.detail}`)
+          );
+        }
+        picks.push({ chain, urls, candidate, enrichment, windowKey: window });
+      }
+    }
+    return { picks, resolved, apiKey, badChain: null };
+  }
+
   for (const window of opts.windows) {
     for (const chain of resolved) {
       const urls = resolveRpcsForChain(chain.key, opts.rpc).urls;
@@ -799,7 +870,12 @@ export async function scanHotTokens(opts: {
       }
       let result: TokenScanResult;
       try {
-        result = await scanTokenChain(urls, WINDOW_SECONDS[window], chain.key);
+        const progress = scanProgress(`${chain.key} / ${window} (tokens)`);
+        try {
+          result = await scanTokenChain(urls, WINDOW_SECONDS[window], chain.key, progress.tick);
+        } finally {
+          progress.done();
+        }
       } catch (e: any) {
         console.log(chalk.yellow(`\n${chain.key} / ${window}: UNKNOWN — ${e?.message ?? e}`));
         continue;

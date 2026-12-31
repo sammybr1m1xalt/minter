@@ -42,6 +42,7 @@ import { noStatedChain, statedChain } from "./chain-choice";
 import { swallow } from "./swallow";
 import { rpcProvider } from "./rpc-provider";
 import { WINDOW_LIST, WINDOW_SECONDS } from "./windows";
+import { scanProgress } from "./scan-progress";
 
 const ZERO_TOPIC = "0x" + "0".repeat(64);
 const ERC721_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -501,7 +502,9 @@ export interface ScanResult {
 export async function scanChainRpc(
   urls: string[],
   windowSec: number,
-  chainKey: string
+  chainKey: string,
+  /** Called once per page: the scan prints nothing until it ends otherwise. */
+  onProgress?: (done: number, total: number) => void
 ): Promise<ScanResult> {
   const { from, to, rate, timestampsKnown } = await deriveBlockRange(urls, windowSec);
   if (!timestampsKnown) {
@@ -549,7 +552,13 @@ export async function scanChainRpc(
   const raw: RawMintLog[] = [];
   const errors: string[] = [];
   const shape0 = LOG_SHAPES.find((s) => s.sig === ERC721_TRANSFER)!;
+  // Two passes over the same pages (ERC-721's `from` position, then the ERC-1155
+  // shapes), so the count is honest about the work rather than pretending the second
+  // pass is free.
+  let paged = 0;
+  const pagesTotal = slices.length * LOG_SHAPES.length;
   for (const slice of slices) {
+    onProgress?.(++paged, pagesTotal);
     const topics = mintTopics(shape0);
     const { logs: got, error: lastErr } = await fetchLogsWithRetry(
       urlsForSlice(slice), slice.from, slice.to, topics, callLogs, 400, checkLogs
@@ -572,6 +581,7 @@ export async function scanChainRpc(
   for (const shape of LOG_SHAPES.slice(1)) {
     const topics = mintTopics(shape);
     for (const slice of slices) {
+      onProgress?.(++paged, pagesTotal);
       const { logs: all } = await fetchLogsWithRetry(
         urlsForSlice(slice), slice.from, slice.to, topics, callLogs, 400, checkLogs
       );
@@ -1505,7 +1515,14 @@ export async function runHotCli(args: string[]): Promise<number> {
       }
       let result: ScanResult | null = null;
       try {
-        result = await scanChainRpc(urls, WINDOW_SECONDS[window], chain.key);
+        const progress = scanProgress(`${chain.key} / ${window}`);
+        try {
+          result = await scanChainRpc(urls, WINDOW_SECONDS[window], chain.key, progress.tick);
+        } finally {
+          // Always cleared, including on a throw: a half-drawn bar above a table is
+          // worse than no bar.
+          progress.done();
+        }
         if (!result.ok && (chain.chainId === 1 || chain.chainId === 56) && etherscanKey()) {
           try {
             const fallback = await scanEtherscan(chain.chainId, WINDOW_SECONDS[window]);
