@@ -145,3 +145,55 @@ describe("the fields a spending run needs are present", () => {
     }
   });
 });
+
+// ── A switch is not a value ──────────────────────────────────────────────────
+// `--hot --new` was a checkbox in the window, but hot-cli.ts reads `--new <hours>`.
+// The form sent a bare flag, the CLI answered "--new requires a value" and the run
+// was over before it scanned — a message no control on the sheet could resolve,
+// because the sheet had no place to put the number. Flag parity alone cannot catch
+// that: the flag was present, and its shape was wrong.
+function branchNeedsValue(modulePath: string, flag: string): boolean | null {
+  const text = fs.readFileSync(path.join(ROOT, modulePath), "utf8");
+  const at = text.search(new RegExp(String.raw`a\s*===\s*"${flag}"`));
+  // null, not false: "this parser is written another way" is not "this flag is a
+  // switch", and a guard that confuses the two guards nothing.
+  if (at < 0) return null;
+  // The branch runs to the next `else if (a === …)`, which is where the parser moves
+  // on. Reading a value there is the CLI saying this flag is not a switch.
+  const rest = text.slice(at + 1);
+  const end = rest.search(/else\s+if\s*\(a\s*===/);
+  const body = end < 0 ? rest.slice(0, 600) : rest.slice(0, end);
+  return /value\(|Number\(value|parseInt\(/.test(body);
+}
+
+// Coverage is deliberately narrow: this reads a flag's `a === "--flag"` branch, which
+// is how hot-cli.ts and most of these parsers are written. A module that parses its
+// arguments another way is skipped rather than guessed at — so the guard below pins
+// the case that broke (`hot --new`) and the suite says nothing it cannot read.
+describe("no checkbox is wired to a flag that wants a value", () => {
+  for (const action of ACTIONS) {
+    const modulePath = MODULE[action.id];
+    if (!modulePath) continue;
+    const switches = action.fields.filter((f) => f.type === "bool" && f.flag);
+    if (!switches.length) continue;
+    it(`${action.id}: ${path.basename(modulePath)}`, () => {
+      const wrong = switches
+        .filter((f) => branchNeedsValue(modulePath, f.flag as string))
+        .map((f) => `${f.flag} (${f.key})`);
+      expect(wrong, `${action.id} offers a switch for a flag that takes a value`).toEqual([]);
+    });
+  }
+
+  it("actually reached the module where the bug was", () => {
+    // Without this, a refactor of hot-cli's parser would take the guard with it
+    // silently: no branches found means no failures found.
+    expect(branchNeedsValue("src/hot-cli.ts", "--new")).toBe(true);
+  });
+
+  it("reads the shape of a known pair both ways", () => {
+    // The two halves that prove the check can fail: `--new` wants hours, `--yes`
+    // does not. Written against the real parsers, not a fixture.
+    expect(branchNeedsValue("src/hot-cli.ts", "--new")).toBe(true);
+    expect(branchNeedsValue("src/hot-cli.ts", "--yes")).toBe(false);
+  });
+});

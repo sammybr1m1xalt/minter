@@ -55,6 +55,21 @@ function requiredValues(action: ReturnType<typeof get>): Record<string, unknown>
   return values;
 }
 
+  it("takes --new as the hours it is, not as a switch", () => {
+    // hot-cli.ts: `--new <hours>`, refused when the value is missing or not positive.
+    // A checkbox here sent a bare flag and the run died on its first argument.
+    const hot: any = ACTIONS.find((a) => a.id === "hot");
+    const field = hot.fields.find((f: any) => f.flag === "--new");
+    expect(field.type).toBe("number");
+    expect(field.key).toBe("newHours");
+    expect(field.section).toBe("Timing");
+    expect(field.help).toMatch(/ETHERSCAN_API_KEY/);
+    // And it reaches argv as a value, with the number the operator typed.
+    const { argv } = buildArgv(hot, { window: "5m", chain: "ethereum", newHours: 1 });
+    expect(argv[0]).toBe("--hot");
+    expect(argv[argv.indexOf("--new") + 1]).toBe("1");
+  });
+
   it("offers every chain in the table, X Layer included, with its id in the label", () => {
     // The menu is derived from CHAINS, so this fails if a chain is added to the
     // table without reaching the window — the reported defect the first time.

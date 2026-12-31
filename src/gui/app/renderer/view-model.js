@@ -82,7 +82,7 @@
   const TIMING_KEYS = [
     // When a run may act, and how long it waits before giving up.
     "at", "atGrace", "whenOpen", "openTimeout", "watchPhase", "watchTimeout", "window", "blocks",
-    "fromBlock", "toBlock", "last", "newOnly",
+    "fromBlock", "toBlock", "last", "newHours",
   ];
   const ADVANCED_KEYS = [
     // The rare overrides: things almost nobody sets, folded under "More options".

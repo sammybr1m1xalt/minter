@@ -47,6 +47,7 @@ const URL = process.argv[2];
     }
     if (process.env.SHOT_CHAINS_MORE) await page.fill("#f-chains", process.env.SHOT_CHAINS_MORE);
     if (process.env.SHOT_WALLETS) await page.fill("#f-wallets", process.env.SHOT_WALLETS);
+    if (process.env.SHOT_NEW) await page.fill("#f-newHours", process.env.SHOT_NEW);
     await press();
     if (process.env.SHOT_RANKS) {
       for (const r of process.env.SHOT_RANKS.split(",")) {
