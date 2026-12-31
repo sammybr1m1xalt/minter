@@ -57,20 +57,14 @@ function main() {
     overwrite: true,
     prune: true, // drop electron, typescript, vitest — devDependencies stay out
     asar: false, // the app spawns its own CLI from disk; asar would block that
-    // Everything the app does not need at runtime: tests, docs, screenshots,
-    // the packaged output itself, and generated wallets/state.
+    // Everything the app does not need at runtime — and, more importantly,
+    // everything that is the *operator's* and not the product's. The env file,
+    // the wallet file, the session cookies, the key pool and the run logs are
+    // all local state; a bundle that carries them hands someone else's keys to
+    // whoever downloads it. The list and its reasons live in
+    // scripts/lib/package-ignore.cjs so test/package-ignore.test.ts can hold it.
     ignore: [
-      /^\/release($|\/)/,
-      /^\/\.git($|\/)/,
-      /^\/test($|\/)/,
-      /^\/docs($|\/)/,
-      /^\/\.github($|\/)/,
-      /^\/wallets\.json$/,
-      /^\/logs($|\/)/,
-      /^\/nft-images($|\/)/,
-      /^\/minter-state\.json$/,
-      /^\/src($|\/)/, // dist/ is what runs; the TypeScript sources are not
-      /^\/tsconfig.*\.json$/,
+      ...require("./lib/package-ignore.cjs").IGNORE,
     ],
   }).then((paths) => {
     const dir = paths[0];
