@@ -119,7 +119,31 @@ describe("the run takes the direct branch before any scan", () => {
   });
 
   it("says so, so a run can be told apart from a ranking", () => {
-    expect(src).toContain("no scan: --target named");
+    expect(src).toContain("probed, not scanned or tabulated");
+  });
+
+  it("hands the pick to the core's probe instead of building a table row", () => {
+    // `targetOne` is what the core runs on a target after a report: a fresh SeaDrop
+    // cap, `probeHotLimit` for the wallet that will send, the pre-mint screen, then a
+    // simulation (hot-cli.ts:1142-1171). A named pick needs nothing in front of it.
+    // It used to call `enrich()` first — a report-style row (name, minters, limit for
+    // a probe wallet) that the probe then re-read anyway, 11s of it on xlayer.
+    const direct = src.slice(
+      src.indexOf("const namedAddresses = directTargetAddresses"),
+      src.indexOf("for (const window of opts.windows)")
+    );
+    expect(direct).not.toMatch(/await enrich\(/);
+    expect(direct).toContain("const kept = opts.newHours !== null");
+  });
+
+  it("and the row it does build carries only what targetOne reads", () => {
+    const direct = src.slice(
+      src.indexOf("const namedAddresses = directTargetAddresses"),
+      src.indexOf("for (const window of opts.windows)")
+    );
+    expect(direct).toMatch(/limit: UNKNOWN_HOT_LIMIT/);
+    expect(direct).toMatch(/seadropCap: null/);
+    expect(direct).toContain("candidate: namedCandidate(address)");
   });
 
   it("does not print a rank for a contract that was never ranked", () => {

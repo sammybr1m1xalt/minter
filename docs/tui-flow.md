@@ -410,3 +410,39 @@ the real thing, and every refusal that applies to a terminal applies to it. Call
 SIGTERM stop (proven: exit 143 in 1s), and putting a long job in the window's own
 process. "Imitate the TUI" here means *send the command the TUI would send*, not
 *stop being a child process*.
+
+## 12. A picked contract is probed — the core's probe, not a table row
+
+§9 stopped a pick from re-running the scan. It still built a table row first:
+`enrich()` — name, type, minters, and an allowance probed for a *scan-time* wallet —
+and only then did what the core does with a target after a report.
+
+What the core does (and what §9 should have gone straight to) is `targetOne`
+(`hot-cli.ts:1123`), for each picked rank, in this order:
+
+1. `fetchPublicDrop` — a **fresh** SeaDrop cap, because the table's was read before
+   the wallet was unlocked (`:1142`);
+2. `probeHotLimit(row.address, provider, wallet.address, …)` — the allowance for the
+   wallet that will actually send (`:1150`);
+3. `buildGenericMintTx` — the full pre-mint screen and a simulation (`:1162`), with
+   the comment that says why it runs again: *"Scanner output is not a safety signal;
+   a hot contract is exactly where rugs live."*
+
+Everything that step needs from the row is `row.address`. The rest was re-read by the
+probe a moment later. Measured on the same pick on xlayer:
+
+| | §9 (row, then probe) | now (probe only) |
+|---|---|---|
+| first line | 945ms | 784ms |
+| contract line / enrichment | 11.7s | — |
+| verdict | ~31s | **9.2s** |
+
+The direct branch now builds a bare row (`limit: UNKNOWN_HOT_LIMIT`,
+`seadropCap: null`) and hands it to the same target loop, so a pick and a rank reach
+the identical probe by the identical code. `--new` still applies, because deploy age
+is a fact about the contract rather than about the scan.
+
+The token rails are unchanged on purpose: there the enrichment *is* the probe — the
+dossier (`enrichHotToken`: screen, swap window, market) is what `runTokenApePicks`
+prints before handing off to `--token-buy --dry-run`. Removing it would remove the
+probe.

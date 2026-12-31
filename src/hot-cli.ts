@@ -1487,23 +1487,33 @@ export async function runHotCli(args: string[]): Promise<number> {
       }
       console.log(
         chalk.gray(
-          `\n${chain.key} — probing ${namedAddresses.length === 1 ? "the named contract" : `${namedAddresses.length} named contracts`} directly (no scan: --target named ${namedAddresses.length === 1 ? "it" : "them"})`
+          `\n${chain.key} — ${namedAddresses.length === 1 ? "the picked contract" : `${namedAddresses.length} picked contracts`}: probed, not scanned or tabulated`
         )
       );
-      let rows = await Promise.all(
-        namedAddresses.map((address) => enrich(namedCandidate(address), chain, urls, probeFrom))
-      );
-      if (opts.newHours !== null) {
-        rows = await filterByDeployAge(rows, chain, urls, opts.newHours);
-      }
-      if (!rows.length) continue;
-      // One line per contract, in the same words as a table row: this is the whole
-      // report for a named target, so it has to be readable rather than terse.
-      for (const r of rows) {
-        const limit = r.limit.exhausted ? chalk.red(r.limit.text) : chalk.gray(r.limit.text);
-        console.log(`  ${r.address}  ${r.name} — ${r.type} · ${r.cost} · ${limit}`);
-      }
-      allRows.push({ chain, rows, rpc: urls });
+      // The probe for a picked contract is the one the core already runs on a target
+      // after a report — `targetOne`: a fresh SeaDrop cap, `probeHotLimit` against the
+      // wallet that will send, the full pre-mint screen, then a simulation. Building a
+      // table row first (`enrich`) answered a question nobody asked — the row's name,
+      // minters and limit-for-a-probe-wallet — and cost 11s on xlayer to do it, while
+      // `targetOne` re-read the same allowance again a moment later.
+      //
+      // So a named pick gets a bare row: everything `targetOne` reads is the address.
+      const rows: Enriched[] = namedAddresses.map((address) => ({
+        address,
+        name: "",
+        type: "unknown",
+        minters: 0,
+        mints: 0,
+        cost: "unknown",
+        limit: UNKNOWN_HOT_LIMIT,
+        seadropCap: null,
+        flags: [],
+        tokenLike: false,
+        candidate: namedCandidate(address),
+      }));
+      const kept = opts.newHours !== null ? await filterByDeployAge(rows, chain, urls, opts.newHours) : rows;
+      if (!kept.length) continue;
+      allRows.push({ chain, rows: kept, rpc: urls });
     }
   } else for (const window of opts.windows) {
     for (const chain of resolved) {
