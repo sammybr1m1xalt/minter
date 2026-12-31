@@ -1,2 +1,0 @@
-90bf14e6d72bfacd87c816dd6e7eae4d27a1e0a3d66461de8efcef26ad5fb588  minter-1.11.0-linux-x64.AppImage
-3eec0433a96cddf00a075640aaccccfda5a865cb3365bf5011aae8a03a6b814d  minter-1.11.0-linux-x64.tar.gz
