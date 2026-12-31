@@ -365,7 +365,11 @@ export function planUpdateSteps(opts: {
     steps.push({
       id: "install",
       why: "package.json or the lockfile changed",
-      command: [opts.npm, "install", "--include=dev", "--no-audit", "--no-fund"],
+      // --no-save: npm rewrites package-lock.json's root version to match
+      // package.json on a plain install, leaving a dirty tracked file right after
+      // a pull (and inviting an automatic commit nobody asked for). Installing
+      // from the lockfile without saving keeps the checkout clean.
+      command: [opts.npm, "install", "--include=dev", "--no-audit", "--no-fund", "--no-save"],
       label: "installing dependencies",
     });
   }

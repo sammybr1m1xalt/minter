@@ -334,7 +334,9 @@ export function planEnsure(
       why: !snap.nodeModules
         ? "the dependencies are not installed"
         : "Electron (the window's engine) is not installed",
-      command: [snap.npm, "install", "--include=dev", "--no-audit", "--no-fund"],
+      // --no-save: installing from the lockfile must not rewrite its root
+      // version and leave a dirty tracked file behind.
+      command: [snap.npm, "install", "--include=dev", "--no-audit", "--no-fund", "--no-save"],
       label: "installing dependencies",
     });
   }

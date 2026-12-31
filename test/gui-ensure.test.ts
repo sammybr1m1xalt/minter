@@ -61,7 +61,7 @@ describe("planEnsure", () => {
     const fresh = planEnsure(snap({ nodeModules: false, cliBuilt: false, mainBuilt: false }), { disabled: false });
     expect(ids(fresh)).toEqual(["install", "build", "build:app"]);
     // A dependency install must come first: build:app needs tsc and Electron.
-    expect(fresh.steps[0].command).toEqual(["/usr/bin/npm", "install", "--include=dev", "--no-audit", "--no-fund"]);
+    expect(fresh.steps[0].command).toEqual(["/usr/bin/npm", "install", "--include=dev", "--no-audit", "--no-fund", "--no-save"]);
 
     const noElectron = planEnsure(snap({ electronInstalled: false }), { disabled: false });
     expect(ids(noElectron)).toEqual(["install"]);
@@ -139,7 +139,7 @@ describe("runEnsure", () => {
       },
     });
     expect(result.ok).toBe(true);
-    expect(calls.map((c) => c.command.slice(-1)[0])).toEqual(["--no-fund", "build", "build:app"]);
+    expect(calls.map((c) => c.command.slice(-1)[0])).toEqual(["--no-save", "build", "build:app"]);
     expect(calls.every((c) => c.cwd === "/repo")).toBe(true);
   });
 

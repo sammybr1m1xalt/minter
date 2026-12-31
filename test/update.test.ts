@@ -195,6 +195,9 @@ describe("planUpdateSteps", () => {
     });
     expect(labels(plan)).toEqual(["install"]);
     expect(plan.steps[0].command).toContain("--include=dev");
+    // A plain install rewrites the lockfile's root version after a pull, leaving
+    // a dirty tracked file and inviting an auto-commit nobody asked for.
+    expect(plan.steps[0].command).toContain("--no-save");
   });
 
   it("rebuilds what is stale on disk, which is the usual case — dist/ is gitignored", () => {

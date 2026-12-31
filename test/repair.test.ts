@@ -51,7 +51,7 @@ describe("diagnose", () => {
     const root = tree((_put, r) => fs.rmSync(path.join(r, "node_modules"), { recursive: true, force: true }));
     const findings = diagnose({ root, npm: "npm", platform: "darwin" });
     expect(levels(findings)).toContain("fail:deps-missing");
-    expect(fixOf(findings, "deps-missing")).toBe("npm install --include=dev --no-audit --no-fund");
+    expect(fixOf(findings, "deps-missing")).toBe("npm install --include=dev --no-audit --no-fund --no-save");
     fs.rmSync(root, { recursive: true, force: true });
   });
 

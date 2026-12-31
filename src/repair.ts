@@ -130,7 +130,7 @@ export function diagnose(opts: DiagnoseOptions): Finding[] {
   const display = opts.display === undefined ? process.env.DISPLAY || process.env.WAYLAND_DISPLAY : opts.display;
   const at = (p: string) => path.join(root, p);
   const findings: Finding[] = [];
-  const install: Fix | undefined = npm ? { why: "the packages on disk do not match package.json", command: [npm, "install", "--include=dev", "--no-audit", "--no-fund"] } : undefined;
+  const install: Fix | undefined = npm ? { why: "the packages on disk do not match package.json", command: [npm, "install", "--include=dev", "--no-audit", "--no-fund", "--no-save"] } : undefined;
 
   // 1. dependencies
   const nodeModules = at("node_modules");
