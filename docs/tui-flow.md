@@ -1,0 +1,255 @@
+# The TUI flow — the wizard, and every tag
+
+*Study of the tree at `0081b10`, 2026-12-31. Three live probes, all reproduced below:
+`--menu` with a pipe, the wizard with a pipe, and the wizard with a key file. Nothing
+here is inferred from naming.*
+
+---
+
+## 1. "TUI" is three drivers over one prompt layer
+
+`src/prompt.ts` (264 lines) is the only prompt vocabulary in the product. What differs
+is **who is on the other end**, and that is decided in two places:
+
+| driver | detected by | questions | a report with pickable rows | typical exit |
+|---|---|---|---|---|
+| **Interactive TTY** | `process.stdin.isTTY` | asked normally; numbered menus; secrets masked by `askHidden` | the menu appears (`askChoices` / `askText`), and the run continues in-process | 0 |
+| **Piped / headless** | stdin not a TTY | *still accepted* — lines are queued, not dropped, and each answer is echoed so a script leaves a transcript | `noTargetLine(count, driven=false)` → **❌ No TTY: pass `--target` … Nothing was sent.** | 2 |
+| **Window-driven** | `MINTER_GUI_DRIVEN=1` (`src/gui-driven.ts`) | a prompt with no terminal is a ceiling, so gates refuse by name | `noTargetLine(count, driven=true)` → **"reported N — pick them in the window"**, a cue, not a failure | 0 |
+
+The prompt primitives and their retry rules:
+
+| primitive | shape | on a bad answer |
+|---|---|---|
+| `ask` | one line, fallback on blank | — |
+| `askHidden` | one line, never echoed (`_writeToOutput` muted only where it would leak) | — |
+| `askChoice` | `1) …` list, `defaultIndex` or `-1` = **nothing preselected** | `✗ Enter a number between 1 and N`, forever |
+| `askChoices` | ordered multi-select: `3,1,2`, `1-3`, blank/`0`/`done` = none | `✗ "<x>" is not a valid choice` |
+| `askNumber` | numeric with min/max | `✗ Enter a number ≥ … and ≤ …` |
+| `askYesNo` | `y/N` or `Y/n` | `✗ Answer y or n.` |
+
+Exit codes, which the reports and the window both key off:
+
+| code | meaning | where |
+|---|---|---|
+| 0 | finished cleanly | everywhere |
+| **1** | a refusal or a throw (`❌ …`) | e.g. no keys available |
+| **2** | no terminal *and* nothing that could carry the decision | `--menu` without a TTY; `❌ No TTY: pass --target` |
+| **3** | wallet file is encrypted and no passphrase is in hand | `WALLET_LOCKED_EXIT`, `src/wallet-gate.ts`; the window offers the passphrase on this code |
+| **130** | stdin closed mid-question (Ctrl+D, EOF on a pipe) → `Input closed — aborting. Nothing was sent.` | `finish(130)` in `prompt.ts` |
+
+---
+
+## 2. Entry points: 29 tags, 26 menu actions, one wizard
+
+`src/index.ts` dispatches in this order — the order matters, because `--wallet`-family
+verbs and `--confirm` are handled *before* `--help`, and the wizard is the **fallthrough**:
+
+```
+debug update menu gui confirm version help logger auth-scan scan selectors
+all-selectors site-plan hot tokens-hot token-buy lp-inspect classify tokens-ape
+volume-sweep lp-supply lp-create mints drop-uri snipe buy reveal-scan doctor
+                             ↳ no tag matched ⇒ interactive wizard (the default)
+```
+
+`--gui` opens the window; if the window cannot open a display it prints
+`falling back to the shell menu (--menu)` and enters `runGuiTui()`. So `--menu` is not
+a side feature — it is the window's own fallback.
+
+The shell menu (`src/gui/tui.ts`, 383 lines) is built from `src/gui/actions.ts`, the
+same registry the window renders from: **26 actions in 7 groups**, first-appearance
+order —
+
+| group | n | actions |
+|---|---|---|
+| Mint | 5 | mints, hot, snipe, scatter, fcfs |
+| Discover | 1 | scan |
+| Health | 3 | doctor, auth-scan, update |
+| Inspect | 6 | classify, selectors, site-plan, reveal-scan, drop-uri, eligibility |
+| Trade | 4 | tokens-hot, token-buy, volume-sweep, confirm |
+| Liquidity | 3 | lp-inspect, lp-create, lp-supply |
+| Wallet | 3 | wallet, logger, wizard |
+
+**Coverage gaps, found by diffing the dispatch list against the registry:**
+
+- **`--tokens-ape` has no action.** It is the one feature that calls `noTargetLine` (so
+  the *window* can pick its rows) and has no menu entry at all — reachable only by
+  typing the flag.
+- **`--buy` has no action of its own.** It exists as a field inside `snipe`
+  (`Buy these ids — this is the --buy 42 form`), which is right for the flow but means
+  the tag itself is not a menu entry.
+- `--debug`, `--version`, `--help`, `--menu`, `--gui` are meta and deliberately absent.
+
+---
+
+## 3. The `--menu` flow
+
+```
+not a TTY?  ── yes ─▶ ❌ "the shell menu needs an interactive terminal: every screen
+                              here is a question." → exit 2      [probe 1, verbatim]
+
+render menu (grouped, numbered, ⚡ marks an action that can send)
+   └─ input:  number │ text (filters by id/label/summary) │ q │ blank (re-print)
+        └─ 10 unreadable answers in a row ⇒ "stopping rather than spinning" → exit 2
+
+form (collectValues)
+   ├─ type "secret"  ⇒ NOT asked here: "you will be asked for this by the run itself"
+   │                    (the child inherits the terminal and does its own masked prompt)
+   ├─ type "bool"    ⇒ askYesNo
+   ├─ type "select"  ⇒ numbered choice
+   └─ text           ⇒ coerceAnswer; malformed ⇒ 5 attempts then abandon,
+                       required + empty ⇒ 3 attempts then abandon
+
+buildArgv(action, values) ⇒ argv + warnings
+   └─ prints the command, every warning, and ⚡ when the action can send
+        └─ "run it?" (default NO)
+             └─ spawn(node, [argv], { stdio: "inherit" })   ← the child sees the real TTY
+                  ├─ closePrompts() before, reopenPrompts() after
+                  └─ exit 0 ⇒ "✓ finished cleanly"; else "exit N. Anything refused
+                              above was refused by the CLI, not by the menu."
+                       └─ "press enter to return to the menu"
+```
+
+Two properties worth naming, because they are the reason this design holds: the menu
+**never re-implements a decision** (`buildArgv` is the same function the tests pin), and
+the child **inherits the terminal**, so the CLI's own prompts — including the masked
+passphrase — work untouched, and streaming is free.
+
+---
+
+## 4. The wizard — the spine, from a live run
+
+Probe 3, verbatim (`printf '1\n1\n' | WALLETS_FILE=… node dist/index.js`), with `.env`
+backed up and restored because step 3 **writes**:
+
+```
+╔══════════════════════════════════════════════════════════╗
+║  NFT MINT SNIPER — Universal (public + signed + allowlist)  ║
+╚══════════════════════════════════════════════════════════╝
+  Probes wallet eligibility across all phases before minting.
+
+Private keys
+  1 wallet(s) from wallets file.
+  ✓ 0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A
+
+Which chain?
+    1) Ethereum — chain id 1        6) Ink Sepolia — chain id 763373
+    2) Base — chain id 8453         7) Longyu — chain id 668800
+    3) Robinhood Chain — 4663       8) BNB Chain — 56
+    4) Arc — 5042                   9) Soneium — 1868
+    5) Ink — 57073                 10) X Layer — 196
+  › choose 1-10 [2]: 1
+  ✓ Ethereum
+  CHAIN=ethereum saved to .env
+
+What are you operating on?
+    1) NFT mint — drops, allowlists, SeaDrop / custom mint sites
+    2) Fungible token (ERC-20 / BEP-20) — swap, LP inspect/create, sweep, classify
+  › choose 1-2 [1]: 1
+  ✓ NFT mint
+
+Quantity
+  › NFTs per wallet [1]:
+  Input closed — aborting. Nothing was sent.          ← exit 130
+```
+
+The spine in order — **keys first, chain second**:
+
+| # | step | source | default | notes |
+|---|---|---|---|---|
+| 0 | banner + "probes wallet eligibility…" | `runWizard` | — | |
+| 1 | **keys** | `promptKeys` (`wizard.ts:2413`) | wallets file / env | paste is `askHidden`, one per line, blank ends it; "Nothing is saved to disk" |
+| 2 | encrypted file? | `promptWalletPassphrase` (`:2515`) | — | `askHidden`; on a window this is where exit **3** comes from |
+| 3 | **chain** | `askChoice` (`:233`) | `CHAIN` from `.env` as the *preselected row*, else `-1` (nothing) | the answer is **written back**: `CHAIN=<key> saved to .env` |
+| 4 | **domain** | `askChoice` (`:261`) | NFT mint (index 0) | `token` diverts to `token-wizard.ts` |
+| 5 | NFT: quantity | `promptQuantity` (`:2763`) | 1, 1–100 | |
+| 6 | NFT: target | `promptTarget` (`:2792`, `:2892`) | — | link or `askChoice` of candidates |
+| 7 | phases / proof / site | `:650`, `:687`, `:740` | — | SIWE probe, sign-in, re-probe |
+| 8 | gas ceiling | `wizard-helpers.ts:76` | computed | `askNumber` with base fee as min |
+| 9 | RBF | `:790`, `:910`, `:1183` | false | **the same question appears in three branches** |
+| 10 | confirm | `:919`, `:2731` (`Fire?`, `Mint N NFT(s)?`) | false / true | `wizard-helpers.ts:232` renders `Fire?` |
+| 11 | after a cap is hit | `reconcileQuantityWithCap` (`:2245`, `:2258`) | Y/n, y/N | "Mint N instead?" |
+
+The token branch (`token-wizard.ts`, 23 prompts) has the same shape: `runTokenWizard`
+asks **Token operation** (`:283`) → dispatches to `buyTokenFlow` / `lpFlow` /
+`dispatchOperation` (sweep) / classify / inspect → `offerFollowUp` asks
+**What would you like to do next?** (`:182`) → `runTokenWizard` re-asks
+**Another token operation?** (`:296`). It is a loop, not a one-shot.
+
+---
+
+## 5. The report menus: TUI prompt ↔ flag ↔ window field
+
+The post-report question is where the TUI and the window diverge most, so here is the
+same decision in its three spellings:
+
+| feature | TUI prompt (verbatim) | headless flag | window |
+|---|---|---|---|
+| hot / tokens-hot | `› ranks (e.g. 1,3,5 / 1-3 / all), blank = none:` | `--target 1,3` | `pickPlan` rows → `--target` |
+| mints / selectors | `› target which selectors? (1,3 / 1-3 / all), blank = none:` | `--select 1,3` | rows → `--select` |
+| mints quantity | `How many NFTs per selected selector? (blank = 1, or 1:2,3:4):` | `--quantity` | quantity field |
+| snipe | `Token id to snipe (1, 2, 3…), blank t…` | `--token-id` | rows → `--token-id` |
+| reveal-scan | token ids, then `[snipe]` | `--ids` | rows → `--ids` |
+| any send | `Broadcast this transaction? (y/N)` | `--yes` | `--yes` after the confirmation panel |
+
+`noTargetLine` is called from `hot-cli.ts`, `mint-inspect.ts`, `snipe-cli.ts` and
+`token-ape.ts` — the four features that report pickable rows.
+
+---
+
+## 6. Findings
+
+**F1 — the wizard's key gate precedes every question, and dead-ends a pipe.**
+Probe 2 (`printf '1\n1\n' | node dist/index.js`, no key file) printed the banner, the
+"Paste one key per line — typing is hidden" screen, then
+`❌ No wallet keys available. Set PRIVATE_KEY (or PRIVATE_KEYS) or WALLETS_FILE, or run
+interactively so keys can be pasted.` and **exit 1**. The chain menu is never reached.
+So the wizard is not "a piped flow with missing answers" — with no key it is a *refusal*,
+and the same is true under a window that has not yet supplied keys.
+
+**F2 — two contracts for the same prompt layer.** `--menu` refuses a pipe outright
+(exit 2, probe 1), while the wizard accepts piped lines, queues them and echoes answers
+into the transcript (probe 3). Both are defensible; together they mean "can I drive this
+from a script?" has two different answers depending on which door you came through.
+
+**F3 — answering the chain question writes `.env`.** `CHAIN=ethereum saved to .env`.
+Intended (the comment explains it replaces hand-editing), but it makes any probe of the
+wizard a mutation: this study backed `.env` up and restored it. Worth knowing before
+anyone automates the wizard.
+
+**F4 — `--tokens-ape` is unreachable from the menu** yet is window-aware (it calls
+`noTargetLine`). It is the one action with a cue and no entry.
+
+**F5 — `wallet encrypt` / `wallet decrypt` need a TTY.** In a terminal they ask
+`New passphrase:` / `Repeat passphrase:` (`wallet-cli.ts:107–112`); piped or from a
+window they refuse with *"needs a terminal to type the passphrase on — the file is
+unchanged"*. That is a dead end in a GUI binary, and the reason the vault work
+(`promptsAvailable()` → read the passphrase from stdin) is a prerequisite, not a nicety.
+
+**F6 — the parent menu and the child's prompts share one terminal.** The menu closes
+its readline before spawning and reopens after (`closePrompts` / `reopenPrompts`), which
+is what keeps the child's masked passphrase prompt from fighting the parent's queue. The
+seam to watch is the `press enter to return to the menu` prompt: a line queued for the
+child but never consumed is still waiting when the parent asks. Worth a test rather than
+an assumption — marked unverified here.
+
+**F7 — RBF is asked in three places** (`wizard.ts:790`, `:910`, `:1183`). If those
+branches ever stop being mutually exclusive, an operator sees the same question twice.
+Duplication risk, not a current defect.
+
+---
+
+## 7. What this means for the window
+
+The window is the *third* driver, and it already has the two things this study shows
+matter: `MINTER_GUI_DRIVEN=1` turns "no terminal" from a refusal into a cue
+(`gui-driven.ts`), and every question the TUI asks is either a registry field
+(`actions.ts`) or a `wallet`-gate hand-over (exit 3). The gaps to close, in order:
+
+1. **`--tokens-ape`** needs an action — it is a cue without a door.
+2. **Wallet passphrase over stdin** so `encrypt` / `decrypt` / `rekey` stop needing a
+   terminal (F5) — the vault plan, §7 of the port plan.
+3. **One answer to "can this be driven"** (F2): either `--menu` accepts a pipe with
+   echoed answers like the wizard, or the wizard refuses one like the menu. Today both
+   exist.
+4. **A test for the parent/child queue seam** (F6), and a note where RBF is asked (F7).
