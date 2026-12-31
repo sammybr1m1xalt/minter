@@ -91,7 +91,7 @@ const URL = process.argv[2];
 
   await page.locator("button.act").filter({ hasText: /^Hot/ }).first().click();
   await page.waitForTimeout(300);
-  await page.selectOption("#f-chain", "ink-sepolia");
+  await page.selectOption("#f-chain", "ink");
   await page.waitForTimeout(200);
 
   const box = await page.locator("#run").boundingBox();

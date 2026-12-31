@@ -5,7 +5,7 @@
 // 1. A wallet-file verb (`decrypt`, `encrypt`, `status`) is not a mint target.
 //    It used to fall through to the mint path, so "decrypt" became the *contract*,
 //    got resolved on Ethereum, and was then refused against the configured chain:
-//      [resolveTarget] "decrypt" is on ethereum, not ink-sepolia
+//      [resolveTarget] "decrypt" is on ethereum, not ink
 //    A wallet file is not a contract, and knows nothing about chains.
 //
 // 2. Nothing states a chain but the operator. A wallet file holds keys that work
@@ -89,8 +89,8 @@ describe("statedChain", () => {
   it("says which chain and where it came from", () => {
     expect(statedChain("base")).toEqual({ key: "base", from: "--chain" });
     expect(statedChain("eth")).toEqual({ key: "ethereum", from: "--chain" });
-    expect(statedChain(null, { CHAIN: "ink-sepolia" } as NodeJS.ProcessEnv)).toEqual({
-      key: "ink-sepolia",
+    expect(statedChain(null, { CHAIN: "ink" } as NodeJS.ProcessEnv)).toEqual({
+      key: "ink",
       from: "CHAIN in .env",
     });
   });
@@ -121,7 +121,7 @@ describe("chainSlug never invents Ethereum", () => {
     expect(chainSlug("eth")).toBe("ethereum");
     expect(chainSlug("mainnet")).toBe("ethereum");
     expect(chainSlug("base")).toBe("base");
-    expect(chainSlug("Ink-Sepolia")).toBe("ink-sepolia");
+    expect(chainSlug("Ink")).toBe("ink");
     expect(chainSlug("xlayer")).toBe("xlayer");
     expect(chainSlug("X-Layer")).toBe("xlayer");
   });
@@ -198,8 +198,8 @@ describe("every surface refuses instead of assuming Ethereum", () => {
     expect(parseArgs([]).chainKey).toBe("");
     // The old parser of this command ignored CHAIN entirely and read balances on
     // Ethereum; the chain it reads on now is the one that was stated.
-    process.env.CHAIN = "ink-sepolia";
-    expect(parseArgs([]).chainKey).toBe("ink-sepolia");
+    process.env.CHAIN = "ink";
+    expect(parseArgs([]).chainKey).toBe("ink");
     delete process.env.CHAIN;
     // --chain still wins over the environment.
     process.env.CHAIN = "ethereum";

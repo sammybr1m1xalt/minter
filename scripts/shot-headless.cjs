@@ -24,7 +24,7 @@ const out = process.env.SHOT_OUT || path.join(ROOT, `shot-${scenario}.png`);
 
 const LINES = [
   ["out", "Inspecting 0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D on Ink Sepolia as 0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A…"],
-  ["out", "\u001b[1mAll selectors\u001b[22m on Ink Sepolia (ink-sepolia) · dispatch table 14 · matched 12"],
+  ["out", "\u001b[1mAll selectors\u001b[22m on Ink (ink) · dispatch table 14 · matched 12"],
   ["out", "  ABI etherscan · code 8,214 bytes · 2 proxies resolved"],
   ["out", "\u001b[32m✓ auth scan: no third-party gate on the mint path\u001b[39m"],
   ["out", "\u001b[38;5;214m  ! price ceiling: --max-price 0.001 ETH per token\u001b[39m"],
@@ -40,11 +40,14 @@ const LINES = [
 // The report `--hot` prints, and what it says through a pipe. Used by the "report"
 // scenario so the picker under the Target field can be photographed.
 // The `--hot` table is not invented here: REPORT_LINES is a captured run of the real
-// CLI (`node dist/index.js --hot --chain ink-sepolia --window 1h --top 5` with
+// CLI (`node dist/index.js --hot --chain ink --window 1h --top 5` with
 // FORCE_COLOR=1, stdout and the no-TTY refusal merged). Screenshots made from a
 // hand-padded fixture lied once already — erc721 came back as type "erc" and 721
 // mints — so the shot is taken from the same bytes the product prints.
 const REPORT_LINES = fs
+  // A real capture from a chain this build no longer serves (Ink Sepolia, removed
+  // from the table): the report text still names it, which is the point of a
+  // fixture — it is what the window has to render, not what the chain is.
   .readFileSync(path.join(ROOT, "test/fixtures/hot-report-ink-sepolia.txt"), "utf8")
   .replace(/\n$/, "")
   .split("\n")
@@ -103,11 +106,11 @@ const REPORT_LINES = fs
       },
       run: async (id) => {
         setTimeout(() => lines.forEach(([stream, line], i) => setTimeout(() => lineSubs.forEach((fn) => fn({ stream, line })), i * 70)), 120);
-        return { ok: true, jobId: "abc123", argv: ["--mints", "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D", "--chain", "ink-sepolia", "--max-price", "0.001"], warnings: ["This run can send transactions, and a confirmation is asked on a terminal. With \u201cskip the confirmation prompt\u201d unticked the CLI stops before sending rather than guess."] };
+        return { ok: true, jobId: "abc123", argv: ["--mints", "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D", "--chain", "ink", "--max-price", "0.001"], warnings: ["This run can send transactions, and a confirmation is asked on a terminal. With \u201cskip the confirmation prompt\u201d unticked the CLI stops before sending rather than guess."] };
       },
       stop: async () => true,
       listJobs: async () => [
-        { id: "j1", label: "Mints — inspect selectors, then fire", startedAt: Date.now() - 94000, endedAt: Date.now() - 12000, exitCode: 0, lineCount: 214, walletUnlocked: true, argv: ["--mints", "0x2291…", "--chain", "ink-sepolia"] },
+        { id: "j1", label: "Mints — inspect selectors, then fire", startedAt: Date.now() - 94000, endedAt: Date.now() - 12000, exitCode: 0, lineCount: 214, walletUnlocked: true, argv: ["--mints", "0x2291…", "--chain", "ink"] },
         { id: "j2", label: "Auth gate scan — can a headless run even finish?", startedAt: Date.now() - 300000, endedAt: Date.now() - 292000, exitCode: 2, lineCount: 18, walletUnlocked: false, argv: [] },
         { id: "j3", label: "Doctor — keys, wallets, RPC and history health", startedAt: Date.now() - 600000, endedAt: Date.now() - 590000, exitCode: 0, lineCount: 96, walletUnlocked: false, argv: [] },
       ],
@@ -137,7 +140,7 @@ const REPORT_LINES = fs
   const fillMints = async () => {
     await page.fill("#f-target", "0x2291D8128b1A5A4a4F0A9b1e1c9C6b3F1A2B3C4D");
     await page.fill("#f-maxPrice", "0.001");
-    await page.selectOption("#f-chain", "ink-sepolia");
+    await page.selectOption("#f-chain", "ink");
     await page.waitForTimeout(150);
   };
 
@@ -157,7 +160,7 @@ const REPORT_LINES = fs
   }
   if (scenario === "invalid") {
     await page.fill("#f-target", "");
-    await page.selectOption("#f-chain", "ink-sepolia");
+    await page.selectOption("#f-chain", "ink");
     await press();
     await page.waitForTimeout(400);
   }
@@ -194,7 +197,7 @@ const REPORT_LINES = fs
     // this shot is about is what the window does with the *report*, not the hold.
     await page.locator("button.act").filter({ hasText: /^Hot/ }).first().click();
     await page.waitForTimeout(250);
-    await page.selectOption("#f-chain", "ink-sepolia");
+    await page.selectOption("#f-chain", "ink");
     await page.waitForTimeout(150);
     await page.evaluate((lines) => {
       for (const [stream, line] of lines) window.minter._emit(stream, line);
@@ -209,7 +212,7 @@ const REPORT_LINES = fs
     const clickHot = async () => {
       await page.locator("button.act").filter({ hasText: /^Hot/ }).first().click();
       await page.waitForTimeout(200);
-      await page.selectOption("#f-chain", "ink-sepolia");
+      await page.selectOption("#f-chain", "ink");
       await page.waitForTimeout(120);
       await page.evaluate((lines) => {
         for (const [stream, line] of lines) window.minter._emit(stream, line);
@@ -251,7 +254,7 @@ const REPORT_LINES = fs
     } else {
       await page.locator("button.act").filter({ hasText: /^Snipe/ }).first().click();
       await page.waitForTimeout(200);
-      await page.selectOption("#f-chain", "ink-sepolia");
+      await page.selectOption("#f-chain", "ink");
       await page.waitForTimeout(150);
       await show("snipe, before pick");
       await page.locator(".rp-row").nth(2).click();

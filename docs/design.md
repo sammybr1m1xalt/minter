@@ -99,7 +99,7 @@ characters by the column widths, not by measurement at runtime.
 │          │  Full selector report for a contract or site, then send.         │
 │  Mint  5 │  Details ──────────────────────────────────────────────────────  │
 │   Mints  │  Contract or site  required  [0x2291D8128b1A5A4a4F0A9b1…]        │ label · flag ·
-│   FCFS   │  Chain   required  --chain   [Ink Sepolia (763373) ▾]            │ value, one
+│   FCFS   │  Chain   required  --chain   [Ink (57073) ▾]            │ value, one
 │   …      │  Limits ───────────────────────────────────────────────────────  │ ruled row each
 │  Discov 1│  Max price  --max-price  [0.001]                                 │
 │   Hot    │                Hard ceiling on what one transaction may spend.    │
@@ -107,7 +107,7 @@ characters by the column widths, not by measurement at runtime.
 │   Doctor │  Fire at  --at  [in 30s | 6:00 | 2026-12-24T15:00:00Z]           │
 │          │▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚▚ hazard, only where money can move ▚▚▚▚▚▚▚▚▚▚▚ │
 │          │  wallets 2   ceiling 0.002 ETH   fires in 4m 03s                │ totals, mono
-│          │  $ minter --mints 0x2291… --chain ink-sepolia --max-price 0.001  │ argv + copy
+│          │  $ minter --mints 0x2291… --chain ink --max-price 0.001  │ argv + copy
 │          │  [      hold to run      ⌘↵ ]                                   │ the press
 │          │  this run can send a transaction; hold the bar to actuate        │ says the stakes
 ├──────────┼──────────────────────────────────────────┬──────────────────────┤

@@ -110,7 +110,7 @@ function hashesFromLog(file: string): string[] {
 /**
  * The chain a run log names, if it names one.
  *
- * A log records the argv it was invoked with (`--chain ink-sepolia`) and the
+ * A log records the argv it was invoked with (`--chain ink`) and the
  * `chain_env` it ran under. Reading that back is how `--confirm --last` can ask
  * about a transaction on the chain it was actually sent to, instead of asking
  * Ethereum about an Ink hash and reporting NOT_FOUND.

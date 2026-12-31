@@ -133,12 +133,12 @@ Private keys
   ✓ 0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A
 
 Which chain?
-    1) Ethereum — chain id 1        6) Ink Sepolia — chain id 763373
-    2) Base — chain id 8453         7) Longyu — chain id 668800
-    3) Robinhood Chain — 4663       8) BNB Chain — 56
-    4) Arc — 5042                   9) Soneium — 1868
-    5) Ink — 57073                 10) X Layer — 196
-  › choose 1-10 [2]: 1
+    1) Ethereum — chain id 1        6) Longyu — chain id 668800
+    2) Base — chain id 8453         7) BNB Chain — 56
+    3) Robinhood Chain — 4663       8) Soneium — 1868
+    4) Arc — 5042                   9) X Layer — 196
+    5) Ink — 57073
+  › choose 1-9 [2]: 1
   ✓ Ethereum
   CHAIN=ethereum saved to .env
 
