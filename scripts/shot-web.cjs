@@ -50,7 +50,8 @@ const URL = process.argv[2];
     await press();
     if (process.env.SHOT_RANKS) {
       for (const r of process.env.SHOT_RANKS.split(",")) {
-        await page.locator(`.rp-row.pick[data-rank="${r.trim()}"]`).first().click();
+        const sel = r.trim() === "last" ? ".rp-row.pick:last-of-type" : `.rp-row.pick[data-rank="${r.trim()}"]`;
+        await page.locator(sel).last().click();
       }
       await page.waitForTimeout(300);
       if (process.env.SHOT_PRESS_AGAIN === "1") await press();
