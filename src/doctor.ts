@@ -36,6 +36,7 @@ import { walletFileState } from "./wallet-file";
 import { historyIsReliable } from "./historical";
 import { JsonRpcProvider } from "ethers";
 import { swallow } from "./swallow";
+import { keySource } from "./key-source";
 import { rpcProvider } from "./rpc-provider";
 import { mapLimit } from "./concurrency";
 
@@ -407,13 +408,27 @@ function configSection(repoRoot: string): Section {
     });
   }
 
-  if (process.env.ETHERSCAN_API_KEY?.trim()) {
-    checks.push({ level: "ok", label: "ETHERSCAN_API_KEY", detail: "set" });
+  // Say which place answered: a windowed run and a terminal run can disagree here,
+  // and "--new says my key is missing" is usually a key that lives in a shell
+  // profile rather than in the file every surface reads.
+  const eth = keySource("ETHERSCAN_API_KEY");
+  if (eth.value) {
+    checks.push({
+      level: "ok",
+      label: "ETHERSCAN_API_KEY",
+      detail: `set — from ${eth.origin === ".env" ? eth.envPath : "the environment (exported by the shell that started this)"}`,
+    });
+  } else if (eth.shadowedByEmpty) {
+    checks.push({
+      level: "warn",
+      label: "ETHERSCAN_API_KEY",
+      detail: `empty in the environment, which wins over ${eth.envPath} where it IS set — unset the empty export or give it a value`,
+    });
   } else {
     checks.push({
       level: "warn",
       label: "ETHERSCAN_API_KEY",
-      detail: "not set — verified ABIs on chains Sourcify does not cover need it",
+      detail: `not set in the environment or in ${eth.envPath} — verified ABIs on chains Sourcify does not cover need it`,
     });
   }
 

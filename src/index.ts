@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 
+// FIRST import, on purpose: `env-origin` records what the process inherited before
+// any .env is read. tsc emits requires in source order, so a module imported further
+// down (after dotenv.config below) would snapshot a process the file had already
+// changed — which is exactly the difference this exists to report.
+import "./env-origin";
 import path from "path";
 import dotenv from "dotenv";
 import chalk from "chalk";

@@ -15,6 +15,7 @@
 //     again immediately before any send.
 //   - no TTY and no --target means refuse, never block on a picker.
 import chalk from "chalk";
+import { keySource, missingKeyLines } from "./key-source";
 import { fetchExplorerLogs } from "./explorer-logs";
 import { JsonRpcProvider, Wallet, formatEther, id as keccakId, Interface } from "ethers";
 import { CHAINS, explorerTx, resolveChain, type ChainProfile } from "./chains";
@@ -530,7 +531,14 @@ function etherscanKey(): string | null {
 
 async function etherscan(params: Record<string, string>): Promise<any> {
   const key = etherscanKey();
-  if (!key) throw new Error("ETHERSCAN_API_KEY is not set");
+  if (!key) {
+    const s = keySource("ETHERSCAN_API_KEY");
+    throw new Error(
+      `ETHERSCAN_API_KEY is not usable — environment: ${s.fromEnv ? "set" : "not set"}, ` +
+        `${s.envPath}: ${s.fromFile ? "set" : "absent"}` +
+        (s.shadowedByEmpty ? " (an empty export in the environment wins over .env)" : "")
+    );
+  }
   const q = new URLSearchParams({ ...params, apikey: key });
   let last: any;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -1310,7 +1318,12 @@ export async function runHotCli(args: string[]): Promise<number> {
     return 2;
   }
   if (opts.newHours !== null && !etherscanKey()) {
-    console.error(chalk.red("\n❌ --new needs ETHERSCAN_API_KEY, which is not set."));
+    // Name the file. "not set" sent an operator with the key already exported to
+    // look for a missing key they had; what was missing was the window's path to it.
+    for (const line of missingKeyLines(keySource("ETHERSCAN_API_KEY"), "--new")) {
+      console.error(chalk.red(line.startsWith("  ") ? line : `\n${line}`));
+    }
+    console.error("");
     return 2;
   }
 
