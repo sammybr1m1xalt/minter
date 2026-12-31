@@ -675,18 +675,49 @@
     return found;
   }
 
+  /**
+   * The rank that goes in `--target`, not the one printed under each table.
+   *
+   * `--hot --chains a,b` prints one table per chain and then numbers the menu it
+   * offers in a terminal 1..N across *all* of them (`flat` in src/hot-cli.ts), so the
+   * second chain's first row is rank 11 on a ten-row chain, not rank 1. Reading the
+   * printed per-table numbers would target the wrong contracts — or, as it did in a
+   * window, hide every chain after the first because only one table was parsed.
+   */
   function parseReport(lines) {
     const rows = [];
-    let started = false;
+    let chain = null;
+    let chainId = null;
+    let tableWindow = null;
+    let inTable = false;
+    let offset = 0;
+    let widest = 0;
+    // Close the table we were in: its rows occupy the next ranks in the run.
+    const endTable = () => {
+      if (!inTable) return;
+      offset += widest;
+      inTable = false;
+      widest = 0;
+    };
     for (const raw of lines) {
       const line = stripAnsi(String(raw === null || raw === undefined ? "" : raw));
-      if (/^\s*#\s+contract\b/i.test(line) && /minters/i.test(line)) {
-        started = true;
+      // "<chain> — <window> — top N by distinct minters", or "<chain> (<id>) — …"
+      const title = /^\s*([a-z][a-z0-9-]*)(?:\s+\((\d+)\))?\s+—\s+(\S+)\s+—\s+top\s+\d+/i.exec(line);
+      if (title) {
+        endTable();
+        chain = title[1].toLowerCase();
+        chainId = title[2] ? Number(title[2]) : null;
+        tableWindow = title[3];
         continue;
       }
-      if (!started) continue;
+      if (/^\s*#\s+contract\b/i.test(line) && /minters/i.test(line)) {
+        endTable();
+        inTable = true;
+        continue;
+      }
+      if (!inTable) continue;
       if (/^\s*$/.test(line)) {
-        if (rows.length) break;
+        endTable();
         continue;
       }
       const m = /^\s{1,4}(\d{1,3})\s+(0x[0-9a-fA-F]{40})(.*)$/.exec(line);
@@ -703,8 +734,16 @@
         .split(/\s{2,}/)
         .map((v) => v.trim())
         .filter(Boolean);
+      const localRank = Number(m[1]);
+      if (localRank > widest) widest = localRank;
       rows.push({
-        rank: Number(m[1]),
+        // Global rank across every table in the run — what `--target` takes.
+        rank: offset + localRank,
+        // The number this row carries in its own table, for anyone reading along.
+        localRank,
+        chain,
+        chainId,
+        window: tableWindow,
         address: m[2],
         name,
         type,
@@ -715,6 +754,17 @@
       });
     }
     return rows;
+  }
+
+  /**
+   * Does this action's target take ranks rather than an address?
+   *
+   * Read off the registry (`--target` is a rank list for the ranked scanners and a
+   * positional address for the rest) so the picker never has to know action ids.
+   */
+  function targetsByRank(action) {
+    const field = (action && action.fields ? action.fields : []).find((f) => f.key === "target");
+    return !!(field && field.flag === "--target");
   }
 
   return {
@@ -738,6 +788,7 @@
     stripAnsi,
     parseTable,
     parseReport,
+    targetsByRank,
     ansi256To16,
     planTotals,
     parseAt,

@@ -52,6 +52,17 @@
     reported: { chain: null, actionId: null, rows: [], at: 0 },
     /** Which reported ranks are ticked, for the actions that take ranks. */
     pickedRanks: new Set(),
+    /**
+     * How many rows the last run ranked without being told which to target.
+     *
+     * The child says "no TTY: pass --target" and exits 2, which is true of the CLI
+     * and meaningless in a window. Recorded so the window can name the ending it
+     * actually reached and leave the run one tick away instead of calling it a
+     * failure.
+     */
+    awaitingTarget: null,
+    /** The argv the running child was given, so endings can be read back from it. */
+    lastArgv: [],
   };
 
   let timer = null;
@@ -383,9 +394,12 @@
       sec.appendChild(head);
 
       const grid = el("div", "sec-grid");
-      for (const field of fields) {
-        grid.appendChild(renderField(field));
-        const picker = reportPicker(action, field);
+      for (const field of fields) grid.appendChild(renderField(field));
+      // The report is offered once, at the end of Details, whether or not the raw
+      // rank field is visible: it is the menu, and `--target` is only how the run
+      // says what was ticked.
+      if (section === "Details") {
+        const picker = reportPicker(action);
         if (picker) grid.appendChild(picker);
       }
       sec.appendChild(grid);
@@ -402,25 +416,29 @@
    * gets checkboxes that build `1,3` from the rows on screen. Both write into the
    * form, so the command line under the form shows exactly what will run.
    */
-  function reportPicker(action, field) {
-    if (field.key !== "target") return null;
+  function reportPicker(action) {
     const rows = state.reported.rows;
     if (!rows.length) return null;
-    const sameChain = !state.reported.chain || !state.values.chain || state.reported.chain === state.values.chain;
-    if (!sameChain) return null;
+    if (!action.fields || !action.fields.some((f) => f.key === "target")) return null;
 
-    const byRank = action.id === "hot";
+    const byRank = VM.targetsByRank(action);
+    // A `--chains ink,robinhood` run prints one table per chain and numbers its
+    // menu across all of them; the picker has to hold every row or the later chains
+    // are simply not targetable here.
+    const chains = [...new Set(rows.map((r) => r.chain).filter(Boolean))];
+    const multi = chains.length > 1;
     const box = el("div", "report-pick");
     const head = el("div", "rp-head");
     head.appendChild(el("span", "rp-title", "reported contracts"));
-    // Which chain these rows came from, said once — a rank means nothing off its chain.
-    if (state.reported.chain) head.appendChild(el("span", "rp-chain", state.reported.chain));
+    head.appendChild(el("span", "rp-chain", multi ? `${chains.length} chains` : chains[0] || ""));
     head.appendChild(
       el(
         "span",
         "rp-note",
         byRank
-          ? "tick the ranks to target — no --target to type"
+          ? multi
+            ? "tick rows to target them — ranks run across every chain, as in a terminal"
+            : "tick rows to target them — ticking writes --target for you"
           : "click one to use it as the target"
       )
     );
@@ -433,7 +451,12 @@
       box.appendChild(el("div", "rp-shared", `every row: ${[rows[0].cost, rows[0].limit].filter(Boolean).join(" · ")}`));
     }
 
+    let shownChain = null;
     for (const row of rows) {
+      if (multi && row.chain && row.chain !== shownChain) {
+        shownChain = row.chain;
+        box.appendChild(el("div", "rp-group", row.chainId ? `${row.chain} (${row.chainId})` : row.chain));
+      }
       const item = el("button", byRank ? "rp-row pick" : "rp-row");
       item.type = "button";
       item.dataset.rank = String(row.rank);
@@ -472,6 +495,8 @@
         }
         if (state.pickedRanks.has(row.rank)) state.pickedRanks.delete(row.rank);
         else state.pickedRanks.add(row.rank);
+        state.awaitingTarget = null;
+        paintRunNote();
         const ranks = [...state.pickedRanks].sort((a, b) => a - b);
         state.values.target = ranks.join(",");
         state.touched.add("target");
@@ -487,6 +512,8 @@
       all.type = "button";
       all.addEventListener("click", () => {
         state.pickedRanks = new Set(rows.map((r) => r.rank));
+        state.awaitingTarget = null;
+        paintRunNote();
         state.values.target = "all";
         paintPick();
         refresh();
@@ -495,6 +522,8 @@
       none.type = "button";
       none.addEventListener("click", () => {
         state.pickedRanks.clear();
+        state.awaitingTarget = null;
+        paintRunNote();
         state.values.target = "";
         paintPick();
         refresh();
@@ -1378,6 +1407,8 @@
           ? "read-only, nothing is signed"
           : state.awaitingWallet
             ? "that run stopped at the locked wallet — type the passphrase in the console to re-run"
+            : state.awaitingTarget
+            ? `${state.awaitingTarget} contract${state.awaitingTarget === 1 ? "" : "s"} ranked — tick rows under the form, then press again to target them`
             : !state.wallet.held
               ? "can spend, wallet locked — the run does its reading first, then asks for the key"
               : VM.isReady(action, state.values)
@@ -1446,6 +1477,8 @@
       return;
     }
     state.jobId = res.jobId;
+    state.lastArgv = res.argv || [];
+    state.awaitingTarget = null;
     state.lines = [];
     state.running = true;
     state.lastExit = null;
@@ -1498,6 +1531,8 @@
     // Read the scan back out of the transcript. A report that is in the window is a
     // report a person can act on, whichever action produced it.
     const reported = VM.parseReport(state.lines.map((entry) => entry.line ?? entry.text ?? ""));
+    // Ranks the child was given: `--target` or `--target=…`, in any position.
+    const sentTarget = (state.lastArgv || []).some((a) => a === "--target" || String(a).startsWith("--target="));
     if (reported.length) {
       state.reported = {
         chain: state.values.chain || null,
@@ -1505,11 +1540,41 @@
         rows: reported,
         at: Date.now(),
       };
-      state.pickedRanks.clear();
+      // Keep the ticks this run was given: the rank field still says them, and a
+      // picker reading "nothing selected" over a filled field is a lie about what
+      // the next press will send.
+      const asked = /^\s*all\s*$/i.test(String(state.values.target || ""))
+        ? reported.map((r) => r.rank)
+        : String(state.values.target || "")
+            .split(",")
+            .map((v) => Number(v.trim()))
+            .filter((n) => Number.isInteger(n) && n > 0);
+      state.pickedRanks = new Set(asked.filter((r) => reported.some((row) => row.rank === r)));
       // The picker lives inside the form, and `refresh()` only repaints values — so a
       // report that arrives after the form was built needs the form rebuilt around it.
       renderForm();
-      toast(`${reported.length} contract${reported.length === 1 ? "" : "s"} reported — pick one in the Target field`, "ok", "reported");
+      if (!sentTarget && state.selected && VM.targetsByRank(state.selected)) {
+        // The scan asked which rows to target and there is no terminal in here to
+        // ask in: the child printed its menu, refused with "no TTY" and exited. That
+        // refusal is the window's cue, not a failure — the rows above are the menu,
+        // so say so in the window's own words and leave the run one tick away.
+        state.awaitingTarget = reported.length;
+        const chains = [...new Set(reported.map((r) => r.chain).filter(Boolean))];
+        appendLine(
+          "out",
+          `  ranked ${reported.length} contract${reported.length === 1 ? "" : "s"}` +
+            (chains.length > 1 ? ` across ${chains.join(", ")}` : "") +
+            " — tick the rows in the picker, then press again to target them " +
+            "(a window has no terminal for the CLI to ask in)."
+        );
+        toast(
+          `${reported.length} contract${reported.length === 1 ? "" : "s"} ranked. Tick the rows under the form to target them.`,
+          "ok",
+          "awaiting a pick"
+        );
+      } else {
+        toast(`${reported.length} contract${reported.length === 1 ? "" : "s"} reported — tick rows to target them`, "ok", "reported");
+      }
     }
     refresh();
     if (walletLocked) {
@@ -1530,7 +1595,7 @@
       // Deliberate: nothing was cancelled mid-flight that we can name, and the log
       // above says what had already happened.
       toast("Stopped on request. Whatever it had already done is in the log above.", "warn", "stopped");
-    } else if (exitCode !== 0) {
+    } else if (exitCode !== 0 && !state.awaitingTarget) {
       toast(`The command stopped with exit ${exitCode === null ? "unknown" : exitCode}. Its output is above.`, "warn", "refused");
     }
   }

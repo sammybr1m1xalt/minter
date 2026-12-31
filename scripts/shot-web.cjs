@@ -26,6 +26,44 @@ const URL = process.argv[2];
   await page.waitForTimeout(1200);
 
   const scenario = process.env.SHOT_WEB_SCENARIO || "report";
+  if (scenario === "hot") {
+    const press = async () => {
+      const box = await page.locator("#run").boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(700);
+      await page.mouse.up();
+      await page.locator(".stamp").last().waitFor({ timeout: 180000 });
+      await page.waitForTimeout(800);
+    };
+    await page.locator("button.act").filter({ hasText: /^Hot/ }).first().click();
+    await page.waitForTimeout(300);
+    await page.selectOption("#f-window", process.env.SHOT_WINDOW || "5m");
+    await page.selectOption("#f-chain", process.env.SHOT_CHAIN || "xlayer");
+    if (process.env.SHOT_TOP) await page.fill("#f-top", process.env.SHOT_TOP);
+    if (process.env.SHOT_ADVANCED === "1") {
+      await page.locator("button.sec-toggle").first().click();
+      await page.waitForTimeout(250);
+    }
+    if (process.env.SHOT_CHAINS_MORE) await page.fill("#f-chains", process.env.SHOT_CHAINS_MORE);
+    if (process.env.SHOT_WALLETS) await page.fill("#f-wallets", process.env.SHOT_WALLETS);
+    await press();
+    if (process.env.SHOT_RANKS) {
+      for (const r of process.env.SHOT_RANKS.split(",")) {
+        await page.locator(`.rp-row.pick[data-rank="${r.trim()}"]`).first().click();
+      }
+      await page.waitForTimeout(300);
+      if (process.env.SHOT_PRESS_AGAIN === "1") await press();
+    }
+    if (process.env.SHOT_OUT) await page.screenshot({ path: process.env.SHOT_OUT });
+    const txt = await page.locator("#out").innerText();
+    console.log("HOT run(s) ended. tail:\n" + txt.trim().split("\n").slice(-5).join("\n"));
+    const picks = await page.locator(".rp-row.pick").count();
+    const ranks = await page.evaluate(() => [...document.querySelectorAll(".rp-row")].map((n) => `${n.dataset.rank}${n.className.includes("pick") ? "" : "(addr)"}`));
+    console.log("picker rows:", picks, "ranks:", ranks.join(","));
+    await browser.close();
+    return;
+  }
   if (scenario === "snipe") {
     await page.locator("button.act").filter({ hasText: /^Snipe/ }).first().click();
     await page.waitForTimeout(300);

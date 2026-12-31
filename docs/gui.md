@@ -387,30 +387,37 @@ the reason under it the moment you press **Run** — and if the bad field is ins
 folded **More options**, that section reopens so the reason is never hidden. **Run** is
 never a dead grey button: pressing it is always how you find out what is missing.
 
-### The report is the picker
+### The report is the picker — there is no `--target` to type
 
-The TUI prints the `--hot` table and then asks which ranks to mint. In a pipe it cannot
-ask, so it refuses: `❌ No TTY: pass --target <rank> (or 1,3 / 1-3 / all) to target
-contracts headlessly. Nothing was sent.` The window is not a pipe — the table is right
-there in the console — so it turns those ranks into something you can point at:
+The TUI prints the `--hot` table and then offers a numbered menu: *"Target which
+contracts?"* answered with `1,3` / `1-3` / `all` / blank. In a pipe the child cannot
+ask, so it prints the table and refuses with `❌ No TTY: pass --target <rank> … Nothing
+was sent.` The window is not a pipe, so the report itself is the menu:
 
 ![Reported contracts, with ranks 1 and 3 armed](img/gui-report.png)
 
-- Every rank the run printed appears under the **target** field, in the order it was
-  printed, with the same short address, name, minters, cost and cap. The rows are read
-  back out of the transcript; they are never re-derived from a second scan, so a price
-  that moved between the report and the mint cannot silently change which contract you
-  are aiming at.
-- Tick rows to arm them — two ticks become `--target 1,3` in the command line under the
-  form. **all** arms every row (`--target all`), **none** clears them. The count sits
-  next to the buttons, and the target field keeps showing what will actually be sent:
-  typos are still allowed, because `1-3` is a real thing to type.
+- The picker is the default path. It appears at the end of **Details** for any action
+  whose `--target` takes ranks, in the order the run printed the rows, with the same
+  short address, name, minters, cost and cap. Rows are read back out of the transcript;
+  they are never re-derived from a second scan, so a price that moved between the report
+  and the mint cannot silently change which contract you are aiming at.
+- Ticking writes the flag for you: two ticks become `--target 1,3` in the command line
+  under the form. **all** arms every row (`--target all`), **none** clears them. The raw
+  rank field is still there for `1-3` and other things worth typing — it is an override,
+  not the way in.
+- The ranks are the run's, numbered across every chain, exactly as the TUI menu numbers
+  them (`flat` in `src/hot-cli.ts`). `--chain xlayer --chains ethereum --top 2` prints
+  two tables and offers four rows: `01 02` under **xlayer (196)**, `03 04` under
+  **ethereum (1)**. Reading each table's own numbers instead would have targeted the
+  wrong chain's contract — and before this, only the first table was read at all, so
+  every chain after the first could not be targeted from the window.
+- A run that ranks rows without being told which to target is **not a failure**. The
+  child still exits 2 with its no-TTY line (that is what happened), but the window names
+  the ending it reached: the console says *"ranked N contracts across … — tick the rows
+  in the picker, then press again to target them"*, the strip under the press says the
+  same, and the toast reads **awaiting a pick** instead of *refused*.
 - For every other action with a contract target the same rows are single-pick: click
   one and the address goes in the field, ready to edit.
-- The rows say which chain they were read on. Change the form's chain to a different
-  one and the picker is not offered — a rank means nothing off its own chain, and a
-  window that quietly pairs rank 2 from `ink-sepolia` with a run on `base` is worse
-  than one that shows nothing.
 - Picking a rank is not a shortcut past the gates. The contract is still shown on the
   pre-send screen for every target, `--yes` is still required, and a locked wallet is
   still asked about after the run, never during it. **A hot contract is not a safety

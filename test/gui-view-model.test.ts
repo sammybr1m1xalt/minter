@@ -311,6 +311,10 @@ describe("parseReport", () => {
     expect(rows.map((r: { address: string }) => r.address)).toEqual([A1, A2, A3]);
     expect(rows[0]).toEqual({
       rank: 1,
+      localRank: 1,
+      chain: "ink-sepolia",
+      chainId: null,
+      window: "30m",
       address: A1,
       name: "Pulls by Toadz",
       type: "seadrop",
@@ -363,6 +367,10 @@ describe("parseReport", () => {
     expect(rows.map((r: { minters: number }) => r.minters)).toEqual([48, 2, 1, 1, 1]);
     expect(rows[2]).toEqual({
       rank: 3,
+      localRank: 3,
+      chain: "ink-sepolia",
+      chainId: null,
+      window: "1h",
       address: "0x1ce27c412f1ee86c048729617de56e23b4122a1e",
       name: "Perple Seas Ships",
       type: "erc721",
@@ -371,6 +379,50 @@ describe("parseReport", () => {
       cost: "unknown",
       limit: "cap ? · no wallet",
     });
+  });
+
+
+  it("numbers ranks across every table in a multi-chain run, the way --target does", () => {
+    // `--hot --chain xlayer --chains ethereum --top 2` prints two tables. In a
+    // terminal the menu after them numbers the rows 1..4 across both (src/hot-cli.ts
+    // flattens the groups), so the second chain's first row is rank 3 — not 1. A
+    // window that read each table's own numbers would target the wrong contracts,
+    // and one that stopped at the first blank line could not see the second chain
+    // at all.
+    const transcript = [
+      "",
+      "\u001b[1m\u001b[37mxlayer (196) — 5m — top 2 by distinct minters\u001b[39m\u001b[22m",
+      HEAD,
+      "     limit = cap only (no wallet loaded, so minted count cannot be read)",
+      hotLine(1, A1, "Wrapped OKB", "erc20-like", 804, 51, "unknown", "cap ? · no wallet"),
+      "     flags: screen:unknown, rpc:4/4 answered",
+      hotLine(2, A2, "", "unknown", 15, 15, "unknown", "cap ? · no wallet"),
+      "",
+      "\u001b[1m\u001b[37methereum (1) — 5m — top 2 by distinct minters\u001b[39m\u001b[22m",
+      HEAD,
+      "     limit = remaining/cap for 0x2291d81… · EXHAUSTED = 0 left · unknown = no getter",
+      hotLine(1, A3, "Pulls", "seadrop", 40, 12, "0.001 ETH", "0/5"),
+      "",
+      "\u001b[31m❌ No TTY: pass --target <rank> (or 1,3 / 1-3 / all) to target contracts headlessly. Nothing was sent.\u001b[39m",
+    ];
+    const rows = VM.parseReport(transcript);
+    expect(rows.map((r: { rank: number }) => r.rank)).toEqual([1, 2, 3]);
+    expect(rows.map((r: { localRank: number }) => r.localRank)).toEqual([1, 2, 1]);
+    expect(rows.map((r: { chain: string }) => r.chain)).toEqual(["xlayer", "xlayer", "ethereum"]);
+    expect(rows.map((r: { chainId: number | null }) => r.chainId)).toEqual([196, 196, 1]);
+    // A tick on the third row is the number the CLI's own menu would have offered.
+    expect(rows[2].rank).toBe(3);
+  });
+
+  it("says which actions take ranks, from the registry rather than an id list", () => {
+    const hot: any = ACTIONS.find((a: any) => a.id === "hot");
+    const mints: any = ACTIONS.find((a: any) => a.id === "mints");
+    const discover: any = ACTIONS.find((a: any) => a.id === "reveal-scan");
+    expect(VM.targetsByRank(hot)).toBe(true);
+    // `mints --target` is a contract address, so the picker must fill the field.
+    expect(VM.targetsByRank(mints)).toBe(false);
+    expect(VM.targetsByRank(discover)).toBe(false);
+    expect(VM.targetsByRank(null)).toBe(false);
   });
 
   it("skips lines whose address is not a 40-digit 0x address", () => {
