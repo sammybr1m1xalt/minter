@@ -173,6 +173,17 @@
   // ── forms ──────────────────────────────────────────────────────────────────
 
   function shouldAsk(field, values) {
+    // `whenTarget` travels with the field from src/gui/actions.ts (the registry is
+    // the only place a field's condition is written); the evaluator lives here
+    // because the window has to answer it as the operator types.
+    if (field.whenTarget) {
+      const raw = String((values && values.target) || "").trim();
+      if (raw) {
+        const parts = raw.split(/[\s,]+/).filter(Boolean);
+        const shape = parts.every((p) => /^0x[0-9a-fA-F]{40}$/.test(p)) ? "address" : "ranks";
+        if (shape !== field.whenTarget) return false;
+      }
+    }
     if (!field.showWhen) return true;
     const other = values[field.showWhen.key];
     if (field.showWhen.equals !== undefined) return other === field.showWhen.equals;

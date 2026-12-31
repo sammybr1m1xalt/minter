@@ -362,3 +362,51 @@ NFT standard is still refused by the mint path (a wrong target, not a failed min
 but the refusal now says where tokens are handled — `--tokens-hot` → `--token-buy`
 (or `--token-buy <contract> --chain <key>` for one) — and names the DN404/ERC-404
 case, which is exactly this: the mint lives on the fungible side.
+
+## 11. What a field contributes: the menu's rule, now the builder's too
+
+The terminal menu never sent more than it had to. `collectValues` asks a field only
+when `shouldAsk` says it applies, so a run launched from `--menu` carries the flags
+the action needs and nothing else.
+
+The window did not have that property, because nothing enforced it below the menu:
+
+* `buildArgv` emitted **any** field that had a value, consulting neither `showWhen`
+  nor anything else. The menu happened to hand it a filtered set; a caller that
+  submitted values directly did not.
+* `--window` and `--top` had no condition at all, so a pick — which now names a
+  contract and never scans — still carried `--window 15m` and `--top 20` into a run
+  that reads neither. That is the "bunch of unnecessary tags": the command did not
+  describe the work.
+
+One predicate now decides, in the registry: `fieldApplies(field, values)` honours
+`showWhen` and a new `whenTarget`. `whenTarget: "ranks"` means the field applies only
+while the run would scan — a rank (`1,3`, `1-3`, `all`) or nothing typed yet — and
+never for a named address. `buildArgv`, the menu's `shouldAsk` and the window's
+evaluator all answer with it.
+
+Where each flag now lands, in the window (driven live, `ui-check/pick-argv.png`):
+
+| typed | preview | window/top shown |
+|---|---|---|
+| nothing | `minter --hot --window 15m --chain xlayer --top 20` | yes |
+| `0xc811…48a0` | `minter --hot --chain xlayer --target 0xc811…48a0` | **no** |
+| `1,3` | `minter --hot --window 15m --chain xlayer --target 1,3 --top 20` | yes |
+
+`--window` stays on the token rails even for a named token, and that is not an
+oversight: there it sets the swap window the dossier reads (`enrichHotToken`), not
+the scan. `--top` goes, because a named pick has no table to limit.
+
+`test/field-applies.test.ts` holds the rule, and its last test is the important one:
+the menu predicate, the builder and the window's evaluator are compared over every
+field of seven actions across five target shapes. Two spellings of "does this field
+apply" is how the defect arrived; one test now fails if they diverge.
+
+**Not done, and deliberately:** the window does not call the CLI's handlers
+in-process. Neither does the menu — `gui/tui.ts` spawns the entrypoint with inherited
+stdio, and says why in one line: the child's prompts, colours and passphrase read are
+the real thing, and every refusal that applies to a terminal applies to it. Calling
+`runHotCli()` directly would mean capturing `console.log` in-process, losing the
+SIGTERM stop (proven: exit 143 in 1s), and putting a long job in the window's own
+process. "Imitate the TUI" here means *send the command the TUI would send*, not
+*stop being a child process*.

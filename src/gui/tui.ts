@@ -20,7 +20,7 @@
 
 import { spawn } from "node:child_process";
 import chalk from "chalk";
-import { ACTIONS, buildArgv, type ActionField, type GuiAction } from "./actions";
+import { ACTIONS, buildArgv, fieldApplies, type ActionField, type GuiAction } from "./actions";
 import { ask, askYesNo, closePrompts, driver, dropQueued, reopenPrompts } from "../prompt";
 
 // ── Pure helpers (no I/O, so they can be tested without a terminal) ──────────
@@ -85,10 +85,9 @@ export function interpretMenuInput(input: string, list: GuiAction[]): MenuInterp
 
 /** Fields whose `showWhen` condition is satisfied by the answers so far. */
 export function shouldAsk(field: ActionField, values: Record<string, unknown>): boolean {
-  if (!field.showWhen) return true;
-  const other = values[field.showWhen.key];
-  if (field.showWhen.equals !== undefined) return other === field.showWhen.equals;
-  return Boolean(other);
+  // One rule, in one place: `fieldApplies` is what the argv builder obeys too, so a
+  // field the menu never asks can no longer be a field the builder still emits.
+  return fieldApplies(field, values);
 }
 
 export interface Coerced {

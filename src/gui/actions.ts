@@ -30,6 +30,44 @@ export interface ActionField {
   options?: { value: string; label: string }[];
   /** Only show this field once another field has a truthy value. */
   showWhen?: { key: string; equals?: string | boolean };
+  /**
+   * Only applies while `--target` has this shape.
+   *
+   * `ranks` means "while this run is going to scan": a rank (`1,3`, `1-3`, `all`) or
+   * no target at all. A named contract (`0x…`) skips the scan — so a window and a
+   * row count do nothing, and sending them anyway is the "bunch of tags" a terminal
+   * never sends, because the menu only asks the fields that apply.
+   */
+  whenTarget?: "ranks" | "address";
+}
+
+/** What `--target` is, or null when it is empty. */
+export function targetShape(target: unknown): "ranks" | "address" | null {
+  const raw = String(target ?? "").trim();
+  if (!raw) return null;
+  const parts = raw.split(/[\s,]+/).filter(Boolean);
+  if (!parts.length) return null;
+  return parts.every((p) => /^0x[0-9a-fA-F]{40}$/.test(p)) ? "address" : "ranks";
+}
+
+/**
+ * Whether a field contributes to this run at all. One predicate, both drivers: the
+ * menu asks only what applies (`collectValues` → `shouldAsk` in gui/tui.ts) and the
+ * argv builder emits only what applies. It used to be that only the menu honoured
+ * this, so anything else constructing values could send a flag that does nothing.
+ */
+export function fieldApplies(field: ActionField, values: Record<string, unknown>): boolean {
+  if (field.showWhen) {
+    const other = values[field.showWhen.key];
+    const ok = field.showWhen.equals !== undefined ? other === field.showWhen.equals : Boolean(other);
+    if (!ok) return false;
+  }
+  if (field.whenTarget) {
+    const shape = targetShape(values.target);
+    // No target at all still scans, so `ranks` fields apply; a named one never does.
+    if (shape !== null && shape !== field.whenTarget) return false;
+  }
+  return true;
 }
 
 /**
@@ -413,7 +451,10 @@ export const ACTIONS: GuiAction[] = [
     pick: { kind: "contract", writes: "target", many: true, then: ["mints"] },
     accepts: { field: "target", many: true, kind: "contract" },
     fields: [
-      f.window(),
+      // hot: the window and the row count shape the scan. A named contract skips it,
+      // so they are ranks-only here — unlike the token rails, where `--window` still
+      // sets the swap window the dossier reads.
+      { ...f.window(), whenTarget: "ranks" as const },
       chain(),
       {
         key: "target",
@@ -437,7 +478,8 @@ export const ACTIONS: GuiAction[] = [
         placeholder: "1",
         help: "Any chain, no key: age from the chain's own history, then Sourcify, then Etherscan. An unknown age is excluded, not guessed.",
       },
-      f.top(),
+      // A row count limits a scan's table; a named pick has no table.
+      { ...f.top(), whenTarget: "ranks" as const },
       f.wallets(),
       f.rbf(),
       f.rpc(),
@@ -660,7 +702,8 @@ export const ACTIONS: GuiAction[] = [
       { key: "chains", label: "Also scan (chains)", flag: "--chains", type: "text", placeholder: "base,bnb" },
       { key: "maxPriceImpact", label: "Max price impact (%)", flag: "--max-price-impact", type: "number", placeholder: "5" },
       { key: "noEnrich", label: "Skip the OpenSea enrichment", flag: "--no-enrich", type: "bool", help: "On-chain fields only — no key check, no API call." },
-      f.top(),
+      // A row count limits a scan's table; a named pick has no table.
+      { ...f.top(), whenTarget: "ranks" as const },
       f.rbf(),
       f.wallets(),
       f.yes(),
@@ -696,7 +739,8 @@ export const ACTIONS: GuiAction[] = [
       { key: "maxPriceImpact", label: "Max price impact (%)", flag: "--max-price-impact", type: "number", placeholder: "5" },
       { key: "noEnrich", label: "Skip the OpenSea enrichment", flag: "--no-enrich", type: "bool", help: "On-chain fields only — no key check, no API call." },
       { key: "rbf", label: "Replace-by-fee if a buy stalls", flag: "--rbf", type: "bool" },
-      f.top(),
+      // A row count limits a scan's table; a named pick has no table.
+      { ...f.top(), whenTarget: "ranks" as const },
       f.yes(),
       f.rpc(),
     ],
@@ -989,6 +1033,10 @@ export function buildArgv(action: GuiAction, values: Record<string, unknown>): B
   const warnings: string[] = [];
 
   for (const field of action.fields) {
+    // A field that does not apply to this run is not a flag with a stale value: it is
+    // not part of the command. (The menu never asks such a field; a caller that
+    // submits values directly could, and used to get them into argv.)
+    if (!fieldApplies(field, values)) continue;
     const raw = values[field.key];
     const present = raw !== undefined && raw !== null && String(raw).trim() !== "" && raw !== false;
 

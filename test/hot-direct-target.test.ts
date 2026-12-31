@@ -66,22 +66,40 @@ describe("the two paths do not overlap", () => {
     expect(directTargetAddresses(A)).toEqual([A]);
   });
 
-  it("the window's argv is untouched by the fix", () => {
+  it("the pick's command carries only what a named contract needs", () => {
+    // No flag was added by the fix. What changed is the opposite: `--window` and
+    // `--top` shape a scan, a named pick does not scan, so they are not part of its
+    // command — the same argv a terminal menu produces, because it only asks the
+    // fields that apply.
     const { argv } = buildArgv(actionById("hot")!, {
       chain: "xlayer",
       window: "15m",
       target: A,
       top: "20",
     });
-    expect(argv).toEqual(["--hot", "--window", "15m", "--chain", "xlayer", "--target", A, "--top", "20"]);
-    // Not one flag was added, because the pick already said everything needed.
-    expect(argv.filter((a) => a.startsWith("--"))).toEqual([
-      "--hot",
-      "--window",
-      "--chain",
-      "--target",
-      "--top",
-    ]);
+    expect(argv).toEqual(["--hot", "--chain", "xlayer", "--target", A]);
+    expect(argv.filter((a) => a.startsWith("--"))).toEqual(["--hot", "--chain", "--target"]);
+  });
+
+  it("a rank still gets the scan's knobs, because a rank is a scan", () => {
+    const { argv } = buildArgv(actionById("hot")!, {
+      chain: "xlayer",
+      window: "15m",
+      target: "1,3",
+      top: "20",
+    });
+    expect(argv).toEqual(["--hot", "--window", "15m", "--chain", "xlayer", "--target", "1,3", "--top", "20"]);
+  });
+
+  it("and the token rails keep --window, which still shapes the dossier", () => {
+    const { argv } = buildArgv(actionById("tokens-hot")!, {
+      chain: "base",
+      window: "45m",
+      target: A,
+      top: "10",
+    });
+    expect(argv).toContain("--window");
+    expect(argv).not.toContain("--top");
   });
 });
 
