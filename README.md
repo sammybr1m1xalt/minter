@@ -72,27 +72,16 @@ prints one line saying so, takes about fifteen seconds the first time, and does
 nothing at all afterwards. Nothing is asked interactively, and a plain CLI run
 never touches the window's dependencies.
 
-After the build, `minter` is put on `PATH` — the same command, from anywhere,
-without `npm start --` and without a global install:
+The build's last step puts `minter` itself on your `PATH` — the same CLI, from
+any directory, with no `npm start --` prefix and no global install:
 
 ```bash
-minter --doctor          # whichever checkout was built last
+minter --help      # exactly what npm start -- --help runs
+minter             # the wizard
 ```
 
-The shim goes into a directory that is already on `PATH`: next to the `node`
-binary that ran the build (nvm/volta/asdf/homebrew all put it somewhere the user
-owns), otherwise npm's own global bin, otherwise `~/.local/bin` on Linux and
-macOS or `%LOCALAPPDATA%\Programs\minter\bin` on Windows — and in that last case
-the directory is added to `PATH` for you, in `.bashrc`/`.zshrc`/fish config or
-in the Windows user `PATH`. There is no symlink into `/usr/local/bin` and no
-`sudo`. Windows gets `minter.cmd`; the same build produces the same command on
-every platform.
-
-`MINTER_NO_PATH=1` skips it, `MINTER_BIN_DIR=/somewhere/bin` overrides the
-location, and `node scripts/install-bin.cjs --verbose --dry-run` says what it
-would do before it does it. Under CI nothing is installed — a pipeline has no
-shell to re-source. Moving the checkout breaks the shim; the next
-`npm run build` rewrites it.
+Where it lands, why, and how to override it: [running it from
+anywhere](#running-it-from-anywhere).
 
 `minter --gui` does the same for itself, whatever way it was started — the
 installed binary, `node dist/index.js`, a checkout someone pulled a week ago. If
@@ -112,6 +101,12 @@ Node install needed on the target machine. See
 
 **`Could not read package.json` / `Missing script: build`**
 You're in the wrong folder. Run `cd minter` first.
+
+**`minter: command not found`**
+It was installed, but into a directory only a *new* shell searches — open one, or
+`exec $SHELL`. `node scripts/install-bin.cjs --verbose` says which directory it
+chose and why; `MINTER_BIN_DIR` moves it. The build never fails over this, so a
+missing command is not a failed install.
 
 **`npm` or `git` is not recognised**
 Install [Node.js 18+](https://nodejs.org) and [Git](https://git-scm.com/downloads),
@@ -206,24 +201,52 @@ explicitly confirm.
 
 ### Running it from anywhere
 
-The package declares a `bin`, so a symlink on your `PATH` turns `minter` into a
-normal command:
-
-```bash
-mkdir -p ~/.local/bin
-ln -s "$PWD/dist/index.js" ~/.local/bin/minter
-
-# only if ~/.local/bin is not on your PATH yet
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
-source ~/.bashrc
-```
+`npm run build` ends by installing `minter` on `PATH`, so it is a normal command
+from any directory — on Linux, macOS and Windows, without `npm link`, without
+`npm install -g`, and without `sudo`:
 
 ```bash
 cd ~/somewhere-else
 minter --doctor
 ```
 
-`npm link` does the same thing through npm instead of a hand-made symlink.
+Every command in the [CLI reference](#cli-reference) written as
+`npm start -- --x` can be written `minter --x`. Arguments are passed through
+untouched; `minter` and `npm start` run the same `dist/index.js`.
+
+The shim goes into a directory that is *already* searched, chosen at build time:
+
+| | Directory | Chosen when |
+|---|---|---|
+| 1 | next to the `node` binary that ran the build | that directory is writable — nvm, volta, asdf, homebrew, a local node |
+| 2 | npm's global bin (`npm prefix -g`) | writable — the place `npm link` would have used |
+| 3 | `~/.local/bin` (Linux/macOS) · `%LOCALAPPDATA%\Programs\minter\bin` (Windows) | neither of the above was writable — created, then added to `PATH` |
+
+There is no symlink into `/usr/local/bin`, because that is the one location that
+needs root, which is the step this removes. Windows gets `minter.cmd`; POSIX gets
+a `sh` shim that prefers `node` from `PATH` and falls back to the absolute one
+that installed it, since version managers move `node`.
+
+The `PATH` entry, when one is needed, is a single guarded block in the rc file of
+the shell that ran the build (`.bashrc`, `.zshrc`, fish's `config.fish`) — or the
+Windows **user** `PATH` via PowerShell's .NET setter rather than `setx`, which
+truncates at 1024 characters. A new shell picks it up; `exec $SHELL` does it in
+the current one.
+
+| To | Do |
+|---|---|
+| install nothing | `MINTER_NO_PATH=1 npm run build` |
+| install somewhere else | `MINTER_BIN_DIR=/path/to/bin npm run build` |
+| see the decision without making it | `node scripts/install-bin.cjs --verbose --dry-run` |
+| re-install and hear why | `node scripts/install-bin.cjs --verbose` |
+| leave CI alone | nothing — it is already skipped when `CI` is set (`MINTER_PATH_IN_CI=1` overrides) |
+
+Two things it cannot solve for you. The shim names the checkout that built it, so
+a moved checkout leaves a stale command — the next `npm run build` rewrites it,
+and switching `node` versions can do the same by moving the directory. And with
+two checkouts, whichever was built last is the `minter` you get: `minter
+--version` prints the build hash *and* the absolute path it is running from,
+which is the answer to which one that is.
 
 Where the config is read from stays predictable, so running it elsewhere
 neither loses your keys nor scatters logs:
@@ -268,11 +291,14 @@ neither loses your keys nor scatters logs:
 
 ## CLI reference
 
+Written `npm start -- --x` below. After the build, `minter --x` is the same
+command with the same arguments ([running it from anywhere](#running-it-from-anywhere)).
+
 | Command | What it does |
 |---|---|
-| `npm start` | Interactive wizard — keys, chain, quantity, NFT link, RPC, gas, timing |
+| `npm start` · `minter` | Interactive wizard — keys, chain, quantity, NFT link, RPC, gas, timing |
 | `npm start -- --help` | Print all CLI flags |
-| `npm start -- --version` | Which build this is and the path it runs from — the answer when a `minter` on `PATH` disagrees with the checkout you just pulled |
+| `npm start -- --version` · `minter --version` | Which build this is and the absolute path it runs from — the answer when a `minter` on `PATH` disagrees with the checkout you just pulled |
 | `npm start -- --fcfs <slug\|0x…>` | FCFS/allowlist/OVR mode — multi-phase discovery, per-wallet pre-fetch, gas polling |
 | `npm start -- --scatter <slug>` | Mint a Scatter.art collection — the Scatter API builds the transaction (proof + signature included) |
 | `npm start -- --eligibility <slug\|0x…>` | Dry-run eligibility check — lists all active phases, whether your wallet can target each, and how many tokens it can mint |
