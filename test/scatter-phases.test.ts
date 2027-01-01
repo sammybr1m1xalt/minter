@@ -24,6 +24,7 @@ import path from "node:path";
 import { listStatus, matchList, rankLists, type ScatterList } from "../src/scatter";
 import {
   chooseScatterPhase,
+  planScatterWait,
   runtimePhaseStatus,
   type ScatterPhaseReport,
 } from "../src/scatter-mint";
@@ -330,5 +331,116 @@ describe("the report is what both surfaces print, and the choice is pinned", () 
     const sm = src("src/scatter-mint.ts");
     expect(sm).toContain("parsePriceSpec(opts.maxPrice");
     expect(sm).toContain("per NFT ceiling");
+  });
+});
+
+// ── Scheduling ──────────────────────────────────────────────────────────────
+// "It auto-fired" was the bug report: --at and --when-open were parsed, passed to
+// the FCFS/OpenSea branch, and never reached Scatter at all, so pointing the tool
+// at a drop whose only usable phase opened later minted immediately (or refused)
+// with no way to say "wait".
+describe("scheduling a phase that has not opened", () => {
+  const future = (mins: number) => new Date(NOW + mins * 60_000).toISOString();
+
+  const soldOut = report({ index: 1, list: FREE });
+  const openNow = report({
+    index: 2, list: PUBLIC, usable: true, reason: null, status: "live",
+    statusLabel: "LIVE — 1427 of 1427 left, 15 for this wallet", statusEvidence: "…",
+    listMinted: 0, listLeft: 1427, walletCanMint: 15, walletLimit: 15, listLimit: 1427,
+  });
+  const later = report({
+    index: 3, list: list({ id: "later", name: "allowlist", start_time: future(30), token_price: "0.001" }),
+    status: "not-yet-live", statusLabel: "NOT YET LIVE — opens in 30.0min",
+    statusEvidence: "opens in 30.0min", usable: false, reason: "opens in 30.0min",
+  });
+  const soon = report({
+    index: 4, list: list({ id: "soon", name: "early", start_time: future(5), token_price: "0.002" }),
+    status: "not-yet-live", statusLabel: "NOT YET LIVE — opens in 5.0min",
+    statusEvidence: "opens in 5.0min", usable: false, reason: "opens in 5.0min",
+  });
+
+  it("fires now when nothing asked it to wait", () => {
+    const w = planScatterWait({ reports: [soldOut, openNow], nowMs: NOW });
+    expect(w.kind).toBe("none");
+    expect(w.fireAtMs).toBe(null);
+  });
+
+  it("waits until --at", () => {
+    const at = NOW + 120_000;
+    const w = planScatterWait({ reports: [openNow], nowMs: NOW, atMs: at });
+    expect(w.kind).toBe("at");
+    expect(w.fireAtMs).toBe(at);
+    expect(w.reason).toContain("--at");
+  });
+
+  it("treats a past --at as now rather than an error", () => {
+    const w = planScatterWait({ reports: [openNow], nowMs: NOW, atMs: NOW - 60_000 });
+    expect(w.kind).toBe("none");
+    expect(w.fireAtMs).toBe(null);
+    expect(w.reason).toContain("already passed");
+  });
+
+  it("waits for the EARLIEST opening phase under --when-open", () => {
+    const w = planScatterWait({ reports: [soldOut, later, soon], nowMs: NOW, whenOpen: true });
+    expect(w.kind).toBe("phase-open");
+    expect(w.target?.list.name).toBe("early");
+    expect(w.fireAtMs).toBe(Date.parse(soon.list.start_time!));
+  });
+
+  it("fires immediately under --when-open when a phase is already open", () => {
+    const w = planScatterWait({ reports: [soldOut, openNow, later], nowMs: NOW, whenOpen: true });
+    expect(w.kind).toBe("none");
+    expect(w.fireAtMs).toBe(null);
+    expect(w.reason).toContain("already open");
+  });
+
+  it("refuses --when-open when nothing is going to open", () => {
+    const w = planScatterWait({ reports: [soldOut], nowMs: NOW, whenOpen: true });
+    expect(w.error).toBeTruthy();
+    expect(w.error).toContain("no phase is going to open");
+  });
+
+  it("schedules the phase named by --phase when it has not opened", () => {
+    const w = planScatterWait({ reports: [soldOut, openNow, later], nowMs: NOW, phaseSpec: "allowlist" });
+    expect(w.kind).toBe("phase-open");
+    expect(w.target?.list.name).toBe("allowlist");
+    expect(w.fireAtMs).toBe(Date.parse(later.list.start_time!));
+  });
+
+  it("does not wait for a phase that is sold out or ended — waiting cannot fix it", () => {
+    for (const spec of ["free mint"]) {
+      const w = planScatterWait({ reports: [soldOut, openNow], nowMs: NOW, phaseSpec: spec });
+      expect(w.error).toBeTruthy();
+      expect(w.error).toContain("cannot mint right now");
+    }
+  });
+
+  it("refuses to schedule a phase whose window is unknown, instead of guessing a time", () => {
+    const unknown = report({
+      index: 5, list: list({ id: "u", name: "mystery", start_time: null, end_time: null }),
+      status: "unknown", statusLabel: "UNKNOWN — window unknown", statusEvidence: "window unknown",
+      usable: false, reason: "window unknown",
+    });
+    const w = planScatterWait({ reports: [unknown], nowMs: NOW, phaseSpec: "mystery" });
+    expect(w.error).toBeTruthy();
+    // No start time means no schedule: say which phase, and why it cannot be one.
+    expect(w.error).toContain("mystery");
+    expect(w.error).toContain("window unknown");
+  });
+
+  it("is wired into the run: the CLI waits, re-reads at T-0 and sends nothing before", () => {
+    const cli = src("src/scatter-mint.ts");
+    expect(cli).toContain("planScatterWait(");
+    expect(cli).toContain("await waitForMintTime(when, 0)");
+    expect(cli).toContain("Re-read at fire time:");
+    expect(cli).toContain("Nothing is sent before then");
+    const idx = src("src/index.ts");
+    expect(idx).toContain("whenOpen: flags.whenOpen");
+    expect(idx).toContain("at: flags.at");
+    const wiz = src("src/wizard.ts");
+    expect(wiz).toContain("await waitForMintTime(fireAt, 0)");
+    // The interactive path asks the same question the OpenSea flow asks about a
+    // stage that has not started.
+    expect(wiz).toContain("promptTiming(new Date(Date.parse(soonest.list.start_time!)))");
   });
 });

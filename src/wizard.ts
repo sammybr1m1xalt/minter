@@ -90,6 +90,7 @@ import {
   reportScatterPhases,
   printScatterPhases,
   chooseScatterPhase,
+  planScatterWait,
   executeScatterMint,
   describeScatterPlan,
   runScatterBranchCli,
@@ -525,6 +526,8 @@ export async function runWizard(log: RunLogger, opts: WizardOptions = {}): Promi
       quantity,
       rpcUrls,
       provider,
+      at: opts.at ?? null,
+      whenOpen: opts.whenOpen ?? null,
     });
     closePrompts();
     return;
@@ -2718,14 +2721,79 @@ async function runScatterWizardBranch(args: {
   quantity: number;
   rpcUrls: string[];
   provider: JsonRpcProvider;
+  /** --at / --when-open, so a phase that has not opened can be scheduled. */
+  at?: string | null;
+  whenOpen?: boolean | null;
 }): Promise<void> {
   const { log, scatter, wallets, quantity, rpcUrls, provider } = args;
+  const chainName =
+    resolveChain(chainKeyFromId(scatter.chainId) ?? "ethereum")?.name ?? "unknown";
   console.log(chalk.bold.white("\nScatter mint"));
   console.log(
     chalk.gray(
       `  ${scatter.name} · ${scatter.numItems ?? "?"}/${scatter.maxItems ?? "?"} minted`
     )
   );
+
+  // ── Scheduling ────────────────────────────────────────────────────────────
+  // A phase that has not opened yet is a wait, not a dead end. --at and
+  // --when-open schedule it directly; otherwise the phase report is shown and
+  // the operator is asked whether to wait for the next opening — the same
+  // question the OpenSea flow asks about a stage that has not started.
+  let printedAtFireTime = false;
+  {
+    const probe = wallets[0];
+    const reports0 = await reportScatterPhases({
+      slug: scatter.slug,
+      collection: scatter,
+      wallet: probe,
+      quantity,
+      provider,
+    });
+
+    const soonest = reports0
+      .filter((r) => r.status === "not-yet-live")
+      .sort((a, b) => (a.list.start_time ?? "").localeCompare(b.list.start_time ?? ""))[0];
+    const anyUsable = reports0.some((r) => r.usable);
+
+    let fireAt: Date | null = null;
+    if (args.at) {
+      fireAt = new Date(parseWhen(args.at) * 1000);
+    } else if (args.whenOpen) {
+      if (!soonest && !anyUsable) throw new Error("--when-open: no phase is going to open.");
+      if (soonest) fireAt = new Date(Date.parse(soonest.list.start_time!));
+    } else if (!anyUsable && soonest) {
+      // Nothing is mintable now and a phase is coming: ask, exactly as the
+      // OpenSea flow asks about a stage that has not started.
+      printScatterPhases(reports0, { collection: scatter, wallet: probe.address, chainName });
+      const prompted = await promptTiming(new Date(Date.parse(soonest.list.start_time!)));
+      if (!prompted.targetStart) {
+        // Declining a wait must not silently mint something else.
+        console.log(chalk.yellow("\n  Not scheduled — nothing was sent.\n"));
+        closePrompts();
+        return;
+      }
+      fireAt = prompted.targetStart;
+    }
+
+    if (fireAt && fireAt.getTime() > Date.now()) {
+      printScatterPhases(reports0, { collection: scatter, wallet: probe.address, chainName });
+      console.log(chalk.bold.white(`\n⏰ Scheduled — firing ${formatLocalTime(fireAt)}`));
+      console.log(chalk.gray(`  Nothing is sent before then. Ctrl-C ends the wait.`));
+      log.field("scheduled_at", String(Math.floor(fireAt.getTime() / 1000)));
+      await waitForMintTime(fireAt, 0);
+      const after = await reportScatterPhases({
+        slug: scatter.slug,
+        collection: scatter,
+        wallet: probe,
+        quantity,
+        provider,
+      });
+      console.log(chalk.gray("\n  Re-read at fire time:"));
+      printScatterPhases(after, { collection: scatter, wallet: probe.address, chainName });
+      printedAtFireTime = true;
+    }
+  }
 
     let succeeded = 0;
     for (let i = 0; i < wallets.length; i++) {
@@ -2744,7 +2812,7 @@ async function runScatterWizardBranch(args: {
           quantity,
           provider,
         });
-        printScatterPhases(reports, {
+        if (!(printedAtFireTime && i === 0)) printScatterPhases(reports, {
           collection: scatter,
           wallet: wallet.address,
           chainName: (() => {

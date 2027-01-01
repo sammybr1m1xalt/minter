@@ -1053,6 +1053,8 @@ async function main(): Promise<void> {
         phase: flags.phase,
         yes: flags.yes,
         maxPrice: flags.maxPrice,
+        at: flags.at,
+        whenOpen: flags.whenOpen,
       });
       log.info("Scatter branch completed successfully");
       log.end();

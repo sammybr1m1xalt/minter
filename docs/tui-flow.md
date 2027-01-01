@@ -1222,3 +1222,43 @@ cannot be minted by a later fall-through.
 the ranking; it is wrong about being asked a question whose answer is then acted on as a
 verdict.
 
+## 23. Waiting for a phase instead of firing at whatever is open
+
+`--at` and `--when-open` were parsed, handed to the FCFS/OpenSea branch and **never reached
+Scatter at all**. Pointing the tool at a drop whose usable phase opened in ten minutes
+therefore fired at once at whatever else was open — the report was right, the timing was not
+the operator's.
+
+Scheduling is decided once per collection, before the wallet loop, by
+`planScatterWait` — in this order:
+
+| input | behaviour |
+| --- | --- |
+| `--at <time>` | fire at that time. A time already past means *now*, and says so |
+| `--when-open` | fire at the first phase that opens; if one is open already, that is now |
+| `--phase <n\|name>` on a phase that has not opened | wait for **that** phase |
+| `--phase` on a sold-out or ended phase | refused — waiting cannot bring it back |
+| nothing | fire now. Waiting is never inferred from the state |
+| interactive, nothing mintable, a phase coming | prints the report and asks *"Fire when the phase opens?"*, as the OpenSea flow does |
+
+```
+⏰ Scheduled — --at 01/01/2027, 3:30:04 PM UTC
+  Fires 01/01/2027, 3:30:04 PM UTC (15s from now)
+  Nothing is sent before then. Ctrl-C ends the wait.
+  …  Waiting... 14s remaining  🟢 FIRING!
+  Re-read at fire time:
+  …  (the whole phase report again, fresh)
+```
+
+Two properties matter more than the countdown:
+
+- **The state is re-read at T-0.** A plan built twenty minutes early is a guess about
+  supply, price and caps; the re-read prints the report again so the decision is made on
+  what is true at the trigger, not at the schedule.
+- **The report is not printed twice.** The fire-time re-read suppresses the first wallet's
+  duplicate; later wallets still print their own, because eligibility and cap use are per
+  wallet.
+
+Nothing here invents a deadline. `--at`, `--phase` and `--when-open` all name a real
+absolute time, and Ctrl-C ends the wait — the same rule the token sniper follows.
+

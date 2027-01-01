@@ -49,7 +49,9 @@ import type { GasMode } from "./sell-after-mint";
 import { swallow } from "./swallow";
 import { requireChain } from "./chain-choice";
 import { rpcProvider } from "./rpc-provider";
-import { formatLocalTime } from "./time-format";
+import { formatLocalTime, formatRemaining } from "./time-format";
+import { waitForMintTime } from "./timer";
+import { parseWhen } from "./schedule";
 
 /** How many of the fastest endpoints to fire at before escalating to the rest. */
 const BLAST_FIRST_WAVE = 2;
@@ -491,6 +493,129 @@ export async function reportScatterPhases(args: {
     });
   }
   return out;
+}
+
+/**
+ * When, if at all, to wait before minting.
+ *
+ * A Scatter phase that has not opened yet is the one case where firing is wrong
+ * and waiting is the whole point — and the CLI used to fire immediately with no
+ * way to say otherwise: `--at` and `--when-open` were parsed, handed to the
+ * FCFS/OpenSea branch, and never reached this one. Pointing the tool at a drop
+ * whose only usable phase opened in ten minutes minted nothing and never said it
+ * could have waited.
+ *
+ * The rules, in the order they are applied:
+ *
+ *   --at <time>      fire at that time. A time already past is not an error: it
+ *                    means "now", and the run says so.
+ *   --when-open      fire at the first phase that opens. If one is open already,
+ *                    that is now.
+ *   --phase <n|name> pinning a phase that has not opened schedules THAT phase.
+ *                    Pinning one that is sold out or ended does not: waiting
+ *                    cannot bring it back, so it is refused with the reason.
+ *   (nothing)        fire now — scheduling is never guessed from the state; an
+ *                    operator who wants to wait says so.
+ */
+export type ScatterWaitKind = "none" | "at" | "phase-open";
+
+export interface ScatterWaitPlan {
+  kind: ScatterWaitKind;
+  /** Absolute ms to fire at, or null to fire now. */
+  fireAtMs: number | null;
+  /** The phase the wait is aimed at, when it is one. */
+  target: ScatterPhaseReport | null;
+  /** What will happen, in one line. */
+  reason: string;
+  error?: string;
+}
+
+export function planScatterWait(args: {
+  reports: ScatterPhaseReport[];
+  nowMs: number;
+  /** --at, already parsed to ms. */
+  atMs?: number | null;
+  whenOpen?: boolean;
+  /** --phase */
+  phaseSpec?: string | null;
+}): ScatterWaitPlan {
+  const { reports, nowMs } = args;
+  const openNow = reports.filter((r) => r.usable);
+  const future = reports
+    .filter((r) => r.status === "not-yet-live")
+    .sort((a, b) => (a.list.start_time ?? "").localeCompare(b.list.start_time ?? ""));
+
+  // 1. --at wins: it says exactly when to fire.
+  if (args.atMs != null) {
+    if (args.atMs <= nowMs) {
+      return { kind: "none", fireAtMs: null, target: null, reason: "the --at time has already passed — firing now" };
+    }
+    return {
+      kind: "at",
+      fireAtMs: args.atMs,
+      target: null,
+      reason: `--at ${formatLocalTime(new Date(args.atMs))}`,
+    };
+  }
+
+  // 2. --phase: honour the pick, and wait for it when it simply has not opened.
+  if (args.phaseSpec) {
+    const m = matchList(reports.map((r) => r.list), args.phaseSpec);
+    if ("error" in m) return { kind: "none", fireAtMs: null, target: null, reason: "", error: m.error };
+    const pinned = reports.find((r) => r.list === m.list)!;
+    if (pinned.usable) {
+      return { kind: "none", fireAtMs: null, target: pinned, reason: `phase ${pinned.index} is open` };
+    }
+    if (pinned.status === "not-yet-live") {
+      const start = pinned.list.start_time ? Date.parse(pinned.list.start_time) : NaN;
+      if (!Number.isFinite(start)) {
+        return {
+          kind: "none", fireAtMs: null, target: pinned, reason: "",
+          error: `phase ${pinned.index} "${pinned.list.name}" has not opened and its start time is unknown — nothing to schedule against`,
+        };
+      }
+      return {
+        kind: "phase-open",
+        fireAtMs: start,
+        target: pinned,
+        reason: `waiting for phase ${pinned.index} "${pinned.list.name}" to open`,
+      };
+    }
+    return {
+      kind: "none", fireAtMs: null, target: pinned, reason: "",
+      error: `phase ${pinned.index} "${pinned.list.name}" cannot mint right now — ${pinned.statusLabel}`,
+    };
+  }
+
+  // 3. --when-open: the first phase that opens, or now if one is already open.
+  if (args.whenOpen) {
+    if (openNow.length) {
+      return { kind: "none", fireAtMs: null, target: openNow[0], reason: `phase ${openNow[0].index} "${openNow[0].list.name}" is already open` };
+    }
+    const next = future[0];
+    if (!next) {
+      return {
+        kind: "none", fireAtMs: null, target: null, reason: "",
+        error: `--when-open: no phase is going to open — ${reports.map((r) => `"${r.list.name}": ${r.statusLabel}`).join(" | ")}`,
+      };
+    }
+    const start = next.list.start_time ? Date.parse(next.list.start_time) : NaN;
+    if (!Number.isFinite(start)) {
+      return {
+        kind: "none", fireAtMs: null, target: next, reason: "",
+        error: `--when-open: phase ${next.index} "${next.list.name}" has no start time — nothing to schedule against`,
+      };
+    }
+    return {
+      kind: "phase-open",
+      fireAtMs: start,
+      target: next,
+      reason: `waiting for phase ${next.index} "${next.list.name}" to open`,
+    };
+  }
+
+  // 4. No scheduling requested.
+  return { kind: "none", fireAtMs: null, target: null, reason: "firing now" };
 }
 
 /** Print the phase report, in the shape of the OpenSea phase inventory. */
@@ -1033,6 +1158,10 @@ export interface ScatterCliOptions {
   phase?: string | null;
   /** --yes: never stop to ask — take the first phase that can mint. */
   yes?: boolean | null;
+  /** --at: fire at this time instead of now (ISO, "in 5m", "30s", "HH:MM"). */
+  at?: string | null;
+  /** --when-open: fire at the first phase that opens. */
+  whenOpen?: boolean | null;
   /** --max-price: per-NFT ceiling, in native units ("0.01", "free", "any"). */
   maxPrice?: string | null;
   /** --rbf: opt in to replace-by-fee during the receipt wait. */
@@ -1167,6 +1296,89 @@ export async function runScatterBranchCli(
   console.log(chalk.bold.white(`\n${scatter.name} (Scatter)`));
   console.log(chalk.gray(`  ${scatter.numItems ?? "?"}/${scatter.maxItems ?? "?"} minted · chain ${resolved.chainKey}`));
 
+  // Set when the report was printed at fire time, so the first wallet does not
+  // print the same block again a second later. Later wallets still print their
+  // own: eligibility and cap use are per wallet.
+  let printedAtFireTime = false;
+
+  // ── Scheduling, decided once for the collection ──────────────────────────
+  // `--at`, `--when-open` and a `--phase` that has not opened yet all mean "do
+  // not fire now". The wait happens BEFORE the wallet loop so every wallet fires
+  // against the same clock, and the state is re-read after it: a plan built
+  // twenty minutes early is a guess about supply.
+  {
+    const probe = wallets[0];
+    const provider0 = rpcProvider(rpcUrls[0], scatter.chainId, { staticNetwork: true });
+    let reports0: ScatterPhaseReport[];
+    try {
+      reports0 = await reportScatterPhases({
+        slug: scatter.slug,
+        collection: scatter,
+        wallet: probe,
+        quantity,
+        provider: provider0,
+        maxPriceWei: unitPriceCapWei ?? undefined,
+      });
+    } finally {
+      try { provider0.destroy(); } catch (e) { swallow(e, "scatter-mint.ts:scheduling"); }
+    }
+
+    const wait = planScatterWait({
+      reports: reports0,
+      nowMs: Date.now(),
+      atMs: opts.at ? parseWhen(opts.at) * 1000 : null,
+      whenOpen: Boolean(opts.whenOpen),
+      phaseSpec: opts.phase ?? null,
+    });
+    if (wait.error) {
+      console.log(chalk.yellow(`\n  ✗ ${wait.error}`));
+      log.warn(`scheduling refused: ${wait.error}`);
+      return;
+    }
+    if (wait.fireAtMs != null && wait.reason) {
+      // Print the state the decision was taken on, then the schedule.
+      printScatterPhases(reports0, {
+        collection: scatter,
+        wallet: probe.address,
+        chainName: resolveChain(resolved.chainKey)!.name,
+      });
+      const when = new Date(wait.fireAtMs);
+      console.log(chalk.bold.white(`\n⏰ Scheduled — ${wait.reason}`));
+      console.log(chalk.gray(`  Fires ${formatLocalTime(when)} (${formatRemaining(wait.fireAtMs - Date.now())} from now)`));
+      console.log(chalk.gray(`  Nothing is sent before then. Ctrl-C ends the wait.`));
+      log.field("scheduled_at", String(Math.floor(wait.fireAtMs / 1000)));
+      log.field("schedule_reason", wait.reason);
+      await waitForMintTime(when, 0);
+
+      // Re-read at T-0: the caps, the price ceiling and the phase state may all
+      // have moved while we sat here.
+      const provider1 = rpcProvider(rpcUrls[0], scatter.chainId, { staticNetwork: true });
+      try {
+        const after = await reportScatterPhases({
+          slug: scatter.slug,
+          collection: scatter,
+          wallet: probe,
+          quantity,
+          provider: provider1,
+          maxPriceWei: unitPriceCapWei ?? undefined,
+        });
+        console.log(chalk.gray(`\n  Re-read at fire time:`));
+        printScatterPhases(after, {
+          collection: scatter,
+          wallet: probe.address,
+          chainName: resolveChain(resolved.chainKey)!.name,
+        });
+        printedAtFireTime = true;
+      } finally {
+        try { provider1.destroy(); } catch (e) { swallow(e, "scatter-mint.ts:scheduling"); }
+      }
+    } else if (wait.reason && (opts.at || opts.whenOpen)) {
+      // --at in the past, or --when-open with a phase already open: say so rather
+      // than looking like the flags were ignored.
+      console.log(chalk.gray(`  ${wait.reason}`));
+    }
+  }
+
   let ok = 0;
   for (let i = 0; i < wallets.length; i++) {
     const wallet = wallets[i];
@@ -1186,11 +1398,13 @@ export async function runScatterBranchCli(
         provider,
         maxPriceWei: unitPriceCapWei ?? undefined,
       });
-      printScatterPhases(reports, {
-        collection: scatter,
-        wallet: wallet.address,
-        chainName: resolveChain(resolved.chainKey)!.name,
-      });
+      if (!(printedAtFireTime && i === 0)) {
+        printScatterPhases(reports, {
+          collection: scatter,
+          wallet: wallet.address,
+          chainName: resolveChain(resolved.chainKey)!.name,
+        });
+      }
       const choice = await chooseScatterPhase({
         reports,
         spec: opts.phase ?? null,
@@ -1199,6 +1413,17 @@ export async function runScatterBranchCli(
       });
       if ("error" in choice) {
         console.log(chalk.yellow(`  ✗ ${choice.error}`));
+        // Do not let a phase that has not opened read as a dead end: it is a
+        // scheduling decision, and it is one flag away.
+        const soon = reports.filter((r) => r.status === "not-yet-live");
+        if (soon.length && !opts.at && !opts.whenOpen) {
+          console.log(
+            chalk.gray(
+              `    Phase ${soon[0].index} "${soon[0].list.name}" opens ` +
+              `${soon[0].windowLabel.split(" → ")[0]} — --when-open waits for it, --phase ${soon[0].index} waits for that one.`
+            )
+          );
+        }
         log.warn(`W${i} refused: ${choice.error}`);
         continue;
       }

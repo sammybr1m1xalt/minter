@@ -663,6 +663,7 @@ export const ACTIONS: GuiAction[] = [
         help: "Which phase to mint from: the number from the phase report, or its name. Blank mints from the first phase that can mint.",
       },
       f.maxPrice(),
+      f.whenOpen(),
       f.at(),
       f.yes(),
       f.debug(),
