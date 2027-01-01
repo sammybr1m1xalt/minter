@@ -16,6 +16,7 @@ import { ACTIONS, actionById, actionsWithFlags, buildArgv, type GuiAction } from
 import { checkWalletPassphrase, type WalletPassCheck } from "../wallet-check";
 import { WALLET_LOCKED_EXIT } from "../../wallet-gate";
 import { buildCommit, buildStamp, buildVersion } from "../../build-identity";
+import { probePickedContracts } from "../../hot-cli";
 
 export interface JobLine {
   stream: "out" | "err";
@@ -27,6 +28,13 @@ export interface Job {
   actionId: string;
   label: string;
   argv: string[];
+  /**
+   * What to print for this run when there is no command line to print.
+   *
+   * A pick is not a command: the window imports the probe and calls it, so the console
+   * says `probing 0x… on xlayer` rather than inventing an argv (docs/tui-flow.md §16).
+   */
+  command?: string;
   startedAt: number;
   endedAt: number | null;
   exitCode: number | null;
@@ -328,6 +336,112 @@ export class GuiDriver {
     return { job, warnings };
   }
 
+  /**
+   * Probe the picked contracts — in this process, by import, with no child and no argv.
+   *
+   * A report ends with rows; a tick chooses among them. Running the command that
+   * produced the rows again is a scan nobody asked for, and a table the operator has
+   * already read. A terminal does not do that either: after a report it continues into
+   * the probe, in the process that already ran. The window cannot continue that
+   * process, so it calls the same function — `probePickedContracts`, which is
+   * `--hot`'s own post-report step (drop cap for the sending wallet, `probeHotLimit`,
+   * the generic mint builder's screen, the simulation).
+   *
+   * Everything a child supplied still holds: the job is the same shape, its lines
+   * stream through the same listeners, it ends with a code, and the wallet locked case
+   * still reports exit 3 so the window can offer the passphrase.
+   */
+  probe(
+    actionId: string,
+    values: Record<string, unknown>,
+    addresses: string[]
+  ): { job: Job; warnings: string[] } {
+    const action = actionById(actionId);
+    if (!action) throw new Error(`unknown action: ${actionId}`);
+    const picks = (addresses || []).map((a) => String(a).trim()).filter(Boolean);
+    const chainKey = String(values.chain ?? "").trim();
+    const warnings: string[] = [];
+    if (!picks.length) warnings.push("Nothing was picked: no contract was probed.");
+    if (action.needsWalletPass && !this.walletPassphrase) {
+      warnings.push(
+        "No wallet passphrase is held: the probe will stop where it needs a key, and the window will ask for it here."
+      );
+    }
+    const id = randomBytes(6).toString("hex");
+    const job: Job = {
+      id,
+      actionId: action.id,
+      label: action.label,
+      argv: [],
+      command: `probing ${picks.join(", ")} on ${chainKey}`,
+      startedAt: Date.now(),
+      endedAt: null,
+      exitCode: null,
+      lines: [],
+      dropped: 0,
+      walletUnlocked: !!(action.needsWalletPass && this.walletPassphrase),
+      walletLocked: false,
+      stopRequested: false,
+      warnings,
+    };
+    this.jobs.unshift(job);
+    if (this.jobs.length > this.maxJobs) this.jobs.pop();
+
+    const push = (stream: "out" | "err", line: string) => {
+      const entry: JobLine = { stream, line };
+      job.lines.push(entry);
+      if (job.lines.length > this.maxLines) {
+        job.lines.shift();
+        job.dropped++;
+      }
+      for (const fn of this.lineListeners) fn("line", job, entry);
+    };
+    const control = { stopped: false };
+    this.children.set(id, { stop: () => { control.stopped = true; } });
+
+    // The probe prints through the same channels a child's stdout does, so its output
+    // has to end up in the job rather than in the app's own console.
+    const restore = captureStdio((stream, line) => push(stream, line));
+    const priorPass = process.env.WALLETS_PASSPHRASE;
+    if (action.needsWalletPass && this.walletPassphrase) process.env.WALLETS_PASSPHRASE = this.walletPassphrase;
+    else delete process.env.WALLETS_PASSPHRASE;
+    process.env.FORCE_COLOR = "1";
+
+    void (async () => {
+      let code = 2;
+      try {
+        const result = await probePickedContracts({
+          addresses: picks,
+          chain: chainKey,
+          rpc: String(values.rpc ?? "")
+            .split(/[\s,]+/)
+            .filter(Boolean),
+          wallets: values.wallets === undefined || values.wallets === "" ? null : String(values.wallets),
+          newHours:
+            values.newHours === undefined || values.newHours === "" ? null : Number(values.newHours),
+          rbf: !!values.rbf,
+          yes: !!values.yes,
+          stop: () => control.stopped,
+        });
+        code = result.code;
+      } catch (e: any) {
+        push("err", `❌ the probe failed: ${e?.message ?? e}`);
+        code = 2;
+      } finally {
+        restore();
+        if (priorPass === undefined) delete process.env.WALLETS_PASSPHRASE;
+        else process.env.WALLETS_PASSPHRASE = priorPass;
+        job.exitCode = code;
+        job.walletLocked = code === WALLET_LOCKED_EXIT;
+        job.endedAt = Date.now();
+        this.children.delete(id);
+        for (const fn of this.endListeners) fn("end", job);
+      }
+    })();
+
+    return { job, warnings };
+  }
+
   stop(jobId: string): boolean {
     const handle = this.children.get(jobId);
     if (!handle) return false;
@@ -355,4 +469,40 @@ export class GuiDriver {
 /** The argv a human would type, for the preview line. */
 export function displayCommand(argv: string[]): string {
   return ["minter", ...argv.map(shellQuote)].join(" ");
+}
+
+/**
+ * Route `console.log`/`console.error` (and anything else writing to the process
+ * streams) into a line callback, and give back the undo.
+ *
+ * The probe is CLI code: it prints with `console.log` and expects a terminal. In the
+ * window there is no terminal to print to — the Output pane is the terminal — so the
+ * lines are captured where they are written and pushed into the job.
+ */
+export function captureStdio(onLine: (stream: "out" | "err", line: string) => void): () => void {
+  const savedOut = process.stdout.write.bind(process.stdout);
+  const savedErr = process.stderr.write.bind(process.stderr);
+  const buffer = { out: "", err: "" };
+  const wrap = (stream: "out" | "err", saved: typeof savedOut) =>
+    ((chunk: any, encoding?: any, cb?: any) => {
+      buffer[stream] += String(chunk);
+      const parts = buffer[stream].split("\n");
+      buffer[stream] = parts.pop() ?? "";
+      for (const line of parts) onLine(stream, line);
+      // The callback shape of write() still has to be honoured by whoever called it.
+      const done = typeof encoding === "function" ? encoding : cb;
+      if (typeof done === "function") done();
+      return true;
+    }) as typeof savedOut;
+  (process.stdout as any).write = wrap("out", savedOut);
+  (process.stderr as any).write = wrap("err", savedErr);
+  return () => {
+    // Anything written without a trailing newline is still a line.
+    if (buffer.out) onLine("out", buffer.out);
+    if (buffer.err) onLine("err", buffer.err);
+    buffer.out = "";
+    buffer.err = "";
+    (process.stdout as any).write = savedOut;
+    (process.stderr as any).write = savedErr;
+  };
 }

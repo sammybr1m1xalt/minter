@@ -152,7 +152,7 @@ describe("app assets", () => {
       expect(js.includes(`addEventListener("${ev}"`), `the press ignores ${ev}`).toBe(true);
     }
     expect(js).toMatch(/function onPress\(event\)[\s\S]{0,220}?if \(!action\.canSend\) \{[\s\S]{0,60}?void run\(\);/);
-    expect(js).toMatch(/function beginHold\(event\)[\s\S]{0,160}?!action\.canSend/);
+    expect(js).toMatch(/function beginHold\(event, probeAddresses[\s\S]{0,160}?!action\.canSend/);
     // Complete, not merely close: the fill is a real fraction of HOLD_MS.
     expect(js).toMatch(/fraction = Math\.min\(1, \(Date\.now\(\) - holdStart\) \/ HOLD_MS\)/);
     // The bar says what it is doing, and the state it reads is the action's own.

@@ -79,6 +79,10 @@
      * failure.
      */
     awaitingTarget: null,
+    /** Last run's display line, for runs that have no argv (a picked-contract probe). */
+    lastCommand: null,
+    /** Lines that arrived for a job before it was adopted, keyed by job id. */
+    heldLines: new Map(),
     /** The argv the running child was given, so endings can be read back from it. */
     lastArgv: [],
   };
@@ -593,18 +597,21 @@
       return c;
     };
     const actHereEl = () => {
-      // The ticks are already in this action's own field (`writePicks` on each tick),
-      // and for a named contract that field is the probe: `--hot --target 0x…` builds
-      // no table and runs no scan (§15). So this is the window's spelling of what a
-      // terminal does by simply continuing, and it comes first.
+      // The pick is a CONTRACT, not a command. Nothing is spawned and nothing is
+      // re-scanned: the main process imports `--hot`'s own post-report probe
+      // (`probePickedContracts`) and runs it on the addresses ticked here, so the
+      // console says `probing 0x…` and the screen and simulation happen under it
+      // (§16). A terminal does the same thing by continuing after its report.
       const go = el("button", "btn tiny rp-go", pickButtonLabel(plan, state.picked.size));
       go.type = "button";
       go.disabled = !state.picked.size;
-      go.title = "Probe the picked contract here — one contract, no re-scan.";
+      go.title = "Probe the picked contract here — no command, no re-scan.";
       go.addEventListener("click", () => {
         if (state.running) return;
-        if (action.canSend) beginHold(null);
-        else void run();
+        const rows = state.reported.rows.filter((r) => state.picked.has(keyFor(plan.kind, r)));
+        const addresses = plan.kind === "contract" ? rows.map((r) => r.address).filter(Boolean) : null;
+        if (action.canSend) beginHold(null, addresses);
+        else void run(false, addresses);
       });
       return go;
     };
@@ -1187,7 +1194,7 @@
     const prev = state.prev;
     if (!prev || !prev.lines.length) return;
     const fold = el("details", "prev-run");
-    const cmd = prev.argv && prev.argv.length ? ` · minter ${prev.argv.join(" ")}` : "";
+    const cmd = prev.command ? ` · ${prev.command}` : prev.argv && prev.argv.length ? ` · minter ${prev.argv.join(" ")}` : "";
     fold.appendChild(
       el("summary", "prev-sum", `previous run · ${prev.lines.length} line${prev.lines.length === 1 ? "" : "s"}${cmd}`)
     );
@@ -1656,7 +1663,7 @@
   let holdTimer = null;
   let holdStart = 0;
 
-  function beginHold(event) {
+  function beginHold(event, probeAddresses = null) {
     const action = state.selected;
     if (!action || !action.canSend || state.running) return;
     if (event && event.type === "keydown" && event.repeat) return;
@@ -1670,7 +1677,7 @@
       if (fraction < 1) holdTimer = requestAnimationFrame(step);
       else {
         cancelHold(true);
-        void run();
+        void run(false, probeAddresses);
       }
     };
     holdTimer = requestAnimationFrame(step);
@@ -1736,7 +1743,7 @@
     beginHold(event);
   }
 
-  async function run(afterUnlock = false) {
+  async function run(afterUnlock = false, probeAddresses = null) {
     const action = state.selected;
     if (!action) return;
     if (afterUnlock) state.autoRerunUsed = true;
@@ -1761,15 +1768,21 @@
     // Snapshot before the await: by the time the run is accepted, lastArgv and the
     // exit word already describe the new job.
     const previous = state.lines.length
-      ? { lines: state.lines.slice(), argv: (state.lastArgv || []).slice(), exitWord: state.lastExitWord }
+      ? { lines: state.lines.slice(), argv: (state.lastArgv || []).slice(), command: state.lastCommand, exitWord: state.lastExitWord }
       : null;
-    const res = await api.run(action.id, VM.collect(action, state.values));
+    const values = VM.collect(action, state.values);
+    // `probeAddresses` means the pick was pressed: the probe is imported and called,
+    // and no command line exists to run (or to show).
+    const res = probeAddresses
+      ? await api.probe(action.id, values, probeAddresses)
+      : await api.run(action.id, values);
     if (!res.ok) {
       toast(res.error, "bad");
       return;
     }
     state.jobId = res.jobId;
     state.lastArgv = res.argv || [];
+    state.lastCommand = res.command || null;
     state.awaitingTarget = null;
     state.prev = previous;
     state.lines = [];
@@ -1785,14 +1798,24 @@
     paintRunNote();
     $("stop").hidden = false;
     $("job-head").hidden = false;
-    $("job-cmd").textContent = VM.formatArgv(res.argv);
+    $("job-cmd").textContent = res.command || VM.formatArgv(res.argv);
     $("job-time").textContent = "0.0s";
     setJobState(null);
     startTimer();
     startAgeTick();
     $("run-progress").hidden = false;
     setView("console");
-    appendLine("out", `$ ${VM.formatArgv(res.argv)}`);
+    appendLine("out", `$ ${res.command || VM.formatArgv(res.argv)}`);
+    const held = state.heldLines.get(res.jobId) || [];
+    state.heldLines.delete(res.jobId);
+    for (const entry of held) {
+      state.lastLineAt = Date.now();
+      state.lines.push(entry);
+      appendLine(entry.stream, entry.line);
+    }
+    // Nothing else is waiting for those ids, and a job that ended unfollowed would
+    // otherwise hold its lines for the life of the window.
+    for (const id of [...state.heldLines.keys()]) if (id !== state.jobId) state.heldLines.delete(id);
 
     const box = $("warnings");
     box.textContent = "";
@@ -1834,7 +1857,9 @@
     );
     // Whether the child was already told what to act on: `--target`, `--select` or
     // `--token-id`, in any position.
-    const sentPick = (state.lastArgv || []).some(
+    // A probe job has no argv: its pick IS the addresses it was handed, so it counts
+    // as told-what-to-act-on without a flag to point at.
+    const sentPick = !!state.lastCommand || (state.lastArgv || []).some(
       (a) => a === "--target" || String(a).startsWith("--target=") ||
         a === "--select" || String(a).startsWith("--select=") ||
         a === "--token-id" || String(a).startsWith("--token-id=")
@@ -2182,7 +2207,18 @@
       $("jump-latest").hidden = true;
     });
 
-    api.onLine(({ stream, line }) => {
+    api.onLine(({ jobId, stream, line }) => {
+      // A line can arrive before the window has adopted its job: an in-process probe
+      // starts printing the moment it is called, while the id it belongs to is still
+      // in flight (§16), and `run()` clears the pane when that id lands. Held here,
+      // replayed there — otherwise the probe's own first lines are wiped by the very
+      // answer that started it.
+      if (jobId && (!state.running || jobId !== state.jobId)) {
+        const held = state.heldLines.get(jobId) || [];
+        held.push({ stream, line });
+        state.heldLines.set(jobId, held);
+        return;
+      }
       state.lastLineAt = Date.now();
       state.lines.push({ stream, line });
       appendLine(stream, line);

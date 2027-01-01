@@ -612,3 +612,59 @@ One rule still holds from §10: the window cannot continue in-process the way a 
 does — the menu spawns the CLI with inherited stdio and the pick happens *inside* that
 process. The window has to start a new one, so "just like a terminal" means "the same
 probe the terminal reaches", which is what `--target 0x…` now is.
+
+## 16. A pick runs the probe, not the command
+
+§15 left one thing wrong and this section is that correction. The window's pick still
+*spawned* `minter --hot --chain xlayer --target 0x…`. It did not scan — §12 saw to that —
+but it was still the command that produced the rows, started again to act on one of
+them, and the console showed a command line for work that is not a command.
+
+A terminal never does that. After a report, `--hot` continues *into* the probe in the
+process that already ran: `fetchPublicDrop` for the sending wallet, `probeHotLimit`, the
+generic mint builder's full pre-mint screen, the simulation. Nothing is re-decided, so
+nothing is re-run.
+
+The window cannot continue that process. What it can do — and now does — is call the same
+function:
+
+```
+pick  →  GuiDriver.probe()  →  hot-cli.ts probePickedContracts()  →  runTargets()  →  targetOne()
+```
+
+- `runTargets` is new and is the old inline loop from `runHotCli`, extracted: the CLI's
+  post-report step and the window's pick now go through one copy of it, so the two cannot
+  drift. The CLI's `--hot` path calls it with the rows it has; the window calls it with
+  bare rows for the addresses that were ticked.
+- `probePickedContracts` (exported) is what the window imports. It resolves the chain
+  (unknown is a refusal, never a default), the RPCs, `--new` if it was set, and the
+  wallets, prints what it is doing, and probes.
+- The driver's `probe()` is a job like any other — same line stream, same exit code, same
+  wallet-locked → exit 3 — but there is **no argv at all** (`argv: []`) and no child. The
+  console header says `probing 0x… on xlayer`, and the pane says:
+
+```
+$ probing 0xe538905cf8410324e03a5a23c1c177a474d59b2b on xlayer
+xlayer — probing the picked contract 0xe538905cf8410324e03a5a23c1c177a474d59b2b
+  no scan, no table: the pre-mint screen and the simulation run here, on what was picked.
+❌ Pre-mint screen blocked 0xe538…0223: nothing was sent.
+   info: erc165-absent — …
+exit 2, 8.3s
+```
+
+The probe prints with `console.log`, because it is CLI code. In the window there is no
+terminal to print to, so `captureStdio` routes the process streams into the job while the
+probe runs and puts them back when it ends.
+
+### Two things this cost, said plainly
+
+- **A line race.** The probe starts printing the moment it is called, which can be before
+  the window has adopted the job id — and adopting it clears the pane. The first run of
+  this lost exactly those lines. The renderer now holds lines for a job it has not adopted
+  and replays them when it does.
+- **Stop is cooperative.** A child was killed with SIGTERM; a function cannot be. The
+  probe is checked between contracts, and what it has not reached is reported as
+  cancelled, not failed. A contract already in flight finishes.
+
+`test/gui-driver.test.ts` pins the contract that matters: a pick spawns nothing, has no
+argv, and its output lands in the job.

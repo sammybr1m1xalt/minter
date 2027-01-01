@@ -136,6 +136,14 @@ function registerIpc(): void {
   });
   ipcHandle("wallet:state", () => d.walletState());
 
+  ipcHandle("run:probe", (actionId: string, values: Record<string, unknown>, addresses: string[]) => {
+    try {
+      const { job, warnings } = d.probe(actionId, values, addresses);
+      return { ok: true, jobId: job.id, argv: job.argv, command: job.command, warnings };
+    } catch (e: any) {
+      return { ok: false, error: e?.message ?? String(e) };
+    }
+  });
   ipcHandle("run:start", (actionId: string, values: Record<string, unknown>) => {
     try {
       const { job, warnings } = d.start(actionId, values);

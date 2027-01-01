@@ -92,6 +92,7 @@ export function bridgeSource(token: string): string {
     walletState: () => call("wallet:state"),
 
     run: (actionId, values) => call("run:start", actionId, values),
+    probe: (actionId, values, addresses) => call("run:probe", actionId, values, addresses),
     stop: (jobId) => call("run:stop", jobId),
     listJobs: () => call("jobs:list"),
     replay: (jobId) => call("jobs:replay", jobId),

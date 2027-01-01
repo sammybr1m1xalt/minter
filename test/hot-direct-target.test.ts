@@ -147,8 +147,10 @@ describe("the run takes the direct branch before any scan", () => {
   });
 
   it("does not print a rank for a contract that was never ranked", () => {
-    // The note and the outcome lines use the address for a named pick.
-    expect(src).toMatch(/note: \$\{named \? t\.row\.address : `rank \$\{rank\} \(\$\{t\.row\.address\}\)`\}/);
-    expect(src).toContain("const targetLabel = (rank: number) =>");
+    // The note and the outcome lines use the address for a named pick. The wording
+    // lives where the picks are turned into `TargetPick`s (§16 moved the loop itself
+    // into `runTargets`, so the noun is decided once, here).
+    expect(src).toContain("label: namedAddresses ? `target ${hit.row.address}` : `target ${rank}`");
+    expect(src).toContain("note: namedAddresses ? hit.row.address : `rank ${rank} (${hit.row.address})`");
   });
 });

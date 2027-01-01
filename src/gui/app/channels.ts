@@ -30,6 +30,15 @@ export function handleChannel(d: GuiDriver, channel: string, args: unknown[]): u
       const { job, warnings } = d.start(String(args[0]), (args[1] ?? {}) as Record<string, unknown>);
       return { ok: true, jobId: job.id, argv: job.argv, warnings };
     }
+    case "run:probe": {
+      // A pick is not a command: the driver imports the probe and runs it here.
+      const { job, warnings } = d.probe(
+        String(args[0]),
+        (args[1] ?? {}) as Record<string, unknown>,
+        (args[2] ?? []) as string[]
+      );
+      return { ok: true, jobId: job.id, argv: job.argv, command: job.command, warnings };
+    }
     case "run:stop":
       return d.stop(String(args[0]));
     case "jobs:list":

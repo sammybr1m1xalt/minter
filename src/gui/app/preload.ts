@@ -24,6 +24,13 @@ export interface MinterBridge {
   forget: () => Promise<unknown>;
   walletState: () => Promise<unknown>;
   run: (actionId: string, values: Record<string, unknown>) => Promise<unknown>;
+  /**
+   * Probe the picked contracts without running a command.
+   *
+   * No argv, because nothing is spawned: the main process imports `--hot`'s own
+   * post-report probe and calls it on the addresses that were ticked.
+   */
+  probe: (actionId: string, values: Record<string, unknown>, addresses: string[]) => Promise<unknown>;
   stop: (jobId: string) => Promise<boolean>;
   listJobs: () => Promise<unknown[]>;
   replay: (jobId: string) => Promise<unknown>;
@@ -43,6 +50,7 @@ const bridge: MinterBridge = {
   walletState: () => ipcRenderer.invoke("wallet:state"),
 
   run: (actionId, values) => ipcRenderer.invoke("run:start", actionId, values),
+  probe: (actionId, values, addresses) => ipcRenderer.invoke("run:probe", actionId, values, addresses),
   stop: (jobId) => ipcRenderer.invoke("run:stop", jobId),
   listJobs: () => ipcRenderer.invoke("jobs:list"),
   replay: (jobId) => ipcRenderer.invoke("jobs:replay", jobId),

@@ -1368,6 +1368,193 @@ function logRpcHint(chain: ChainProfile, detail: string): void {
   }
 }
 
+/** One contract, as the loop needs it: what to probe, and what to call it. */
+interface TargetPick {
+  row: Enriched;
+  chain: ChainProfile;
+  rpc: string[];
+  /** How a tally line names it: `target 3`, or `target 0x…`. */
+  label: string;
+  /** How the pre-screen note names it: `rank 3 (0x…)`, or `0x…`. */
+  note: string;
+  /** Prefix for the per-target header when several are run; empty for a named pick. */
+  header: string;
+}
+
+/**
+ * Probe each pick, in order, and say what happened to each.
+ *
+ * This is the part of `--hot` that runs *after* the report — the SeaDrop cap for the
+ * sending wallet, `probeHotLimit`, the generic mint builder's full screen, the
+ * simulation — and it is deliberately its own function. The CLI reaches it after a
+ * pick; the window reaches it directly, on the contracts that were picked, without
+ * re-running the command that produced them (docs/tui-flow.md §16).
+ *
+ * One failure never aborts the rest: a blocked contract is reported and the next one
+ * is probed.
+ */
+export async function runTargets(
+  selected: TargetPick[],
+  wallets: HotWallet[],
+  args: HotArgs,
+  rbfOpts: RbfOptions,
+  stop?: () => boolean
+): Promise<{ sent: number; cancelled: number; failed: number }> {
+  let sent = 0;
+  let cancelled = 0;
+  let failed = 0;
+  for (let i = 0; i < selected.length; i++) {
+    if (stop?.()) {
+      // Stopped by the operator: what was not reached is not a failure.
+      cancelled += selected.length - i;
+      console.log(chalk.gray(`  – stopped: ${selected.length - i} of ${selected.length} not probed.`));
+      break;
+    }
+    const t = selected[i];
+    if (t.row.tokenLike) {
+      // Reported means targetable: the row is sent to like any other. It is a token
+      // mint, so the pre-mint screen is what decides — and it says so, with findings,
+      // rather than this loop guessing on the table's behalf.
+      console.log(
+        chalk.gray(
+          `  note: ${t.note} is ${kindArticle(t.row.type)} mint — the pre-mint screen decides whether a mint can be built.`
+        )
+      );
+    }
+    if (selected.length > 1) {
+      console.log(
+        chalk.bold.white(`\n── target ${i + 1}/${selected.length}: ${t.header}${t.row.address} (${t.chain.key}) ──`)
+      );
+    }
+    const wallet = wallets[i % wallets.length];
+    const outcome = await targetOne(t.row, t.chain, t.rpc, args, wallet, rbfOpts);
+    if (outcome.status === "sent") {
+      sent++;
+      console.log(chalk.green(`  ✓ ${t.label} sent — ${outcome.txHash}`));
+    } else if (outcome.status === "cancelled") {
+      cancelled++;
+      console.log(
+        chalk.gray(`  – ${t.label} cancelled${outcome.reason ? `: ${outcome.reason}` : ""} — moving on.`)
+      );
+    } else {
+      failed++;
+      console.log(chalk.yellow(`  ⚠ ${t.label} failed: ${outcome.reason} — moving on.`));
+    }
+  }
+  if (selected.length > 1) {
+    console.log(
+      chalk.bold.white(`\n${sent} sent, ${cancelled} cancelled, ${failed} failed of ${selected.length} targets.`)
+    );
+  }
+  return { sent, cancelled, failed };
+}
+
+/** What a window needs to probe the contracts someone picked, and nothing else. */
+export interface ProbePickedOptions {
+  addresses: string[];
+  /** Chain key (`xlayer`), not an id: the same string the form holds. */
+  chain: string;
+  rpc?: string[];
+  wallets?: string | null;
+  newHours?: number | null;
+  rbf?: boolean;
+  yes?: boolean;
+  /** Asked between contracts: a window's Stop must not wait for the whole list. */
+  stop?: () => boolean;
+}
+
+/**
+ * Probe the picked contracts — the step a terminal reaches by continuing after a
+ * report, reached here on its own.
+ *
+ * The window must not spawn `--hot` again to act on a pick: that is the command that
+ * *birthed* the pick, and running it again is a scan the operator did not ask for (and,
+ * before §12, a table they had already read). What a terminal does after a pick is not
+ * a command at all — it is the probe below, in the process that already ran. So the
+ * probe is exported, and the window imports it: `fetchPublicDrop` for the sending
+ * wallet, `probeHotLimit`, the generic mint builder's full pre-mint screen, the
+ * simulation. The screen is what decides; the print says what it is doing.
+ *
+ * Returns counts and an exit code rather than calling `finish()`: the caller owns the
+ * process (the CLI's own runs still exit through it).
+ */
+export async function probePickedContracts(
+  o: ProbePickedOptions
+): Promise<{ sent: number; cancelled: number; failed: number; code: number }> {
+  const addresses = (o.addresses || []).map((a) => String(a).trim().toLowerCase()).filter(Boolean);
+  if (!addresses.length) return { sent: 0, cancelled: 0, failed: 0, code: 2 };
+
+  const chain = resolveChain(o.chain);
+  if (!chain) {
+    // Never assume a chain: an unknown key is a refusal, not a default.
+    console.log(chalk.red(`\n❌ Unknown chain "${o.chain}". Nothing was sent.`));
+    return { sent: 0, cancelled: 0, failed: addresses.length, code: 2 };
+  }
+  const urls = resolveRpcsForChain(chain.key, o.rpc ?? []).urls;
+  if (!urls.length) {
+    console.log(chalk.yellow(`\n${chain.key}: UNKNOWN — no RPC configured.`));
+    return { sent: 0, cancelled: 0, failed: addresses.length, code: 2 };
+  }
+
+  // A pick is a contract, not a ranking: nothing to tabulate, so the row carries the
+  // address and nothing else. Everything the probe reads, it reads again itself.
+  const rows: Enriched[] = addresses.map((address) => ({
+    address,
+    name: "",
+    type: "unknown",
+    minters: 0,
+    mints: 0,
+    cost: "unknown",
+    limit: UNKNOWN_HOT_LIMIT,
+    seadropCap: null,
+    flags: [],
+    tokenLike: false,
+    candidate: namedCandidate(address),
+  }));
+  const kept = o.newHours !== null && o.newHours !== undefined
+    ? await filterByDeployAge(rows, chain, urls, o.newHours)
+    : rows;
+  if (!kept.length) return { sent: 0, cancelled: 0, failed: 0, code: 0 };
+
+  console.log(
+    chalk.bold.white(
+      `\n${chain.key} — probing ${kept.length === 1 ? "the picked contract" : `${kept.length} picked contracts`} ` +
+        `${kept.map((r) => r.address).join(", ")}`
+    )
+  );
+  console.log(
+    chalk.gray(
+      "  no scan, no table: the pre-mint screen and the simulation run here, on what was picked."
+    )
+  );
+
+  const wallets = await loadHotWallets(o.wallets ?? null);
+  if (!wallets) {
+    // Locked, not broken: the window turns this into an offer of the passphrase.
+    console.log(chalk.red("\n❌ Could not unlock a wallet to probe as. Nothing was sent.\n"));
+    return { sent: 0, cancelled: 0, failed: kept.length, code: 3 };
+  }
+  const args: HotArgs = {
+    windows: [],
+    chains: [chain.key],
+    target: null,
+    top: kept.length,
+    newHours: o.newHours ?? null,
+    yes: !!o.yes,
+    wallets: o.wallets ?? null,
+    rbf: o.rbf ?? false,
+    rpc: o.rpc ?? [],
+  };
+  const tally = await runTargets(
+    kept.map((row) => ({ row, chain, rpc: urls, label: `target ${row.address}`, note: row.address, header: "" })),
+    wallets,
+    args,
+    { enabled: !!o.rbf },
+    o.stop
+  );
+  return { ...tally, code: tally.failed > 0 ? 2 : 0 };
+}
+
 /** Interactive multi-select over the numbered rows the scan already printed. */
 async function askTargetRanks(
   targets: Array<{ row: Enriched; chain: ChainProfile; rpc: string[] }>
@@ -1657,55 +1844,21 @@ export async function runHotCli(args: string[]): Promise<number> {
     console.log(chalk.gray(`  ${wallets.length} wallets selected — assigned round-robin to targets.`));
   }
 
-  const targetLabel = (rank: number) => (namedAddresses ? `target ${flat[rank - 1]?.row.address ?? rank}` : `target ${rank}`);
-
-  let sent = 0;
-  let cancelled = 0;
-  let failed = 0;
-  for (let i = 0; i < ranks.length; i++) {
-    const rank = ranks[i];
-    const t = flat[rank - 1];
-    // A named contract has no rank: it was not in a table, so "rank 1" would be a
-    // number the operator never saw. Same message, honest noun.
-    const named = namedAddresses !== null;
-    if (t.row.tokenLike) {
-      // Reported means targetable: the row is sent to like any other. It is a token
-      // mint, so the pre-mint screen is what decides — and it says so, with
-      // findings, rather than this loop guessing on the table's behalf.
-      console.log(
-        chalk.gray(
-          `  note: ${named ? t.row.address : `rank ${rank} (${t.row.address})`} is ${kindArticle(t.row.type)} mint — the pre-mint screen decides whether a mint can be built.`
-        )
-      );
-    }
-    if (ranks.length > 1) {
-      console.log(
-        chalk.bold.white(
-          `\n── target ${i + 1}/${ranks.length}: ${named ? "" : `rank ${rank} · `}${t.row.address} (${t.chain.key}) ──`
-        )
-      );
-    }
-    const wallet = wallets[i % wallets.length];
-    const outcome = await targetOne(t.row, t.chain, t.rpc, opts, wallet, rbfOpts);
-    if (outcome.status === "sent") {
-      sent++;
-      console.log(chalk.green(`  ✓ ${targetLabel(rank)} sent — ${outcome.txHash}`));
-    } else if (outcome.status === "cancelled") {
-      cancelled++;
-      console.log(
-        chalk.gray(
-          `  – ${targetLabel(rank)} cancelled${outcome.reason ? `: ${outcome.reason}` : ""} — moving on.`
-        )
-      );
-    } else {
-      failed++;
-      console.log(chalk.yellow(`  ⚠ ${targetLabel(rank)} failed: ${outcome.reason} — moving on.`));
-    }
-  }
-  if (ranks.length > 1) {
-    console.log(
-      chalk.bold.white(`\n${sent} sent, ${cancelled} cancelled, ${failed} failed of ${ranks.length} targets.`)
-    );
-  }
-  return failed > 0 ? 2 : 0;
+  // The loop is `runTargets` so that a window can reach it with the same code: the
+  // probe a terminal runs after a report and the probe a pick runs are one function.
+  const selected = ranks.map((rank) => {
+    const hit = flat[rank - 1];
+    return {
+      row: hit.row,
+      chain: hit.chain,
+      rpc: hit.rpc,
+      // A named contract has no rank: it was not in a table, so "rank 1" would be a
+      // number the operator never saw. Same message, honest noun.
+      label: namedAddresses ? `target ${hit.row.address}` : `target ${rank}`,
+      note: namedAddresses ? hit.row.address : `rank ${rank} (${hit.row.address})`,
+      header: namedAddresses ? "" : `rank ${rank} · `,
+    };
+  });
+  const tally = await runTargets(selected, wallets, opts, rbfOpts);
+  return tally.failed > 0 ? 2 : 0;
 }

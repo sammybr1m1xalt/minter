@@ -42,7 +42,7 @@ describe("the rail says how old the table is", () => {
 
 describe("a silent run says it is silent", () => {
   it("stamps every line, and the start", () => {
-    expect(app).toMatch(/api\.onLine\(\(\{ stream, line \}\) => \{\s*\n\s*state\.lastLineAt = Date\.now\(\);/);
+    expect(app).toMatch(/api\.onLine\(\(\{ jobId, stream, line \}\) => \{[\s\S]{0,900}?state\.lastLineAt = Date\.now\(\);/);
     expect(app).toContain("state.lastLineAt = Date.now();");
   });
 
@@ -73,7 +73,8 @@ describe("the run before this one stays readable", () => {
     // After `await api.run(...)` the argv and the exit word describe the *new* job;
     // taking the snapshot there labels the old output with the new command.
     const snapshotAt = app.indexOf("const previous = state.lines.length");
-    const runAt = app.indexOf("const res = await api.run(");
+    // A pick runs the probe instead of a command, so the two calls are one expression.
+    const runAt = app.indexOf("const res = probeAddresses");
     expect(snapshotAt).toBeGreaterThan(0);
     expect(runAt).toBeGreaterThan(0);
     expect(snapshotAt).toBeLessThan(runAt);

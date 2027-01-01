@@ -246,3 +246,51 @@ describe("display helpers", () => {
     expect(spawned[0].env.ELECTRON_RUN_AS_NODE).toBeUndefined();
   });
 });
+
+// A pick is a contract, not a command. §16: the window must not re-run the command
+// that produced the rows it is picking from — so the probe is imported and called in
+// the main process, and there is no argv at all.
+describe("a pick is probed, not re-run", () => {
+  // vitest intercepts console itself, so a test that wants to see the probe's output
+  // has to route console through the process stream the driver captures.
+  const consoleToStdout = () => {
+    const real = console.log;
+    console.log = (...args: any[]) => process.stdout.write(args.map(String).join(" ") + "\n");
+    return () => { console.log = real; };
+  };
+
+  it("spawns nothing, has no command line, and says what it is doing", async () => {
+    const spawner = stubSpawn();
+    const driver = new GuiDriver({ spawnImpl: spawner.spawnImpl });
+    const ended = new Promise<any>((resolve) => driver.onEnd((_e, job) => resolve(job)));
+    const restoreConsole = consoleToStdout();
+
+    // An unknown chain is enough to pin the wiring: it refuses before any chain call,
+    // so this test stays offline and the refusal comes from the probe's own code.
+    const { job } = driver.probe("hot", { chain: "no-such-chain" }, ["0x228765a3c18065c923f23a0ccb6c7cefb3ea2223"]);
+    const done = await ended;
+    restoreConsole();
+
+    expect(spawner.spawned.length).toBe(0); // nothing was launched
+    expect(done.argv).toEqual([]); // and there is no command line to show
+    expect(done.command).toBe("probing 0x228765a3c18065c923f23a0ccb6c7cefb3ea2223 on no-such-chain");
+    const text = done.lines.map((l: any) => l.line).join("\n");
+    expect(text).toMatch(/Unknown chain "no-such-chain"/);
+    expect(text).toMatch(/Nothing was sent/); // never assume a chain
+    expect(done.exitCode).toBe(2);
+    expect(job.id).toBe(done.id);
+  });
+
+  it("gives the process its streams back when the probe ends", async () => {
+    const driver = new GuiDriver({ spawnImpl: stubSpawn().spawnImpl });
+    const ended = new Promise<any>((resolve) => driver.onEnd((_e, job) => resolve(job)));
+    const restoreConsole = consoleToStdout();
+    const { job } = driver.probe("hot", { chain: "no-such-chain" }, ["0x228765a3c18065c923f23a0ccb6c7cefb3ea2223"]);
+    await ended;
+    restoreConsole();
+
+    const before = job.lines.length;
+    process.stdout.write("a line written after the probe ended\n");
+    expect(job.lines.length).toBe(before); // not captured: the patch was undone
+  });
+});

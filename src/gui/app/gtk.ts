@@ -127,6 +127,7 @@ export function bridgeScript(): string {
     walletState: () => send("wallet:state", []),
 
     run: (actionId, values) => send("run:start", [actionId, values]),
+    probe: (actionId, values, addresses) => send("run:probe", [actionId, values, addresses]),
     stop: (jobId) => send("run:stop", [jobId]),
     listJobs: () => send("jobs:list", []),
     replay: (jobId) => send("jobs:replay", [jobId]),

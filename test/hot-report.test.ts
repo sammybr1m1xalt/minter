@@ -74,6 +74,6 @@ describe("--hot reports every row it found", () => {
     // note, and the target is then sent to the same screen as every other row.
     expect(code).not.toMatch(/nonTargetReason/);
     expect(code).toMatch(/is \$\{kindArticle\(t\.row\.type\)\} mint — the pre-mint screen decides/);
-    expect(code).toMatch(/await targetOne\(t\.row, t\.chain, t\.rpc, opts, wallet, rbfOpts\)/);
+    expect(code).toMatch(/await targetOne\(t\.row, t\.chain, t\.rpc, args, wallet, rbfOpts\)/);
   });
 });
