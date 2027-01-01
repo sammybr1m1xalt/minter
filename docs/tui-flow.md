@@ -1152,20 +1152,19 @@ All phases for pilk (Scatter)
   Phase 1: free mint
   ──────────────────────────────────────────────────────────────
     Window:      01/01/2027, 11:00:00 AM UTC → open-ended
-    Status:      LIVE (open-ended)
+    Status:      SOLD OUT — window open, 500/500 claimed
     Price:       free × 5 per wallet
     Allocation:  500/500 used — 0 left
     You have:    0/5 minted in this phase
     You can mint: 0 — this phase's allocation is used up
     ✓ eligible — Scatter returned this phase for this wallet
-    Not usable: phase allocation used up (500/500)
 
   Phase 2: public
   ──────────────────────────────────────────────────────────────
     Window:      01/01/2027, 11:20:00 AM UTC → open-ended
-    Status:      LIVE (open-ended)
+    Status:      LIVE — 1424 of 1427 left, 15 for this wallet
     Price:       0.00306 ETH × 15 per wallet
-    Allocation:  0/1427 used — 1427 left
+    Allocation:  3/1427 used — 1424 left
     You have:    0/15 minted in this phase
     You can mint: 15
     ✓ eligible — Scatter returned this phase for this wallet
@@ -1174,9 +1173,23 @@ All phases for pilk (Scatter)
   › Phase number (1-2, default 2):
 ```
 
-Every number in it is read, not inferred: `Status` from the phase's own window
-(`listStatus`: **LIVE** / *opens in 12.3min* / **ended** / *window unknown*), `Allocation`
-from `listSupply(root)` against the list's cap, `You have` from `minted(wallet, root)`, and
+Every number in it is read, not inferred. `Status` is the **runtime** verdict, because the
+schedule alone lies by omission: `free mint` has no end time, so a clock-only status called
+it `LIVE (open-ended)` while the next line admitted `500/500 used — 0 left`. `Status` now
+folds the window together with what the chain says about supply and about this wallet, and
+names which of them decided it:
+
+| status | when |
+| --- | --- |
+| `LIVE — 1424 of 1427 left, 15 for this wallet` | window open, room for this wallet |
+| `SOLD OUT — window open, 500/500 claimed` | window open, phase allocation gone |
+| `WALLET USED — window open, this wallet has taken 5/5` | window open, this wallet's cap reached |
+| `NOT YET LIVE — opens in 12.3min` / `ENDED — ended …` | the window |
+| `MINTED OUT — the collection is at max supply` | collection cap |
+| `LIVE window, but the claimed count could not be read` | unreadable, so not claimed as live |
+
+`Allocation`
+comes from `listSupply(root)` against the list's cap, `You have` from `minted(wallet, root)`, and
 `You can mint` as the smaller of what the phase has left and what the wallet has left. An
 unreadable count prints `unknown` — never `0`, which would read as "sold out".
 

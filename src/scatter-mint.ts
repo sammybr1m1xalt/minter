@@ -262,13 +262,119 @@ export async function planScatterMint(
 // wallet limit, eligibility — and the caller picks. This mirrors the OpenSea
 // phase inventory (printDropsInventory) rather than deciding silently.
 
+/**
+ * What a phase is ACTUALLY doing right now.
+ *
+ * `listStatus` only reads the clock, and the clock lies by omission: a phase with
+ * no end time is "LIVE" from its start forever, including after its allocation is
+ * gone. On the pilk drop that printed
+ *
+ *     Status: LIVE (open-ended)      ← free mint, 500/500 claimed
+ *
+ * which is the opposite of the truth the next line admitted. The status now folds
+ * the window together with what the chain says about supply and about this wallet,
+ * so the word on the Status line is the runtime verdict, not the schedule.
+ */
+export type PhaseRuntimeStatus =
+  | "live"
+  | "not-yet-live"
+  | "ended"
+  | "sold-out"
+  | "wallet-exhausted"
+  | "minted-out"
+  | "unknown";
+
+export interface PhaseRuntime {
+  status: PhaseRuntimeStatus;
+  /** e.g. "LIVE — 1426 of 1427 left, 15 for this wallet". */
+  label: string;
+  /** The numbers behind the word, for the report. */
+  evidence: string;
+}
+
+export function runtimePhaseStatus(args: {
+  window: { status: PhaseStatus; startsAt: number | null; endsAt: number | null; label: string };
+  listLimit: number | null;
+  listMinted: number | null;
+  walletLimit: number | null;
+  walletMinted: number | null;
+  /** NFTs this run wants. */
+  requested: number;
+  /** True when the collection itself has reached max supply. */
+  collectionMintedOut: boolean;
+}): PhaseRuntime {
+  const { window, listLimit, listMinted, walletLimit, walletMinted, requested } = args;
+
+  if (args.collectionMintedOut) {
+    return { status: "minted-out", label: "MINTED OUT — the collection is at max supply", evidence: "collection at max supply" };
+  }
+  if (window.status === "not-yet-live") {
+    return { status: "not-yet-live", label: `NOT YET LIVE — ${window.label}`, evidence: window.label };
+  }
+  if (window.status === "ended") {
+    return { status: "ended", label: `ENDED — ${window.label}`, evidence: window.label };
+  }
+  if (window.status === "unknown") {
+    return { status: "unknown", label: `UNKNOWN — ${window.label}`, evidence: "window unknown" };
+  }
+
+  // From here the window is open; what the chain says decides the rest.
+  const listGone = listLimit != null && listMinted != null && listMinted >= listLimit;
+  if (listGone) {
+    return {
+      status: "sold-out",
+      label: `SOLD OUT — window open, ${listMinted}/${listLimit} claimed`,
+      evidence: `phase allocation used up (${listMinted}/${listLimit})`,
+    };
+  }
+  const walletGone = walletLimit != null && walletMinted != null && walletMinted >= walletLimit;
+  if (walletGone) {
+    return {
+      status: "wallet-exhausted",
+      label: `WALLET USED — window open, this wallet has taken ${walletMinted}/${walletLimit}`,
+      evidence: `this wallet's allocation is used up (${walletMinted}/${walletLimit})`,
+    };
+  }
+  if (listMinted == null || (listLimit != null && walletMinted == null && walletLimit != null)) {
+    return {
+      status: "unknown",
+      label: "LIVE window, but the claimed count could not be read from the contract",
+      evidence: "claimed count unreadable",
+    };
+  }
+
+  const left = listLimit != null ? listLimit - (listMinted ?? 0) : null;
+  const mine = walletLimit != null && walletMinted != null ? walletLimit - walletMinted : null;
+  const canMint = Math.min(left ?? Number.MAX_SAFE_INTEGER, mine ?? Number.MAX_SAFE_INTEGER);
+  const leftText = left != null ? `${left} of ${listLimit} left` : "no phase cap";
+  const mineText = mine != null ? `${mine} for this wallet` : "no wallet cap";
+
+  if (canMint < requested) {
+    return {
+      status: "live",
+      label: `LIVE — only ${canMint} mintable (${leftText}, ${mineText}), fewer than the ${requested} requested`,
+      evidence: `only ${canMint} left for this wallet`,
+    };
+  }
+  return {
+    status: "live",
+    label: `LIVE — ${leftText}, ${mineText}`,
+    evidence: `${leftText}, ${mineText}`,
+  };
+}
+
 export interface ScatterPhaseReport {
   /** 1-based, in the order the report lists them (ranked, best first). */
   index: number;
   list: ScatterList;
-  status: PhaseStatus;
-  /** "LIVE (open-ended)", "opens in 12.3min", "ended …". */
+  /** Window verdict: live / not-yet-live / ended / unknown. */
+  window: PhaseStatus;
+  /** The runtime verdict: what this phase is actually doing now. */
+  status: PhaseRuntimeStatus;
+  /** e.g. "SOLD OUT — window open, 500/500 claimed". */
   statusLabel: string;
+  /** The numbers behind the status word. */
+  statusEvidence: string;
   /** "2027-01-01 12:00 → open-ended", local time. */
   windowLabel: string;
   priceLabel: string;
@@ -332,6 +438,19 @@ export async function reportScatterPhases(args: {
     const overPrice =
       args.maxPriceWei != null && price != null && price > args.maxPriceWei * BigInt(unitSize);
 
+    // The status the report shows is the RUNTIME verdict — window plus what the
+    // chain says about supply and about this wallet — not the schedule.
+    const runtime = runtimePhaseStatus({
+      window: win,
+      listLimit,
+      listMinted,
+      walletLimit,
+      walletMinted,
+      requested: nfts,
+      collectionMintedOut:
+        collection.maxItems != null && collection.numItems != null && collection.numItems >= collection.maxItems,
+    });
+
     let reason: string | null = null;
     if (!win.open) reason = win.label;
     else if (args.maxPriceWei != null && !isNativeList(list)) {
@@ -351,8 +470,10 @@ export async function reportScatterPhases(args: {
     out.push({
       index: i + 1,
       list,
-      status: win.status,
-      statusLabel: win.label,
+      window: win.status,
+      status: runtime.status,
+      statusLabel: runtime.label,
+      statusEvidence: runtime.evidence,
       windowLabel:
         `${win.startsAt != null ? formatLocalTime(new Date(win.startsAt)) : "unknown"} → ` +
         `${win.endsAt != null ? formatLocalTime(new Date(win.endsAt)) : "open-ended"}`,
@@ -386,8 +507,13 @@ export function printScatterPhases(
   console.log(chalk.gray(`  Phases:     ${reports.length} for this wallet`));
 
   for (const r of reports) {
+    // The colour follows the RUNTIME status, so a phase that is live by the clock
+    // but sold out on chain is not painted green.
     const colour =
-      r.usable ? chalk.green : r.status === "live" ? chalk.yellow : chalk.gray;
+      r.status === "live" ? chalk.green
+        : r.status === "not-yet-live" || r.status === "unknown" ? chalk.yellow
+          : r.status === "sold-out" || r.status === "wallet-exhausted" ? chalk.red
+            : chalk.gray;
     console.log(chalk.bold.white(`\n  Phase ${r.index}: ${r.list.name}`));
     console.log(chalk.gray(`  ${"─".repeat(62)}`));
     console.log(chalk.gray(`    Window:      ${r.windowLabel}`));
@@ -424,7 +550,11 @@ export function printScatterPhases(
           : chalk.gray(`    You can mint: ${r.walletCanMint}`)
     );
     console.log(chalk.green(`    ✓ eligible — Scatter returned this phase for this wallet`));
-    if (r.reason) console.log(chalk.yellow(`    Not usable: ${r.reason}`));
+    // The status line already carries the supply verdict; only a reason that is
+    // NOT the status (a price ceiling, a quantity cap) needs its own line.
+    if (r.reason && r.reason !== r.statusEvidence) {
+      console.log(chalk.yellow(`    Not usable: ${r.reason}`));
+    }
   }
 
   const usable = reports.filter((r) => r.usable);

@@ -22,7 +22,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { listStatus, matchList, rankLists, type ScatterList } from "../src/scatter";
-import { chooseScatterPhase, type ScatterPhaseReport } from "../src/scatter-mint";
+import {
+  chooseScatterPhase,
+  runtimePhaseStatus,
+  type ScatterPhaseReport,
+} from "../src/scatter-mint";
 
 const ROOT = path.join(__dirname, "..");
 const src = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -55,8 +59,10 @@ const PUBLIC = list({ id: "bbnwysmslacrj0kr3gvlm0d6", name: "public", root: "0x"
 function report(over: Partial<ScatterPhaseReport> & { list: ScatterList }): ScatterPhaseReport {
   return {
     index: 1,
-    status: "live",
-    statusLabel: "LIVE (open-ended)",
+    window: "live",
+    status: "sold-out",
+    statusLabel: "SOLD OUT — window open, 500/500 claimed",
+    statusEvidence: "phase allocation used up (500/500)",
     windowLabel: "…",
     priceLabel: "free",
     currencySymbol: "ETH",
@@ -72,6 +78,86 @@ function report(over: Partial<ScatterPhaseReport> & { list: ScatterList }): Scat
     ...over,
   };
 }
+
+describe("the status is what the phase is doing now, not what the clock says", () => {
+  const openWindow = listStatus(FREE, NOW); // LIVE (open-ended) by the clock alone
+
+  it("calls a live-by-the-clock phase SOLD OUT once its allocation is gone", () => {
+    // This is the pilk free phase: the old report printed
+    //   Status: LIVE (open-ended)
+    // above "500/500 used — 0 left".
+    const rt = runtimePhaseStatus({
+      window: openWindow, listLimit: 500, listMinted: 500,
+      walletLimit: 5, walletMinted: 0, requested: 1, collectionMintedOut: false,
+    });
+    expect(rt.status).toBe("sold-out");
+    expect(rt.label).toContain("SOLD OUT");
+    expect(rt.label).toContain("500/500");
+    expect(rt.label).not.toContain("LIVE —");
+  });
+
+  it("distinguishes the wallet's own cap from the phase's", () => {
+    const rt = runtimePhaseStatus({
+      window: openWindow, listLimit: 500, listMinted: 10,
+      walletLimit: 5, walletMinted: 5, requested: 1, collectionMintedOut: false,
+    });
+    expect(rt.status).toBe("wallet-exhausted");
+    expect(rt.label).toContain("this wallet has taken 5/5");
+  });
+
+  it("says LIVE with the real numbers when there is room", () => {
+    const rt = runtimePhaseStatus({
+      window: openWindow, listLimit: 1427, listMinted: 3,
+      walletLimit: 15, walletMinted: 0, requested: 1, collectionMintedOut: false,
+    });
+    expect(rt.status).toBe("live");
+    expect(rt.label).toContain("1424 of 1427 left");
+    expect(rt.label).toContain("15 for this wallet");
+  });
+
+  it("keeps a future phase NOT YET LIVE and a closed one ENDED", () => {
+    const soon = runtimePhaseStatus({
+      window: listStatus(list({ start_time: new Date(NOW + 60_000).toISOString() }), NOW),
+      listLimit: 100, listMinted: 0, walletLimit: 5, walletMinted: 0, requested: 1, collectionMintedOut: false,
+    });
+    expect(soon.status).toBe("not-yet-live");
+    expect(soon.label).toContain("NOT YET LIVE");
+
+    const gone = runtimePhaseStatus({
+      window: listStatus(list({ start_time: "2027-01-01T09:00:00.000Z", end_time: "2027-01-01T10:00:00.000Z" }), NOW),
+      listLimit: 100, listMinted: 0, walletLimit: 5, walletMinted: 0, requested: 1, collectionMintedOut: false,
+    });
+    expect(gone.status).toBe("ended");
+    expect(gone.label).toContain("ENDED");
+  });
+
+  it("says MINTED OUT when the collection is at max supply", () => {
+    const rt = runtimePhaseStatus({
+      window: openWindow, listLimit: null, listMinted: 0,
+      walletLimit: null, walletMinted: 0, requested: 1, collectionMintedOut: true,
+    });
+    expect(rt.status).toBe("minted-out");
+  });
+
+  it("refuses to call a phase LIVE when the claimed count could not be read", () => {
+    const rt = runtimePhaseStatus({
+      window: openWindow, listLimit: 500, listMinted: null,
+      walletLimit: 5, walletMinted: null, requested: 1, collectionMintedOut: false,
+    });
+    expect(rt.status).toBe("unknown");
+    expect(rt.label).not.toContain("LIVE —");
+  });
+
+  it("says how short it is when the phase has less than the quantity asked for", () => {
+    const rt = runtimePhaseStatus({
+      window: openWindow, listLimit: 100, listMinted: 98,
+      walletLimit: 15, walletMinted: 0, requested: 5, collectionMintedOut: false,
+    });
+    expect(rt.status).toBe("live");
+    expect(rt.label).toContain("only 2 mintable");
+    expect(rt.label).toContain("fewer than the 5 requested");
+  });
+});
 
 describe("a phase's status is a fact, not a colour", () => {
   it("calls a phase with no end time LIVE, not ended", () => {
@@ -124,6 +210,9 @@ describe("picking a phase", () => {
     report({
       index: 2, list: PUBLIC, priceLabel: "0.00306 ETH", walletLimit: 15, listLimit: 1427,
       listMinted: 0, listLeft: 1427, walletMinted: 0, walletCanMint: 15,
+      window: "live", status: "live",
+      statusLabel: "LIVE — 1427 of 1427 left, 15 for this wallet",
+      statusEvidence: "1427 of 1427 left, 15 for this wallet",
       usable: true, reason: null,
     }),
   ];
