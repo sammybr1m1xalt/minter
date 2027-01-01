@@ -660,7 +660,7 @@ export const ACTIONS: GuiAction[] = [
         flag: "--phase",
         type: "text",
         placeholder: "2 or public",
-        help: "Which phase to mint from: the number from the phase report, or its name. Blank mints from the first phase that can mint.",
+        help: "Which phase to mint from: the number from the phase report, or its name. The tool never picks one for you — a window run cannot ask, so leave this blank and it will report the phases and stop.",
       },
       f.maxPrice(),
       f.whenOpen(),

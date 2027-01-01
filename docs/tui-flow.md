@@ -1198,11 +1198,19 @@ unreadable count prints `unknown` — never `0`, which would read as "sold out".
 - **Interactive** (TUI, or the CLI on a terminal): numbered prompt, default = the first phase
   that can mint. An answer that cannot mint is refused with its reason and the prompt repeats
   — it never silently substitutes a different phase.
+- **Headless never chooses.** The window, a pipe, or `--yes` cannot be asked, so the run prints
+  the report and stops: `"public" is the only phase that can mint — pass --phase 2 … Nothing
+  was sent.` Not even when only one phase can mint: a phase costs money, and "there was only
+  one" is the tool deciding that the choice did not matter. `--yes` means *do not stop to
+  confirm*, not *pick the phase for me* — which is exactly how a paid phase got minted with
+  nobody choosing it. The refusal happens before any scheduled wait, so a `--at` run does not
+  sit for twenty minutes to then decline.
 - **`--phase <n|name>`**: pick it explicitly, by number from the report or by name
   (`--phase public`, `--phase "free mint"`, `--phase pub`). An ambiguous fragment
   (`whitelist`) is refused rather than resolved by guessing.
-- **`--yes`** (and every window run): no prompt; the first phase that can mint is used and
-  the run says so — `Headless: using phase 2 "public" — the first that can mint.`
+- **`--yes`** (and every window run): no prompt and no silent pick — see above. With
+  `--phase` set, `--yes` skips the confirmation and mints; without it, the run reports and
+  stops.
 
 The plan is then **pinned** to that phase (`onlyListId`), so a phase the operator declined
 cannot be minted by a later fall-through.

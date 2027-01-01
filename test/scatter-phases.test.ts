@@ -218,8 +218,36 @@ describe("picking a phase", () => {
     }),
   ];
 
-  it("takes the first phase that can mint when nobody can be asked", async () => {
+  it("does NOT pick a phase when nobody can be asked — it names the choice", async () => {
+    // "public" is the only phase that can mint here, and the tool still refuses:
+    // a phase costs money, and quietly deciding "there was only one" is the tool
+    // making the operator's choice for them.
     const got = await chooseScatterPhase({ reports, interactive: false });
+    expect("error" in got).toBe(true);
+    if ("error" in got) {
+      expect(got.needsChoice).toBe(true);
+      expect(got.error).toContain("only phase that can mint");
+      expect(got.error).toContain("--phase 2");
+      expect(got.error).toContain("Nothing was sent");
+    }
+  });
+
+  it("lists every candidate when several can mint headlessly", async () => {
+    const second = report({
+      index: 3, list: list({ id: "x", name: "allowlist", token_price: "0.001" }),
+      usable: true, reason: null, status: "live", statusLabel: "LIVE", statusEvidence: "…",
+    });
+    const got = await chooseScatterPhase({ reports: [...reports, second], interactive: false });
+    expect("error" in got).toBe(true);
+    if ("error" in got) {
+      expect(got.error).toContain("2 phases can mint right now");
+      expect(got.error).toContain("[2] public");
+      expect(got.error).toContain("[3] allowlist");
+    }
+  });
+
+  it("still asks, and still honours the answer, when a terminal is attached", async () => {
+    const got = await chooseScatterPhase({ reports, interactive: true, ask: async () => "2" });
     expect("report" in got && got.report.list.name).toBe("public");
   });
 
@@ -426,6 +454,13 @@ describe("scheduling a phase that has not opened", () => {
     // No start time means no schedule: say which phase, and why it cannot be one.
     expect(w.error).toContain("mystery");
     expect(w.error).toContain("window unknown");
+  });
+
+  it("refuses before spending a scheduled wait on a decision it cannot make", () => {
+    const cli = src("src/scatter-mint.ts");
+    const block = cli.slice(cli.indexOf("const canAsk"), cli.indexOf("const wait = planScatterWait("));
+    expect(block).toContain("chooseScatterPhase({ reports: reports0, interactive: false })");
+    expect(block).toContain("return;");
   });
 
   it("is wired into the run: the CLI waits, re-reads at T-0 and sends nothing before", () => {

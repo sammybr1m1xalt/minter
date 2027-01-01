@@ -695,16 +695,21 @@ export function printScatterPhases(
  * Pick the phase to mint from.
  *
  * `spec` is what `--phase` carried (a number or a name). Without one, an
- * interactive run asks; a headless run takes the first USABLE phase in the
- * reported order and says which, so a window run never silently chooses for
- * someone who cannot see the screen — the report is printed either way.
+ * interactive run asks.
+ *
+ * A HEADLESS run (the window, or `--yes`) does not choose when there is a choice
+ * to make: it proceeds only when exactly one phase can mint, and otherwise
+ * refuses and names the phases so the operator can pick one. `--yes` means "do
+ * not stop to confirm", not "decide which phase I want" — the previous version
+ * took the first usable phase silently, which is how a paid phase got minted
+ * without anyone choosing it.
  */
 export async function chooseScatterPhase(args: {
   reports: ScatterPhaseReport[];
   spec?: string | null;
   interactive: boolean;
   ask?: (question: string) => Promise<string>;
-}): Promise<{ report: ScatterPhaseReport } | { error: string }> {
+}): Promise<{ report: ScatterPhaseReport } | { error: string; needsChoice?: boolean }> {
   const { reports, spec, interactive } = args;
   if (!reports.length) return { error: "Scatter returned no phases for this wallet" };
 
@@ -723,7 +728,21 @@ export async function chooseScatterPhase(args: {
     return { error: `no phase can mint right now — ${why}` };
   }
 
-  if (!interactive || !args.ask) return { report: usable[0] };
+  if (!interactive || !args.ask) {
+    // No one can be asked, so nothing is chosen. Not even when only one phase can
+    // mint: a phase costs money and belongs to the operator, and "there was only
+    // one" is the tool deciding — quietly — that the choice did not matter.
+    const menu = usable.map((r) => `[${r.index}] ${r.list.name}`).join(", ");
+    return {
+      error:
+        usable.length === 1
+          ? `"${usable[0].list.name}" is the only phase that can mint — pass --phase ${usable[0].index} ` +
+            `(or --phase "${usable[0].list.name}") to mint from it. Nothing was sent.`
+          : `${usable.length} phases can mint right now — choose one with --phase <n|name>: ` +
+            `${menu}. Nothing was sent.`,
+      needsChoice: true,
+    };
+  }
 
   for (;;) {
     const answer = (await args.ask(`  Phase number (1-${reports.length}, default ${usable[0].index}): `)).trim();
@@ -1323,6 +1342,24 @@ export async function runScatterBranchCli(
       try { provider0.destroy(); } catch (e) { swallow(e, "scatter-mint.ts:scheduling"); }
     }
 
+    // Nobody can be asked in a headless run, and the phase is not the tool's to
+    // pick — so say which ones can mint NOW, before any scheduled wait is spent
+    // on a decision that will only be refused at the end of it.
+    const canAsk = Boolean(process.stdin.isTTY) && !opts.yes;
+    if (!canAsk && !opts.phase) {
+      printScatterPhases(reports0, {
+        collection: scatter,
+        wallet: probe.address,
+        chainName: resolveChain(resolved.chainKey)!.name,
+      });
+      const need = await chooseScatterPhase({ reports: reports0, interactive: false });
+      if ("error" in need) {
+        console.log(chalk.yellow(`\n  ✗ ${need.error}`));
+        log.warn(`phase not chosen: ${need.error}`);
+        return;
+      }
+    }
+
     const wait = planScatterWait({
       reports: reports0,
       nowMs: Date.now(),
@@ -1425,15 +1462,17 @@ export async function runScatterBranchCli(
           );
         }
         log.warn(`W${i} refused: ${choice.error}`);
+        // A phase choice is collection-level, so repeating the same refusal for
+        // every wallet adds nothing. Say it once and stop.
+        if ("needsChoice" in choice && choice.needsChoice) return;
         continue;
       }
-      if (opts.phase) {
-        console.log(chalk.gray(`  Using phase ${choice.report.index} "${choice.report.list.name}" (--phase ${opts.phase}).`));
-      } else if (Boolean(opts.yes) || !process.stdin.isTTY) {
-        console.log(chalk.gray(`  Headless: using phase ${choice.report.index} "${choice.report.list.name}" — the first that can mint.`));
-      } else {
-        console.log(chalk.green(`  Using phase ${choice.report.index} "${choice.report.list.name}".`));
-      }
+      console.log(
+        chalk.green(
+          `  Using phase ${choice.report.index} "${choice.report.list.name}"` +
+          (opts.phase ? ` (--phase ${opts.phase}).` : ".")
+        )
+      );
 
       planned = await planScatterMint({
         slug: scatter.slug,
