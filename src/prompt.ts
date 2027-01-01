@@ -12,6 +12,23 @@ import { windowDriven } from "./gui-driven";
 
 let rl: readline.Interface | null = null;
 let shuttingDown = false;
+/**
+ * Stdin has ended and will never answer again.
+ *
+ * The close handler used to fire only when a question was pending, so input that ran
+ * out *between* two prompts left no trace: the next question set a waiter on an
+ * interface that had already closed, nothing ever resolved it, and Node — with no
+ * work left on the loop — exited **0**. A run that stopped at "Enable replace-by-fee?"
+ * looked like a run that had finished.
+ *
+ * The reproducible shape is a piped answer stream that runs dry during the work
+ * between two questions — the contract `driver()` documents for the wizard. Ctrl+D at
+ * a terminal does not reproduce it (the line discipline handles EOT at receive time, so
+ * a ^D typed while nothing is reading never becomes EOF for the next reader), and a
+ * hang-up does not either (stdin stops being a TTY, and the wallet loaders refuse
+ * earlier). See docs/tui-flow.md §13.
+ */
+let inputClosed = false;
 
 // Lines are queued as they arrive rather than read via rl.question(), which
 // only captures the *next* line emitted after it is called. A piped stdin emits
@@ -65,10 +82,26 @@ export function promptsAvailable(): boolean {
   return stdinAnswers();
 }
 
+/**
+ * The one wording for "stdin ended", used whether the stream ended mid-question or
+ * between two of them.
+ *
+ * It returns a promise that never resolves rather than throwing: `finish()` drains
+ * stdout before it exits, so a throw here would race it and surface as
+ * "the run died: uncaught exception — Input closed — aborting" instead of the line
+ * the operator needs. Nothing after this point runs.
+ */
+function closedAbort(): Promise<string> {
+  console.log(chalk.yellow("\n  Input closed — aborting. Nothing was sent.\n"));
+  finish(130);
+  return new Promise<string>(() => {});
+}
+
 function getRl(): readline.Interface {
   if (!rl) {
+    const input = process.stdin;
     rl = readline.createInterface({
-      input: process.stdin,
+      input,
       output: process.stdout,
       terminal: stdinAnswers(),
     });
@@ -85,14 +118,21 @@ function getRl(): readline.Interface {
 
     // Ctrl+C, Ctrl+D, or piped input running out mid-question. Without this the
     // pending question never resolves and the process just dies quietly.
-    rl.on("close", () => {
-      if (waiter && !shuttingDown) {
-        console.log(chalk.yellow("\n  Input closed — aborting. Nothing was sent.\n"));
-        // Exit 130, but drain first: this line is the only explanation the operator
-        // gets, and on a pipe a bare process.exit() drops it. (See src/output.ts.)
-        finish(130);
-      }
-    });
+    const onInputEnded = () => {
+      // A close we asked for (handing the terminal to a child) is not the operator's
+      // input ending, and must not latch the abort.
+      if (shuttingDown) return;
+      inputClosed = true;
+      if (waiter) void closedAbort();
+    };
+    rl.on("close", onInputEnded);
+
+    // A stream that ended before this interface existed will never emit `close` for
+    // it: readline has nothing left to read and no event left to fire. Without this
+    // check the first question after such a stream set a waiter nobody could ever
+    // call, and Node — out of work — exited 0 with the question still on screen.
+    const s = input as unknown as { readableEnded?: boolean; destroyed?: boolean };
+    if (s.readableEnded || s.destroyed) onInputEnded();
   }
   return rl;
 }
@@ -136,6 +176,9 @@ export function dropQueued(): void {
 
 function readLine(): Promise<string> {
   getRl();
+  // Asked after the stream ended: say it now rather than set a waiter nobody will
+  // call. This is the between-questions case above, and it used to exit 0 silently.
+  if (inputClosed) return closedAbort();
   const queued = queue.shift();
   if (queued !== undefined) return Promise.resolve(queued);
   return new Promise((resolve) => {

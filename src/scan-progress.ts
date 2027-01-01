@@ -31,6 +31,8 @@ export interface ScanProgressOptions {
   tty?: boolean;
   /** Milliseconds between lines in pipe mode. Default 5000. */
   everyMs?: number;
+  /** Milliseconds between in-place redraws in a terminal. Default 100. */
+  ttyEveryMs?: number;
   write?: (text: string) => void;
   now?: () => number;
 }
@@ -44,6 +46,8 @@ export function progressText(label: string, done: number, total: number): string
 export function scanProgress(label: string, opts: ScanProgressOptions = {}): ScanProgress {
   const tty = opts.tty ?? !!process.stdout.isTTY;
   const everyMs = opts.everyMs ?? 5000;
+  /** Terminal redraws per second: ten is smooth, a hundred is just writes. */
+  const ttyEveryMs = opts.ttyEveryMs ?? 100;
   const write = opts.write ?? ((text: string) => process.stdout.write(text));
   const now = opts.now ?? Date.now;
   let last = -Infinity;
@@ -53,13 +57,19 @@ export function scanProgress(label: string, opts: ScanProgressOptions = {}): Sca
   return {
     tick(done, total) {
       const text = progressText(label, done, total);
+      const at = now();
       if (tty) {
+        // A terminal redraws in place, but only once per frame it is worth: a fast
+        // scan wrote 294 carriage returns into one 15m window, which is churn the
+        // operator cannot read anyway. The last page always lands.
+        const finished = done >= total;
+        if (!finished && wrote && at - last < ttyEveryMs) return;
         write(`\r${text}`);
+        last = at;
         wrote = true;
         lastText = text;
         return;
       }
-      const at = now();
       // The first page always speaks: "it started" is the answer to the only
       // question a silent run raises.
       if (wrote && at - last < everyMs) return;

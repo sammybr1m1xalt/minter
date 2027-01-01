@@ -446,3 +446,71 @@ The token rails are unchanged on purpose: there the enrichment *is* the probe �
 dossier (`enrichHotToken`: screen, swap window, market) is what `runTokenApePicks`
 prints before handing off to `--token-buy --dry-run`. Removing it would remove the
 probe.
+
+## 13. `--hot` in a real terminal: what the transcript said
+
+§9–§12 were measured on runs whose stdout was piped into a file. A pipe is not a
+terminal: readline never redraws a line, so anything that only goes wrong on a redraw
+stays invisible. Running the same `--hot` under a pty (`script(1)`, then a small
+pty driver that types answers at human speed) produced a transcript that disagreed with
+the piped one in three places.
+
+### The marker was printed twice
+
+```
+  ›   › ranks (e.g. 1,3,5 / 1-3 / all), blank = none: : 1
+```
+
+`ask`, `askText` and `askYesNo` each prepend `  › ` and append `: ` themselves; two call
+sites (`hot-cli.ts`, `mint-inspect.ts`) passed a string that already carried the
+decoration, so a terminal — which shows the prompt as written — printed the marker twice
+and the colon twice. It now reads:
+
+```
+  › ranks (e.g. 1,3,5 / 1-3 / all), blank = none: 1
+```
+
+`test/prompt-decoration.test.ts` holds both halves: a behaviour test that a bare question
+prints the marker exactly once, and a source guard that no `ask…()` call site passes a
+string containing `›`. The marker has one owner — the prompt layer.
+
+### 294 redraws where 76 belong
+
+The in-place progress line rewrote itself on every page — 294 carriage returns in one
+15-minute window — which on a real terminal is a line flickering faster than it can be
+read. `scan-progress.ts` now has `ttyEveryMs` (default 100ms) and always paints the last
+page. Same run, measured: 294 → 76, and 291 → 71 in the pty captures.
+
+### Input that ended between two questions
+
+The close handler acted only `if (waiter)` — a question already pending. Input that ran
+out *between* two questions therefore left no trace: the next question set a waiter on
+an interface that had already closed, nothing could resolve it, and Node, out of work,
+**exited 0** with the question still on screen. On the product's own prompt layer, one
+answer then a gap then a second question:
+
+| | old | now |
+|---|---|---|
+| question 2 asked | yes | yes |
+| what follows | nothing | `Input closed — aborting. Nothing was sent.` |
+| exit code | **0** | **130** |
+
+A Ctrl+D typed at a terminal during that gap does *not* reproduce this: the line
+discipline handles EOT at receive time, so a `^D` typed while nothing is reading never
+becomes EOF for the reader that comes next. A hang-up does not reproduce it either —
+`process.stdin.isTTY` goes false, and `--hot` refuses earlier with `No TTY: pass
+--target`. The reproducible shape is a **piped** answer stream running out during the
+work between two questions, which is exactly the contract `driver()` documents for the
+wizard. `prompt.ts` now latches `inputClosed` on any close that is not a hand-over, and
+`getRl()` latches it immediately for a stream that had already ended before readline
+attached.
+
+Two things the trace ruled out, recorded so they are not re-diagnosed:
+
+- the answer appearing twice in the raw bytes (first `1\r\n`, then `1\r\r\n`) is the
+  harness writing a whole line before readline took the terminal. Typed at human pace —
+  key, pause, Enter — the capture is a single `1\r\r\n`.
+- both revisions abort (SIGABRT/SIGSEGV) inside Node's `ResetStdio()` when the pty is
+  yanked out from under them. That is the runtime reacting to stdio that changed under
+  it, after the run had already printed `No TTY … Nothing was sent.`, and it is not
+  this code.

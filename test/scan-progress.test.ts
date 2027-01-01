@@ -38,14 +38,26 @@ describe("what a page reports", () => {
 describe("in a terminal it is one line, rewritten", () => {
   it("writes a carriage return and no newline", () => {
     const r = recorder();
-    const p = scanProgress("base / 15m", { tty: true, write: r.write });
+    let t = 0;
+    const p = scanProgress("base / 15m", { tty: true, write: r.write, now: () => t });
     p.tick(1, 10);
+    t += 100; // past the redraw interval, so both pages paint
     p.tick(5, 10);
     const text = r.text();
     expect(text.startsWith("\r  scanning base / 15m — 1/10 pages")).toBe(true);
     // One line, never a newline: a bar, not scrollback.
     expect(text.includes("\n")).toBe(false);
     expect(text.split("\r").length).toBe(3);
+  });
+
+  it("does not redraw faster than a terminal can be read", () => {
+    const r = recorder();
+    let t = 0;
+    const p = scanProgress("base / 15m", { tty: true, write: r.write, now: () => t, ttyEveryMs: 100 });
+    for (let i = 1; i <= 50; i++) { t += 10; p.tick(i, 50); }   // 50 pages in 500ms
+    p.tick(50, 50);                                             // the last page always lands
+    expect(r.out.length).toBeLessThan(12);
+    expect(r.text()).toContain("50/50");
   });
 
   it("clears the line when the scan ends, however it ended", () => {

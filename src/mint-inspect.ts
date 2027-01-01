@@ -718,7 +718,7 @@ export async function selectSelectorRanks(
   }
   for (;;) {
     const raw = (
-      await askText("  › target which selectors? (1,3 / 1-3 / all), blank = none: ", "")
+      await askText("target which selectors? (1,3 / 1-3 / all), blank = none", "")
     ).trim();
     if (!raw || /^none$/i.test(raw)) return [];
     try {

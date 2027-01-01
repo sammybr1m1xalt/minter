@@ -1370,7 +1370,7 @@ async function askTargetRanks(
     );
   });
   for (;;) {
-    const raw = (await askText("  › ranks (e.g. 1,3,5 / 1-3 / all), blank = none: ", "")).trim();
+    const raw = (await askText("ranks (e.g. 1,3,5 / 1-3 / all), blank = none", "")).trim();
     if (!raw || raw.toLowerCase() === "none") return [];
     try {
       return parseTargetRanks(raw, targets.length);
