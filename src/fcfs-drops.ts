@@ -40,6 +40,28 @@ function statedScalar(raw: unknown): boolean {
   return Number.isFinite(Number(raw));
 }
 
+/**
+ * The drop price in wei, from whichever shape the surface used.
+ *
+ * GQL states `price.token.unit` as ETH — 0.0056 for a cheap mint and 1 for a
+ * whole ETH — while REST states `price`/`mintPrice` as a wei decimal string.
+ * Both used to go through parsePriceToWei, whose integer reading is wei, so a
+ * 1 ETH stage came back as 1 wei and every affordability and max-price check
+ * downstream waved it through. The ETH reading is chosen by where the value
+ * came from, not by what it looks like.
+ */
+export function dropPriceWei(container: any): { known: boolean; wei: bigint } {
+  const unit = container?.price?.token?.unit;
+  const raw =
+    unit ??
+    container?.price ??
+    container?.mintPrice ??
+    container?.mint_price ??
+    container?.mintPriceWei;
+  if (!statedScalar(raw)) return { known: false, wei: 0n };
+  return { known: true, wei: unit != null ? parseGqlPriceToWei(unit) : parsePriceToWei(raw) };
+}
+
 /** The value itself when the surface stated a finite number, else null. */
 function statedNumber(raw: unknown): number | null {
   if (raw == null || raw === "" || typeof raw === "object") return null;
@@ -537,13 +559,12 @@ async function fetchGraphqlDrops(
       const label = c.label || c.name || c.title || c.displayName || null;
 
       // GQL returns price.token.unit as an ETH float (0.0056); REST returns a
-      // wei decimal string ("5600000000000000"). parsePriceToWei handles both
-      // and never throws — the previous BigInt(String(...)) threw on floats and
-      // silently emptied the whole inventory.
-      const mintPriceRaw =
-        c.price?.token?.unit ?? c.price ?? c.mintPrice ?? c.mint_price ?? c.mintPriceWei;
-      const priceKnown = statedScalar(mintPriceRaw);
-      const mintPrice = priceKnown ? parsePriceToWei(mintPriceRaw) : 0n;
+      // wei decimal string ("5600000000000000"). dropPriceWei picks the scale
+      // by source shape and never throws — the previous BigInt(String(...))
+      // threw on floats and silently emptied the whole inventory.
+      const price = dropPriceWei(c);
+      const priceKnown = price.known;
+      const mintPrice = price.wei;
       // `max_total` is the COLLECTION's capacity, not a per-wallet limit. It
       // used to be the last fallback here, which quoted a wallet an allowance
       // as large as the whole drop.
@@ -735,10 +756,9 @@ function catalogueDrops(json: any, nftContract: string): DropPhase[] {
     const label = c.label || c.name || c.title || c.displayName || null;
 
     // GQL price is an ETH float; REST price is a wei decimal string.
-    const mintPriceRaw =
-      c.price?.token?.unit ?? c.price ?? c.mintPrice ?? c.mint_price ?? c.mintPriceWei;
-    const priceKnown = statedScalar(mintPriceRaw);
-    const mintPrice = priceKnown ? parsePriceToWei(mintPriceRaw) : 0n;
+    const price = dropPriceWei(c);
+    const priceKnown = price.known;
+    const mintPrice = price.wei;
     const maxPerWalletRaw =
       c.max_per_wallet ?? c.maxPerWallet ?? c.maxTotalMintableByWallet ??
       c.max_total_mintable_by_wallet;
