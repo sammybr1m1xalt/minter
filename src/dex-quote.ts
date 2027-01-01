@@ -34,6 +34,11 @@ const PAIR_V2 = new Interface([
 ]);
 // Live-verified on BNB from PancakeSwap's official @pancakeswap/smart-router SDK:
 // SmartRouter.factory() = 0x0BFbCF9f…, WETH9() = WBNB.
+//
+// These are the *default* V3 wiring, not universal wiring. Uniswap deployed V3 at
+// chain-specific addresses — X Layer's SwapRouter02 is 0x4f0c…, and the canonical
+// 0x68b3… has no bytecode there — so any chain whose registry entry names its own
+// `router`/`quoter` is quoted through those. See `v3Wiring`.
 const V3_SMART_ROUTER = "0x13f4EA83D0bd40E75C8222255bc855a974568Dd4";
 const V3_QUOTER_V2 = "0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997";
 const ROUTER_V3 = new Interface([
@@ -90,6 +95,38 @@ export function onchainQuoteBackend(chainKey: string): DexDeployment | null {
       (d) => Boolean(d.wrappedNative) && (d.version === "v3" || (d.version === "v2" && Boolean(d.spender)))
     ) ?? null
   );
+}
+
+/** The router, quoter and display name a V3 pool on this chain must be traded through. */
+export interface V3Wiring {
+  router: string;
+  quoter: string;
+  label: string;
+}
+
+/**
+ * Which SwapRouter02/QuoterV2 to use for a V3 pool on this chain.
+ *
+ * A registry entry that names its own router wins: on X Layer Uniswap's router is at
+ * 0x4f0c…9bca and the PancakeSwap router we default to is not deployed there at all, so
+ * the default would fail router verification ("factory() mismatch") against a pool that is
+ * perfectly tradeable. Entries that name nothing keep the PancakeSwap default, which is
+ * what every other chain in the registry uses.
+ */
+export function v3Wiring(chainKey: string, factory: string): V3Wiring {
+  const f = factory.toLowerCase();
+  const dex = dexesForChain(chainKey).find(
+    (d) => d.version === "v3" && d.factory.toLowerCase() === f
+  );
+  if (dex?.router && dex.quoter) {
+    return { router: dex.router.toLowerCase(), quoter: dex.quoter.toLowerCase(), label: dex.dex };
+  }
+  // Lowercased like the registry branch, so callers never have to care which arm ran.
+  return {
+    router: V3_SMART_ROUTER.toLowerCase(),
+    quoter: V3_QUOTER_V2.toLowerCase(),
+    label: "pancakeswap-v3",
+  };
 }
 
 /**
@@ -184,10 +221,11 @@ async function fetchV2Quote(
 
 async function fetchV3Quote(
   pool: DiscoveredPool, token: string, amountWei: bigint,
-  wallet: string, slippageBps: number, urls: string[], deadlineSec: number
+  wallet: string, slippageBps: number, urls: string[], deadlineSec: number,
+  wiring: V3Wiring
 ): Promise<SwapQuote> {
-  const router = V3_SMART_ROUTER;
-  const quoter = V3_QUOTER_V2;
+  const router = wiring.router;
+  const quoter = wiring.quoter;
   const fee = pool.fee;
   if (!fee) throw new Error("V3 pool has no confirmed fee tier — refusing");
   const w = pool.quote.toLowerCase();
@@ -238,7 +276,7 @@ async function fetchV3Quote(
     priceImpact,
     receivedUsd: null,
     sentUsd: null,
-    costs: `pancakeswap-v3:${(fee / 10000).toFixed(2)}%`,
+    costs: `${wiring.label}:${(fee / 10000).toFixed(2)}%`,
     refreshAfterMs: deadlineSec * 1000,
   };
 }
@@ -253,7 +291,10 @@ export async function fetchDexBuyQuote(
   discovered?: DiscoveredPool | null, deadlineSec = 120
 ): Promise<SwapQuote> {
   if (discovered?.version === "v3") {
-    return fetchV3Quote(discovered, token, amountWei, wallet, slippageBps, urls, deadlineSec);
+    return fetchV3Quote(
+      discovered, token, amountWei, wallet, slippageBps, urls, deadlineSec,
+      v3Wiring(chain.key, discovered.factory)
+    );
   }
   const dex = dexRouterForChain(chain.key);
   if (!dex?.spender || !dex.wrappedNative) {

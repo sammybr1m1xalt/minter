@@ -991,7 +991,8 @@ were never discovered, and the sniper's probe could not see them either. The gat
 | base | pancakeswap-v3 (+ uniswap-v2) | V3, or V2 |
 | bnb | pancakeswap-v3 (+ pancakeswap-v2, v4 CL) | V3, or V2; V4 refused by name |
 | robinhood | pancakeswap-v3 | V3 — router re-verified on the call |
-| xlayer, longyu | none | refused: OpenSea does not list them either |
+| xlayer | uniswap-v3 (at X Layer's own addresses — see §21) | V3 via that chain's SwapRouter02 |
+| longyu | none | refused: OpenSea does not list it either |
 
 Admitting a V3 chain cannot smuggle a guessed router sight-unseen: `fetchV3Quote` re-reads
 `factory()` and `WETH9()` off SwapRouter02 on every call and refuses on a mismatch, so a
@@ -1014,3 +1015,100 @@ One thing this run also showed, and did not change: a `--dry-run` on a machine w
 pool is short of its target **mints an OpenSea key and writes it back to `.env`**. That is
 the key manager's standing behaviour, not the buy path's, and it is why the no-key
 experiment above produced a key rather than the refusal it was looking for.
+
+## 21. X Layer is readable on-chain, at addresses nobody expects
+
+X Layer is one of the chains OpenSea does not list, so the on-chain path is the *only* path
+there — and it was shut. The registry had no entry for chain 196, so the gate answered "no
+swap backend", `discoverPools` never asked a factory anything, and the sniper's probe could
+not see a pool that plainly exists.
+
+The reason it stayed shut is a trap worth recording: **Uniswap V3 is on X Layer, but not at
+the canonical addresses.** The addresses everyone hardcodes have no bytecode on chain 196:
+
+| canonical | X Layer |
+| --- | --- |
+| factory `0x1F98431c8…31F984` | **none** |
+| SwapRouter02 `0x68b3465833…6Fc45` | **none** |
+| QuoterV2 `0x61fFE014bA…0B21e` | **none** |
+| NPM `0xC36442b4a4…1FE88` | **none** |
+| PancakeSwap V3 factory `0x0BFbCF9fa4…091865` | **none** |
+
+Uniswap's own docs warn about exactly this (*"no longer assume that they are deployed to the
+same addresses across chains"*). Probing the canonical four and concluding "no DEX here" is
+how a chain with $1.2M in a single pool gets called unreadable.
+
+What is actually deployed, each verified live on `https://xlayerrpc.okx.com` (chainId 196)
+before it was written into `src/lp-dexes.ts`:
+
+```
+factory       0x4b2ab38dbf28d31d467aa8993f6c2585981d6804
+              feeAmountTickSpacing 100→1, 500→10, 3000→60, 10000→200
+              getPool(WOKB, USDC, 500) = 0x9f73888f…e148 (liquidity 435586736252159061)
+              and two more pools report the same factory
+NPM           0x315e413A11AB0df498eF83873012430ca36638Ae  factory() ✓  WETH9() = WOKB ✓
+SwapRouter02  0x4f0c28f5926afda16bf2506d5d9e57ea190f9bca  factory() ✓  WETH9() = WOKB ✓
+QuoterV2      0xd1b797d92d87b688193a2b976efc8d577d204343  factory() ✓  WETH9() = WOKB ✓
+WOKB          0xe538905cf8410324e03a5a23c1c177a474d59b2b  symbol ✓ decimals 18 ✓
+```
+
+### The router had to become data
+
+`fetchV3Quote` had PancakeSwap's SwapRouter02 and QuoterV2 baked in as constants. That works
+on the chains where PancakeSwap is the V3 venue and fails everywhere else — on X Layer the
+only correct router is Uniswap's, and the constant has no code there. So a registry entry may
+now carry its own `router`, and the quote path asks for it:
+
+```ts
+v3Wiring(chainKey, pool.factory)   // → { router, quoter, label }
+```
+
+A `router`/`quoter` pair in the registry wins; anything else keeps the PancakeSwap default,
+which is what ethereum, base, bnb and robinhood use — so this widened coverage without
+changing a single existing chain's wiring. The quote's `costs` label is now `${wiring.label}`,
+so it names the router that was actually called instead of saying "pancakeswap-v3" while
+calling Uniswap.
+
+### Live proof
+
+Discovery through the registered factory, on the real chain:
+
+```
+registry : uniswap-v3 v3 0x4b2ab38dbf28d31d467aa8993f6c2585981d6804
+gate     : uniswap-v3 (v3)
+sources  : [ 'onchain' ]
+  Pool: V3 0x9f73888fb725a3409548bc8d2e42365ac063e148 (0.05%) · uniswap-v3-factory
+  Pool: V3 0xf7ab6fcd72570720e1184465ebeff28cdbc8ef9b (0.01%) · uniswap-v3-factory
+quote    : 0.01 OKB -> 912883 USDC-wei (min 899189) via 0x4f0c28f5926afda16bf2506d5d9e57ea190f9bca
+           costs=uniswap-v3:0.05%   calldata selector 0x04e45aaf (exactInputSingle)
+```
+
+and through the CLI, including the sniper's probe — the part that used to have no eyes here:
+
+```
+  OpenSea swaps are not supported on xlayer — quoting verified uniswap-v3 (v3) pools on-chain.
+
+Token snipe — X Layer
+  Condition:  first usable pool
+  pool is live — firing
+  [1] pool: 2 native-quoted pools (on-chain)
+```
+
+The wallet in this sandbox holds `0 OKB`, so the buy itself stops at simulation:
+
+```
+❌ swap simulation reverted: missing revert data
+  Nothing was sent.
+```
+
+That is money, not routing, and it is worth proving rather than assuming — the same calldata
+replayed with only the sender's balance overridden returns output instead of reverting:
+
+```
+sim with real balance : REVERT {"code":-32003,"message":"EVM error: OutOfFunds"}
+sim funded (override) : 0x…ded9a = 912282 USDC-wei out
+```
+
+`test/xlayer-probe.test.ts` pins the registry entry, the gate, the wiring and the fact that
+discovery reads the registry rather than a hardcoded chain list.
+

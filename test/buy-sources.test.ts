@@ -38,11 +38,13 @@ describe("the quote sources, in order", () => {
   });
 
   it("has nothing to try, and so refuses, where neither exists", () => {
-    // xlayer and longyu: OpenSea does not list them and no deployment is verified, so
-    // the refusal is honest rather than a guess at a pool.
+    // longyu: OpenSea does not list it and no deployment is verified, so the refusal is
+    // honest rather than a guess at a pool. (xlayer used to be here too — it now has a
+    // live-verified Uniswap V3 deployment, so it is tested as a backend instead. See
+    // test/xlayer-probe.test.ts.)
     expect(quoteSources(false, null, null)).toEqual([]);
-    expect(onchainQuoteBackend("xlayer")).toBe(null);
     expect(onchainQuoteBackend("longyu")).toBe(null);
+    expect(onchainQuoteBackend("arc")).toBe(null);
   });
 });
 

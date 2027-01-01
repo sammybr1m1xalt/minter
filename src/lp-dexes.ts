@@ -3,7 +3,7 @@
 // Every address below was verified LIVE on its chain's RPC (eth_chainId +
 // eth_getCode + selector / feeAmountTickSpacing / getPair / factory() checks)
 // before being recorded here. Never invent a factory for a chain: where no
-// verified deployment exists (arc, ink, soneium, longyu, xlayer, and the V3 position
+// verified deployment exists (arc, ink, soneium, longyu, and the V3 position
 // manager on robinhood), --lp-create refuses and requires an explicit
 // --factory / --version / --npm (or --router), still verified at runtime.
 
@@ -33,8 +33,15 @@ export interface DexDeployment {
   spender: string | null;
   /** Verified factory-enabled fee tiers (pips -> tickSpacing) where read. */
   feeTiers?: Record<number, number>;
-  /** V4 CL Quoter (only where live-verified). */
+  /** V4 CL Quoter, or the V3 QuoterV2 where it is not the shared PancakeSwap one. */
   quoter?: string | null;
+  /**
+   * V3 SwapRouter02 — only where the chain does NOT use PancakeSwap's router.
+   * Uniswap deployed V3 to chains at chain-specific addresses (the docs warn
+   * outright: "no longer assume that they are deployed to the same addresses
+   * across chains"), so guessing one is how you quote a pool you cannot trade.
+   */
+  router?: string | null;
   /** V4 singleton Vault (only where live-verified). */
   vault?: string | null;
   wrappedNative: string;
@@ -69,6 +76,7 @@ const WETH_ETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
 const WETH_BASE = "0x4200000000000000000000000000000000000006";
 const WETH_RH = "0x0bd7d308f8e1639fab988df18a8011f41eacad73";
 const WBNB = "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c";
+const WOKB = "0xe538905cf8410324e03a5a23c1c177a474d59b2b";
 // PancakeSwap V3 NonfungiblePositionManager — verified on ethereum/base/bnb/
 // robinhood: bytecode contains mint(...), factory() = cake-v3 factory,
 // WETH9() = chain's wrapped native. (0x427bF5b3… is a different 1891-byte
@@ -150,6 +158,25 @@ export const VERIFIED_DEXES: readonly DexDeployment[] = [
     quoter: "0xd0737C9762912dD34c3271197E362Aa736Df0926",
     vault: "0x238a358808379702088667322f80aC48bAd5e6c4",
     wrappedNative: WBNB,
+  },
+  // X Layer — Uniswap V3, at addresses that are NOT the canonical ones. The
+  // canonical 0x1F98…factory, 0x68b3…SwapRouter02, 0x61fF…QuoterV2 and
+  // 0xC364…NPM have no bytecode on chain 196; asking them is what kept this
+  // chain unreadable. Live-verified instead:
+  //   • factory 0x4b2a…6804 — feeAmountTickSpacing 100:1, 500:10, 3000:60,
+  //     10000:200, and getPool(WOKB, USDC, 500) returns 0x9f73…e148, a pool
+  //     that reports this same factory and holds liquidity
+  //   • NPM 0x315e…38Ae, SwapRouter02 0x4f0c…9bca, QuoterV2 0xd1b7…4343 —
+  //     each returns factory() = 0x4b2a…6804 and WETH9() = WOKB
+  // X Layer is not on OpenSea, so this deployment is the only way in.
+  {
+    chain: "xlayer", dex: "uniswap-v3", version: "v3",
+    factory: "0x4b2ab38dbf28d31d467aa8993f6c2585981d6804",
+    spender: "0x315e413A11AB0df498eF83873012430ca36638Ae",
+    feeTiers: { 100: 1, 500: 10, 3000: 60, 10000: 200 },
+    router: "0x4f0c28f5926afda16bf2506d5d9e57ea190f9bca",
+    quoter: "0xd1b797d92d87b688193a2b976efc8d577d204343",
+    wrappedNative: WOKB,
   },
 ];
 

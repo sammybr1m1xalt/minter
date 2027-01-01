@@ -260,7 +260,8 @@ factory; V4 checks `clPoolManager()`, `poolManager()`, `vault()`, `permit2()`,
 | `base` | `pancakeswap-v3`, `uniswap-v2` (factory `0x8909dc15…`, matched to router `factory()`) |
 | `bnb` | `pancakeswap-v3`, `pancakeswap-v2`, `pancakeswap-infinity-cl` (V4 singleton CL) |
 | `robinhood` | `pancakeswap-v3` |
-| `arc`, `ink`, `soneium`, `longyu`, `xlayer` | none recorded — pass `--factory <0x…> --version v2\|v3` plus `--npm` / `--router`; no address is ever invented |
+| `xlayer` | `uniswap-v3` — at X Layer's own addresses, not the canonical ones: factory `0x4b2ab38d…`, SwapRouter02 `0x4f0c28f5…`, QuoterV2 `0xd1b797d9…`, NPM `0x315e413A…` (the canonical four have no bytecode on chain 196) |
+| `arc`, `ink`, `soneium`, `longyu` | none recorded — pass `--factory <0x…> --version v2\|v3` plus `--npm` / `--router`; no address is ever invented |
 
 **V4 / Infinity CL details (`src/lp-v4.ts`, `src/lp-v4-cli.ts`):**
 - `PoolKey = (currency0, currency1, hooks, poolManager, fee, parameters)`;
