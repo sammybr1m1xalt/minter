@@ -16,6 +16,7 @@
 // unreadable fields stay `unknown`, never zero or "open". This module never
 // signs or broadcasts.
 
+import { openseaChainSlug } from "./chains";
 import chalk from "chalk";
 import { AbiCoder, id, Interface } from "ethers";
 import { CHAINS, resolveChain, type ChainProfile } from "./chains";
@@ -668,7 +669,7 @@ async function osGet(path: string, apiKey: string): Promise<any | null> {
 export async function fetchHotMarketRow(
   chainKey: string, token: string, apiKey: string
 ): Promise<HotMarketRow> {
-  const base = `/api/v2/chain/${encodeURIComponent(chainKey)}/token/${encodeURIComponent(token)}`;
+  const base = `/api/v2/chain/${encodeURIComponent(openseaChainSlug(chainKey))}/token/${encodeURIComponent(token)}`;
   const start = new Date(Date.now() - 15 * 60_000).toISOString();
   const [details, stats, pools, ohlcv] = await Promise.all([
     osGet(base, apiKey),

@@ -5,6 +5,7 @@
 // name the ids, and ownership is re-confirmed on-chain before anything is
 // offered for sale.
 
+import { openseaChainSlug } from "./chains";
 import { swallow } from "./swallow";
 import {
   AbiCoder,
@@ -1204,7 +1205,7 @@ export async function fetchUsdPrice(
 ): Promise<number | null> {
   const token = NATIVE_TOKEN_ADDRESS_BY_CHAIN[chain?.trim().toLowerCase() ?? ""] ?? NATIVE_TOKEN_ADDRESS;
   const json = await fetchJson(
-    `/api/v2/chain/${encodeURIComponent(chain)}/token/${token}`,
+    `/api/v2/chain/${encodeURIComponent(openseaChainSlug(chain))}/token/${token}`,
     apiKey,
     { timeoutMs: opts.timeoutMs }
   );

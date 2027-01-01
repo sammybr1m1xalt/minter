@@ -882,3 +882,66 @@ exit 2, 4.2s
 
 Same command the CLI runs, same refusal, and the press said `HOLD TO SNIPE` before it was
 held.
+
+## 19. OpenSea does not call BNB "bnb"
+
+Every OpenSea read in this repo was built from our own chain key:
+
+```ts
+`/api/v2/chain/${encodeURIComponent(chainKey)}/token/${encodeURIComponent(token)}`
+```
+
+OpenSea's slug for that chain is `bsc`. Asked with `bnb` it does not degrade — it answers
+400, and the body reads like a fact about the chain rather than a mistake in the request:
+
+```
+GET /api/v2/chain/bnb/token/0x0e09…ce82   →  400 {"errors":["Unrecognized chain: bnb.
+                                              Recognized chains: … bsc, …"]}
+GET /api/v2/chain/bsc/token/0x0e09…ce82   →  200 {"chain":"bsc","symbol":"Cake",…}
+```
+
+What that cost, on one of the three chains this tool trades most:
+
+- `swapSupported("bnb")` cached OpenSea's answers by *its* slugs and then looked them up
+  by ours, so it answered **false** for a chain OpenSea supports swaps on. BNB therefore
+  never used the OpenSea route; it fell back to the PancakeSwap V2 router and nobody
+  noticed, because that fallback works.
+- `fetchTokenMarketData` — the market cap, liquidity and volume the profit/risk gate is
+  built on — returned nothing on BNB, so the gate was blind there and said so politely.
+- `--mcap` on BNB could never fire: the sniper's own market-cap read goes through the same
+  path, and "no market cap reported yet" was the truth about the request, not the token.
+
+One table now answers it, beside the chain profiles it maps (`openseaChainSlug` in
+`src/chains.ts`), and every module that builds an OpenSea path consults it: `token-buy`
+(including the swap quote's `from_chain`/`to_chain` **query** parameters, which failed the
+same way), `token-profit` (all three of its paths), `token-hot`, `token-snipe`,
+`sell-after-mint`.
+
+Live, after the fix:
+
+```
+slug(bnb)          : bsc
+swapSupported(bnb) : true          ← was false, so OpenSea was never used here
+market cap on bnb  : $470,189,384  ← was null (CAKE)
+```
+
+and a BNB buy now quotes through OpenSea rather than only PancakeSwap V2:
+
+```
+$ minter --token-buy 0x0e09…ce82 --chain bnb --amount 0.001 --dry-run --yes
+❌ swap simulation reverted: missing revert data
+  Nothing was sent.
+```
+
+That refusal is the gate doing its job, not a regression: the probe wallet holds
+`0.000000` BNB and `0.000000` ETH on Base, so simulating a transfer of value it does not
+have reverts with no data, exactly as it does on Base.
+
+`test/opensea-slug.test.ts` pins the table and, more usefully, pins that no line building
+an OpenSea chain path or a `from_chain`/`to_chain` parameter uses a raw key — which is how
+the swap-quote query was caught after the token paths had already been fixed.
+
+Still open, and deliberately not folded in here: the on-chain path is only reached when
+OpenSea is *unsupported*, never when a quote *fails*; and the "is there an on-chain
+backend?" gate tests for a V2 router, so robinhood's verified PancakeSwap V3 is
+unreachable. Both are the next commit.

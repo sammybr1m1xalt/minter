@@ -18,6 +18,7 @@ import chalk from "chalk";
 import { dexRouterForChain } from "./dex-quote";
 import { discoverPools } from "./pool-discover";
 import { executeBuy, type BuySetup } from "./token-buy";
+import { openseaChainSlug } from "./chains";
 
 /** How long between probes. One second is inside one block on every chain we run. */
 export const SNIPE_TICK_MS = 1000;
@@ -104,7 +105,7 @@ async function sleep(ms: number): Promise<void> {
 async function osToken(chainKey: string, token: string, apiKey: string, path = ""): Promise<any | null> {
   try {
     const res = await fetch(
-      `https://api.opensea.io/api/v2/chain/${encodeURIComponent(chainKey)}/token/${encodeURIComponent(token)}${path}`,
+      `https://api.opensea.io/api/v2/chain/${encodeURIComponent(openseaChainSlug(chainKey))}/token/${encodeURIComponent(token)}${path}`,
       { headers: { accept: "application/json", "x-api-key": apiKey }, signal: AbortSignal.timeout(8_000) }
     );
     return res.ok ? await res.json() : null;

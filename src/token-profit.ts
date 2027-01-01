@@ -7,6 +7,7 @@
 // and volatility screens. Any required datum that cannot be read stays `null`
 // (`unknown`) and refuses the trade — never fabricated.
 
+import { openseaChainSlug } from "./chains";
 import { swallow } from "./swallow";
 const OPENSEA_BASE = "https://api.opensea.io";
 
@@ -86,7 +87,7 @@ export async function fetchTokenUsdPrice(
   chainKey: string, token: string, apiKey: string, timeoutMs = 8_000
 ): Promise<number | null> {
   const data = await getJson(
-    `/api/v2/chain/${encodeURIComponent(chainKey)}/token/${encodeURIComponent(token)}`,
+    `/api/v2/chain/${encodeURIComponent(openseaChainSlug(chainKey))}/token/${encodeURIComponent(token)}`,
     apiKey, timeoutMs
   );
   return num(data?.usd_price);
@@ -96,7 +97,8 @@ export async function fetchTokenMarketData(
   chainKey: string, token: string, apiKey: string,
   timeoutMs = 8_000
 ): Promise<TokenMarketData> {
-  const base = `/api/v2/chain/${encodeURIComponent(chainKey)}/token/${encodeURIComponent(token)}`;
+  // OpenSea calls BNB "bsc": without the slug every read here 400s on that chain.
+  const base = `/api/v2/chain/${encodeURIComponent(openseaChainSlug(chainKey))}/token/${encodeURIComponent(token)}`;
   const start = new Date(Date.now() - 15 * 60_000).toISOString();
   const [details, pools, stats, ohlcv] = await Promise.all([
     getJson(base, apiKey, timeoutMs),
@@ -146,7 +148,7 @@ export async function fetchTokenOhlcv(
 ): Promise<OhlcvCandle[]> {
   const start = new Date(Date.now() - minutes * 60_000).toISOString();
   const data = await getJson(
-    `/api/v2/chain/${encodeURIComponent(chainKey)}/token/${encodeURIComponent(token)}` +
+    `/api/v2/chain/${encodeURIComponent(openseaChainSlug(chainKey))}/token/${encodeURIComponent(token)}` +
     `/ohlcv?start_time=${encodeURIComponent(start)}&bucket_size=1m`,
     apiKey, timeoutMs
   );

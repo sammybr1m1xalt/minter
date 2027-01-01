@@ -35,6 +35,31 @@ export interface ChainProfile {
   historyCanary?: { to: string; data: string; label: string };
 }
 
+/**
+ * OpenSea's slug for a chain, when it is not our own key.
+ *
+ * Our keys are ours (`--chain bnb`, `CHAIN=bnb`), and OpenSea's are not: it calls that
+ * chain `bsc`. Every OpenSea path is `/api/v2/chain/{slug}/…`, and one unmatched slug is
+ * not a degraded read — it is a 400 that looks like "this chain has no swaps, no market
+ * cap, no liquidity":
+ *
+ *   GET /api/v2/chain/bnb/token/0x0e09…ce82  →  400 Unrecognized chain: bnb
+ *   GET /api/v2/chain/bsc/token/0x0e09…ce82  →  200 {"chain":"bsc","symbol":"Cake",…}
+ *
+ * That is why `swapSupported("bnb")` answered false for a chain OpenSea supports, and why
+ * the market-cap, liquidity and profit gates were blind there. One table, consulted by
+ * everyone who builds an OpenSea path, is the only version of this that stays true.
+ */
+const OPENSEA_SLUGS: Record<string, string> = {
+  bnb: "bsc",
+};
+
+/** The slug OpenSea knows this chain by. Unknown keys are passed through unchanged. */
+export function openseaChainSlug(chainKey: string): string {
+  const k = String(chainKey ?? "").trim().toLowerCase();
+  return OPENSEA_SLUGS[k] ?? k;
+}
+
 export const CHAINS: ChainProfile[] = [
   {
     key: "ethereum",

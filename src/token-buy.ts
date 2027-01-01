@@ -17,7 +17,7 @@
 
 import chalk from "chalk";
 import { formatEther, JsonRpcProvider, parseEther, Transaction, Wallet } from "ethers";
-import { resolveChain, type ChainProfile } from "./chains";
+import { openseaChainSlug, resolveChain, type ChainProfile } from "./chains";
 import {
   blastToAll, parseRpcEndpoints, prepareBlast, waitForReceipt,
 } from "./rpc-blast";
@@ -155,7 +155,9 @@ export async function swapSupported(chainKey: string, apiKey: string): Promise<b
       if (typeof c?.chain === "string") chainSupportCache.set(c.chain.toLowerCase(), c.supports_swaps === true);
     }
   }
-  return chainSupportCache.get(chainKey) === true;
+  // The cache is keyed by OpenSea's own slugs (`bsc`), so the lookup has to be too:
+  // asking for "bnb" here always said "no swaps on this chain".
+  return chainSupportCache.get(openseaChainSlug(chainKey)) === true;
 }
 
 export interface SwapQuote {
@@ -214,10 +216,13 @@ export async function fetchSwapQuote(
 ): Promise<SwapQuote> {
   const fromAddress = direction === "buy" ? ZERO_ADDRESS : token;
   const toAddress = direction === "buy" ? token : ZERO_ADDRESS;
+  // The quote endpoint names the chain the same way the token endpoints do, so it needs
+  // the same slug: `from_chain=bnb` is answered "Unrecognized chain: bnb. … bsc …".
+  const slug = openseaChainSlug(chain.key);
   const q = new URLSearchParams({
-    from_chain: chain.key,
+    from_chain: slug,
     from_address: fromAddress,
-    to_chain: chain.key,
+    to_chain: slug,
     to_address: toAddress,
     quantity: amountBase.toString(),
     address: wallet,
