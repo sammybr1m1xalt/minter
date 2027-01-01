@@ -945,3 +945,72 @@ Still open, and deliberately not folded in here: the on-chain path is only reach
 OpenSea is *unsupported*, never when a quote *fails*; and the "is there an on-chain
 backend?" gate tests for a V2 router, so robinhood's verified PancakeSwap V3 is
 unreachable. Both are the next commit.
+
+## 20. OpenSea is the first try, not the only one
+
+§19 fixed the slug. Two more props were holding the buy in a box narrower than its label:
+
+**The on-chain path was only reached when OpenSea was unsupported.** The branch was
+`if (osSupported && apiKey) … else …`, so a chain that supports swaps — Base, say — could
+never fall back. A token minted an hour ago with a live Uniswap V3 pool was refused because
+OpenSea had no route for it, while the verified-pool quote sat one function away. That is
+the common case for exactly the tokens a sniper is pointed at.
+
+The sources are now a list, in order, as data:
+
+```ts
+quoteSources(osSupported, apiKey, backend)
+  → ["opensea", "onchain"]   // supported chain: OpenSea first, pools second
+  → ["onchain"]              // no key, or unsupported chain
+  → ["opensea"]              // nothing registered on-chain
+  → []                       // neither: refuse, and say so
+```
+
+and `executeBuy` walks it. An OpenSea failure is reported and *continued* from, not
+returned:
+
+```
+  OpenSea could not quote this token — swap quote refused: Swap not supported
+  Trying the verified on-chain pools.
+❌ no verified pool produced a safe quote (OpenSea: swap quote refused: Swap not supported |
+   registry V2: no verified V2 DEX router for robinhood)
+  Nothing was sent.
+```
+
+Every source that was tried is named in the refusal, which is what makes the next question
+answerable.
+
+**The gate asked for a V2 router.** `dexRouterForChain` is V2-only, so robinhood — whose
+only verified deployment is PancakeSwap **V3** — was answered "no swap backend", its pools
+were never discovered, and the sniper's probe could not see them either. The gate now asks
+`onchainQuoteBackend`, which admits any verified deployment the quote path can use:
+
+| chain | backend the gate admits | quote path |
+| --- | --- | --- |
+| ethereum | uniswap-v3 (+ uniswap-v2, pancakeswap-v3) | V3 QuoterV2, or V2 router |
+| base | pancakeswap-v3 (+ uniswap-v2) | V3, or V2 |
+| bnb | pancakeswap-v3 (+ pancakeswap-v2, v4 CL) | V3, or V2; V4 refused by name |
+| robinhood | pancakeswap-v3 | V3 — router re-verified on the call |
+| xlayer, longyu | none | refused: OpenSea does not list them either |
+
+Admitting a V3 chain cannot smuggle a guessed router sight-unseen: `fetchV3Quote` re-reads
+`factory()` and `WETH9()` off SwapRouter02 on every call and refuses on a mismatch, so a
+chain that has the factory but not the router fails there with evidence. That is why the
+robinhood refusal above names the router rather than the chain.
+
+V4 / Infinity CL stays refused by name — routing it needs a verified PoolKey and Universal
+Router, and this tool does not guess.
+
+### The labels now describe the code
+
+The window said *"Quote and buy an ERC-20 through OpenSea or a verified PancakeSwap V2
+pair"*, which was wrong twice: it named one exchange and one pool version out of a set that
+was already larger. It now reads *"Buy an ERC-20 through OpenSea's swap route, or through a
+verified on-chain pool (V2 router, or a V3 pool via SwapRouter02/QuoterV2) when OpenSea has
+no route for it — or wait for it: on the first usable pool, or at a market-cap target."*
+`test/buy-sources.test.ts` fails if either label drifts back to the single-DEX sentence.
+
+One thing this run also showed, and did not change: a `--dry-run` on a machine whose key
+pool is short of its target **mints an OpenSea key and writes it back to `.env`**. That is
+the key manager's standing behaviour, not the buy path's, and it is why the no-key
+experiment above produced a key rather than the refusal it was looking for.

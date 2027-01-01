@@ -1,7 +1,16 @@
 // ── Fungible-token snipe via OpenSea swap quotes (layer 2) ───────────────────
 //
 // `--token-buy <token> --amount <eth> --chain <key>` executes a native -> ERC-20
-// swap using OpenSea's swap quote API, but NEVER trusts the quote blindly:
+// swap. Two quote sources, tried in order and both held to the same gates:
+//
+//   1. OpenSea's swap quote — where /api/v2/chains says the chain supports swaps.
+//   2. Verified on-chain pools (V2 router, or a V3 pool through SwapRouter02 with
+//      QuoterV2, each re-verified on the call) — used when OpenSea is unsupported OR
+//      when it has no route for this token. V4 / Infinity CL is refused by name:
+//      routing it needs a verified PoolKey and Universal Router, which this tool does
+//      not guess.
+//
+// Nothing is trusted blindly:
 //
 //   - requires supports_swaps for the selected chain from /api/v2/chains
 //   - requires single_transaction_only and one EVM transaction
@@ -28,7 +37,7 @@ import { resolveRpcsForChain } from "./rpc-resolver";
 import { simulateTx } from "./simulate";
 import { getValidApiKey } from "./opensea-key";
 import { promptWalletChoice } from "./wallet-pick";
-import { dexRouterForChain, fetchDexBuyQuote } from "./dex-quote";
+import { fetchDexBuyQuote, onchainQuoteBackend, quoteSources } from "./dex-quote";
 import type { DexDeployment } from "./lp-dexes";
 import { discoverPools } from "./pool-discover";
 import { askYesNo } from "./prompt";
@@ -327,7 +336,9 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
   // Prefer OpenSea's swap quote when the chain supports it; otherwise fall
   // back to the live-verified on-chain V2 router (BNB) so the same safety
   // gates still apply. Chains with neither are refused, never guessed.
-  const dex = dexRouterForChain(chain.key);
+  // "Is there an on-chain backend?" is V3 *or* V2 — the gate used to ask for a V2 router
+  // specifically, which hid robinhood's verified PancakeSwap V3 entirely.
+  const dex = onchainQuoteBackend(chain.key);
   const keyResult = await getValidApiKey({ timeoutMs: 8000, wallets: 1 });
   const apiKey: string | null = keyResult?.api_key ?? null;
   let osSupported = false;
@@ -335,11 +346,12 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     try { osSupported = await swapSupported(chain.key, apiKey); }
     catch (e: any) { console.log(chalk.yellow(`  OpenSea chain check unavailable: ${e?.message ?? e}`)); }
   }
-  if (!osSupported && !dex) {
+  if (!quoteSources(osSupported, apiKey, dex).length) {
     console.error(
       chalk.red(
         `\n❌ No swap backend for ${chain.name} (${chain.key}): ` +
-        `OpenSea swaps are unsupported (or no key) and no verified DEX router is registered — nothing was sent.\n`
+        `OpenSea swaps are unsupported (or no key) and no verified DEX deployment is ` +
+        `registered — nothing was sent.\n`
       )
     );
     return 2;
@@ -348,7 +360,7 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     console.log(
       chalk.gray(
         `  OpenSea swaps are not supported on ${chain.key} — quoting verified ${dex.dex} ` +
-        `router ${dex.spender} on-chain.`
+        `(${dex.version}) pools on-chain.`
       )
     );
   }
@@ -423,18 +435,34 @@ export async function executeBuy(setup: BuySetup, confirm: () => Promise<boolean
     return 2;
   };
 
-  let quote: SwapQuote;
-  if (osSupported && apiKey) {
-    try {
-      quote = await fetchSwapQuote(chain, opts.token, amountWei, walletAddress, opts.slippageBps, apiKey);
-    } catch (e: any) { return fail(e?.message ?? String(e)); }
-  } else {
+  let quote: SwapQuote | null = null;
+  const sources = quoteSources(osSupported, apiKey, dex);
+  const tried: string[] = [];
+
+  for (const source of sources) {
+    if (source === "opensea") {
+      try {
+        quote = await fetchSwapQuote(chain, opts.token, amountWei, walletAddress, opts.slippageBps, apiKey!);
+        break;
+      } catch (e: any) {
+        // A supported chain with no route for *this token* is the common case for a
+        // token minted an hour ago, and it used to be the end of the run even when a
+        // verified pool was sitting right there. Say it, then try the pool.
+        const why = e?.message ?? String(e);
+        tried.push(`OpenSea: ${why}`);
+        console.log(chalk.yellow(`  OpenSea could not quote this token — ${why}`));
+        if (sources.includes("onchain")) console.log(chalk.gray("  Trying the verified on-chain pools."));
+        continue;
+      }
+    }
+
     // Runtime-verified pool discovery (Flap portals, token.mainPool, verified
     // V2/V3 factories) so tokens outside the static registry can still be
     // quoted safely. Never guesses a router or a pool.
+    if (!dex?.wrappedNative) continue;
     let discovery = null;
     try {
-      discovery = await discoverPools(opts.token, chain.key, dex!.wrappedNative!, urls, console.log);
+      discovery = await discoverPools(opts.token, chain.key, dex.wrappedNative, urls, console.log);
       for (const n of discovery.notes) console.log(chalk.gray(`  ${n}`));
     } catch (e: any) {
       console.log(chalk.yellow(`  Pool discovery unavailable: ${e?.message ?? e}`));
@@ -446,8 +474,6 @@ export async function executeBuy(setup: BuySetup, confirm: () => Promise<boolean
       );
     }
     const candidates = discovery?.pools.length ? discovery.pools : [null];
-    const errors: string[] = [];
-    quote = null as unknown as SwapQuote;
     for (const pool of candidates) {
       try {
         quote = await fetchDexBuyQuote(
@@ -455,11 +481,12 @@ export async function executeBuy(setup: BuySetup, confirm: () => Promise<boolean
         );
         break;
       } catch (e: any) {
-        errors.push(`${pool ? `${pool.version.toUpperCase()} ${pool.address}` : "registry V2"}: ${e?.message ?? e}`);
+        tried.push(`${pool ? `${pool.version.toUpperCase()} ${pool.address}` : "registry V2"}: ${e?.message ?? e}`);
       }
     }
-    if (!quote) return fail(`no verified pool produced a safe quote (${errors.join(" | ")})`);
   }
+
+  if (!quote) return fail(`no verified pool produced a safe quote (${tried.join(" | ")})`);
 
   // ── Independent safety gates — never trust a provider-reported min-out ───
   try {

@@ -786,8 +786,9 @@ export const ACTIONS: GuiAction[] = [
     label: "Token buy — simulated swap",
     group: "Trade",
     summary:
-      "Quote and buy an ERC-20 through OpenSea or a verified PancakeSwap V2 pair — " +
-      "or wait for it: on the first usable pool, or at a market-cap target.",
+      "Buy an ERC-20 through OpenSea's swap route, or through a verified on-chain pool " +
+      "(V2 router, or a V3 pool via SwapRouter02/QuoterV2) when OpenSea has no route for " +
+      "it — or wait for it: on the first usable pool, or at a market-cap target.",
     canSend: true,
     needsWalletPass: true,
     accepts: { field: "target", many: false, kind: "contract" },

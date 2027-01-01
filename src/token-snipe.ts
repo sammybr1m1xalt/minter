@@ -15,7 +15,6 @@
 // ceiling rather than a promise (see "what this cannot do" below).
 
 import chalk from "chalk";
-import { dexRouterForChain } from "./dex-quote";
 import { discoverPools } from "./pool-discover";
 import { executeBuy, type BuySetup } from "./token-buy";
 import { openseaChainSlug } from "./chains";
@@ -209,7 +208,7 @@ export async function probeLiquidPool(setup: BuySetup): Promise<PoolProbe> {
         : "no pool listed",
     };
   }
-  return { liquid: false, pools: 0, source: "none", detail: "no DEX router and no OpenSea key — cannot see pools" };
+  return { liquid: false, pools: 0, source: "none", detail: "no verified DEX deployment and no OpenSea key — cannot see pools" };
 }
 
 /**

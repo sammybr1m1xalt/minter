@@ -93,7 +93,8 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   npm start -- --tokens-hot [--window 15m]   rank ERC-20s, load wallet, pick target(s), show dossier, then buy
                                  --no-buy keeps it read-only; --target/--wallets/--yes for headless
   npm start -- --tokens-ape [--window 15m]   alias of the interactive hot-ERC-20 rank -> dossier -> buy flow
-  npm start -- --token-buy <erc20> --amount <eth> --chain <key>   simulated swap (OpenSea, or verified PancakeSwap V2 on BNB)
+  npm start -- --token-buy <erc20> --amount <eth> --chain <key>   swap: OpenSea's route, or a verified on-chain V2/V3 pool
+                                 when OpenSea is unsupported or has no route for the token
                                  --wait snipes the first usable pool; --mcap <usd> fires when the
                                  market cap rises to <usd> (5% lag tolerated, no deadline)
   npm start -- --lp-inspect <pool|token> --chain <key>   pool depth, fees, IL, break-even turnover (token CA auto-finds its pools)

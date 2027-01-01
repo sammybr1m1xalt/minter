@@ -74,6 +74,44 @@ export function dexRouterForChain(chainKey: string): DexDeployment | null {
   return dexesForChain(chainKey).find((d) => d.version === "v2" && Boolean(d.spender)) ?? null;
 }
 
+/**
+ * Any verified deployment on this chain we can quote through on-chain — a V2 router, or a
+ * V3 factory (whose SwapRouter02 is re-verified by `fetchV3Quote` on every call, so a
+ * chain that has the factory but not the router refuses there with evidence rather than
+ * here with a guess).
+ *
+ * The gate used to ask `dexRouterForChain`, which is V2-only, so a chain with a verified
+ * V3 deployment and no V2 router — robinhood — was answered "no swap backend" and its
+ * pools were never even discovered. This is the question that gate meant to ask.
+ */
+export function onchainQuoteBackend(chainKey: string): DexDeployment | null {
+  return (
+    dexesForChain(chainKey).find(
+      (d) => Boolean(d.wrappedNative) && (d.version === "v3" || (d.version === "v2" && Boolean(d.spender)))
+    ) ?? null
+  );
+}
+
+/**
+ * Which quote sources this run may use, in order.
+ *
+ * OpenSea first where the chain supports it: it routes across venues and is the only
+ * source with USD figures attached. On-chain second — and *always* second rather than
+ * never, because "this chain has a swap API" is not "this token has a route": a brand-new
+ * token with a live verified pool used to be refused outright because OpenSea had no
+ * route for it and the on-chain path was only reached when OpenSea was *unsupported*.
+ */
+export function quoteSources(
+  osSupported: boolean,
+  apiKey: string | null,
+  backend: DexDeployment | null
+): Array<"opensea" | "onchain"> {
+  const out: Array<"opensea" | "onchain"> = [];
+  if (osSupported && apiKey) out.push("opensea");
+  if (backend) out.push("onchain");
+  return out;
+}
+
 async function fetchV2Quote(
   router: string, factory: string, wrapped: string, pool: string | null,
   token: string, amountWei: bigint, wallet: string, slippageBps: number,
