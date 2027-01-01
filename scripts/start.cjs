@@ -118,6 +118,21 @@ function main() {
     process.exit(1);
   }
 
+  // `minter` on PATH. The build's postbuild step does this too; doing it here as
+  // well covers the checkout that was already built (a fresh pull with a dist/
+  // from an earlier session) and the one built by an older version of this
+  // script. It is a few stat() calls once the shim is current — it writes a stamp
+  // and skips — and it never fails the run.
+  try {
+    const res = require("./lib/install-bin.cjs").install({ quiet: true });
+    if (res.action === "installed" && !process.env.MINTER_QUIET_PATH) {
+      note(`minter is on PATH → ${res.shimPath ?? res.dir}`);
+      if (res.pathNote) note(res.pathNote);
+    }
+  } catch (e) {
+    // A convenience that throws is a bug in the convenience, not in the CLI run.
+  }
+
   // Hand off: same arguments, same stdio, same exit code. The child replaces this
   // process in everything but pid, so nothing about Ctrl-C or piping changes.
   const child = spawnSync(process.execPath, [CLI, ...args], { cwd: process.cwd(), stdio: "inherit" });

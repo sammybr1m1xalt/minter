@@ -9,7 +9,9 @@
 //
 //   1. make dist/index.js executable (POSIX only — Windows has no such bit, the
 //      .cmd shim installed below is what makes it runnable there);
-
+//   2. put `minter` on PATH (scripts/lib/install-bin.cjs explains where and why).
+//
+// `npm start` calls step 2 as well, for the checkout that already had a dist/.
 //
 // Neither step may fail the build: a checkout that compiles but cannot install a
 // convenience is still a working checkout, and `--help` is the thing a stuck user
@@ -17,6 +19,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { install } = require("./lib/install-bin.cjs");
 
 const ROOT = path.join(__dirname, "..");
 const CLI = path.join(ROOT, "dist", "index.js");
@@ -27,4 +30,9 @@ if (process.platform !== "win32" && fs.existsSync(CLI)) {
   } catch (e) {
     process.stderr.write(`  could not chmod dist/index.js: ${e?.message ?? e}\n`);
   }
+}
+
+const res = install({ quiet: true });
+if (res.action === "installed" && res.pathNote) {
+  process.stderr.write(`  ${res.pathNote}\n`);
 }

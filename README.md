@@ -72,6 +72,28 @@ prints one line saying so, takes about fifteen seconds the first time, and does
 nothing at all afterwards. Nothing is asked interactively, and a plain CLI run
 never touches the window's dependencies.
 
+After the build, `minter` is put on `PATH` — the same command, from anywhere,
+without `npm start --` and without a global install:
+
+```bash
+minter --doctor          # whichever checkout was built last
+```
+
+The shim goes into a directory that is already on `PATH`: next to the `node`
+binary that ran the build (nvm/volta/asdf/homebrew all put it somewhere the user
+owns), otherwise npm's own global bin, otherwise `~/.local/bin` on Linux and
+macOS or `%LOCALAPPDATA%\Programs\minter\bin` on Windows — and in that last case
+the directory is added to `PATH` for you, in `.bashrc`/`.zshrc`/fish config or
+in the Windows user `PATH`. There is no symlink into `/usr/local/bin` and no
+`sudo`. Windows gets `minter.cmd`; the same build produces the same command on
+every platform.
+
+`MINTER_NO_PATH=1` skips it, `MINTER_BIN_DIR=/somewhere/bin` overrides the
+location, and `node scripts/install-bin.cjs --verbose --dry-run` says what it
+would do before it does it. Under CI nothing is installed — a pipeline has no
+shell to re-source. Moving the checkout breaks the shim; the next
+`npm run build` rewrites it.
+
 `minter --gui` does the same for itself, whatever way it was started — the
 installed binary, `node dist/index.js`, a checkout someone pulled a week ago. If
 the dependencies are missing it installs them, and if `dist/` is missing or older

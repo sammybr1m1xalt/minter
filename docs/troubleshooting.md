@@ -36,6 +36,21 @@ loaded only when the run needs it, and a locked file stops with `exit 3` and a n
 fix instead of asking a question nothing can answer. Unlock in the window's wallet
 readout, or set `WALLETS_PASSPHRASE`. See [wallets](wallets.md#the-wallet-is-reached-for-when-the-run-needs-it-not-before).
 
+**`minter: command not found` after a build**
+The shim is installed next to the `node` that ran the build, in npm's global bin,
+or in `~/.local/bin` (`%LOCALAPPDATA%\Programs\minter\bin` on Windows) — and in
+that last case the directory is added to `PATH` in your shell's rc file, which
+only a *new* shell picks up. Open one, or `exec $SHELL`. To see where it went and
+why: `node scripts/install-bin.cjs --verbose`. To put it somewhere else:
+`MINTER_BIN_DIR=/path/bin npm run build`. To turn it off entirely:
+`MINTER_NO_PATH=1`. A moved checkout leaves a shim pointing at the old path; the
+next `npm run build` rewrites it.
+
+**`minter` runs an older build than the checkout you just built**
+The shim points at `dist/index.js` of the checkout that installed it, so two
+checkouts means one of them wins `PATH`. `minter --version` prints the build hash
+and the absolute path it is running from — that is the answer to which one you got.
+
 **`No usable RPC endpoint for <chain>`**
 Every candidate was on the wrong chain or unreachable. Paste a working URL at the
 prompt, or set `RPC_URL_<CHAIN>` in `.env`.
