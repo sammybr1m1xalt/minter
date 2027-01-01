@@ -60,13 +60,23 @@ describe("priceReadersFromAbi", () => {
     expect(got).toEqual(["quoteOf(uint256,uint256)"]);
   });
 
-  it("drops getters with more than two inputs or non-integer inputs", () => {
+  it("drops getters with more than two inputs, and address args beyond a single one", () => {
     const abi = [
       fn("quoteFor", [0, 0, 0]),
+      // priceOf(address) is a real mint price that depends on the buyer: Mathglyphs
+      // on Ink answers 0.00033 ETH for this wallet and the report said "?" while the
+      // answer was one call away. A single address argument is kept, and marked so it
+      // is called with the buyer rather than with 0x…0001.
       { type: "function", name: "priceOf", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }] },
       fn("priceOf", [0]),
+      // An address mixed into a multi-argument quote is still not a reader we can
+      // fill: nothing tells us which argument is the buyer.
+      { type: "function", name: "priceOf", stateMutability: "view", inputs: [{ type: "address" }, { type: "uint256" }], outputs: [{ type: "uint256" }] },
     ];
-    expect(priceReadersFromAbi(abi).map((c) => c.sig)).toEqual(["priceOf(uint256)"]);
+    const readers = priceReadersFromAbi(abi);
+    expect(readers.map((c) => c.sig)).toEqual(["priceOf(address)", "priceOf(uint256)"]);
+    expect(readers.find((c) => c.sig === "priceOf(address)")?.takesAddress).toBe(true);
+    expect(readers.find((c) => c.sig === "priceOf(uint256)")?.takesAddress).toBe(false);
   });
 });
 

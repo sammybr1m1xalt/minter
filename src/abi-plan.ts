@@ -12,7 +12,11 @@
 // screen → simulate → gas. One encoder, two callers.
 
 import { Interface, JsonRpcProvider } from "ethers";
-import { synthFromAbi, type AbiMintCandidate } from "./abi-mint";
+import {
+  callWithBalanceOverride,
+  synthFromAbi,
+  type AbiMintCandidate,
+} from "./abi-mint";
 import { autoGasBounded } from "./auto-gas";
 import {
   decodeMintRevert,
@@ -147,7 +151,13 @@ export async function buildAbiPlan(req: AbiPlanRequest): Promise<GenericMintPlan
   let simulationReverted = false;
   let simulationError: string | undefined;
   try {
-    await req.provider.call(tx);
+    // A payable call simulated from a wallet that cannot cover it fails on FUNDS,
+    // not on the contract: ethers reports "missing revert data", which the screen
+    // then repeats as if the mint refused. Simulate the call with the balance the
+    // sender would need — the same override probeAbiCandidate already uses — so the
+    // answer is about the mint, and the real send is where funds matter.
+    if (value > 0n) await callWithBalanceOverride(req.provider, tx);
+    else await req.provider.call(tx);
   } catch (e: any) {
     if (isIndeterminateRpcError(e)) {
       simulationError = `simulation inconclusive: ${e?.shortMessage ?? e?.message ?? "unknown"}`;
@@ -157,9 +167,29 @@ export async function buildAbiPlan(req: AbiPlanRequest): Promise<GenericMintPlan
     }
   }
 
+  // Gas from a wallet that cannot cover `value` fails on FUNDS and reads as a
+  // revert ("missing revert data"), which is the same trap the simulation above had.
+  // Estimate with the balance the sender would need; a node that refuses overrides
+  // falls back to the plain estimate.
+  const estimate = async () => {
+    if (value > 0n) {
+      try {
+        const hex = await req.provider.send("eth_estimateGas", [
+          { from: tx.from, to: tx.to, data: tx.data, value: "0x" + value.toString(16) },
+          "latest",
+          { [tx.from.toLowerCase()]: { balance: "0x" + (10n ** 22n).toString(16) } },
+        ]);
+        const n = BigInt(hex);
+        if (n > 0n) return { gasLimit: (n * 12n) / 10n };
+      } catch (e) {
+        swallow(e, "abi-plan.ts:estimate-with-override");
+      }
+    }
+    return autoGasBounded(req.provider, tx);
+  };
   const gas = simulationReverted
     ? { gasLimit: 150_000n }
-    : ((await autoGasBounded(req.provider, tx)) ?? { gasLimit: 150_000n });
+    : ((await estimate()) ?? { gasLimit: 150_000n });
 
   return {
     to: req.contract,

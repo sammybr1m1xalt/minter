@@ -534,7 +534,7 @@ export async function readPaymentFromRevert(
  * "cannot afford to find out" and an actual answer. Nodes that do not support the
  * override simply fall through to the plain call.
  */
-async function callWithBalanceOverride(
+export async function callWithBalanceOverride(
   provider: JsonRpcProvider,
   tx: { to: string; from: string; data: string; value: bigint }
 ): Promise<string> {

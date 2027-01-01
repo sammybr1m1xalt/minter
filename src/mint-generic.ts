@@ -871,6 +871,8 @@ export async function detectPrice(
     abi?: any[] | null;
     /** Selectors the contract actually dispatches, when known. */
     dispatched?: Set<string> | null;
+    /** The buyer, for readers that price per wallet — priceOf(address). */
+    from?: string | null;
   } = {}
 ): Promise<{ price: bigint; reader: string; source: "abi" | "name-list" } | null> {
   // The old implementation walked an eleven-name list, so a contract whose
@@ -893,7 +895,14 @@ export async function detectPrice(
       //                 it by `amount` is right for BOTH readings.
       //   (uint256,uint256) → (id, quantity) quote: already the batch total.
       const arity = reader.sig.includes(",") ? 2 : reader.sig.endsWith("()") ? 0 : 1;
-      const args = arity === 2 ? [1n, amount] : arity === 1 ? [1n] : [];
+      if (reader.takesAddress && !opts.from) continue;
+      const args = reader.takesAddress
+        ? [opts.from as string]
+        : arity === 2
+          ? [1n, amount]
+          : arity === 1
+            ? [1n]
+            : [];
       const data = iface.encodeFunctionData(name, args);
       const raw = await provider.call({ to: contract, data });
       const decoded = iface.decodeFunctionResult(name, raw);
@@ -901,7 +910,7 @@ export async function detectPrice(
       if (typeof value === "bigint") {
         // Reading priceOf(1) as the value of a 5-token mint underpaid by 5×,
         // and reading quoteOf(1,5) as a unit price overpaid by 5×.
-        const total = arity === 2 ? value : value * amount;
+        const total = arity === 2 && !reader.takesAddress ? value : value * amount;
         return { price: total, reader: reader.sig, source: reader.source };
       }
     } catch (e) {
@@ -1146,7 +1155,7 @@ export async function buildGenericMintTx(
   const detected = await detectMintFunction(contract, provider, from, amount, opts);
   if (!detected) return null;
 
-  const priceInfo = await detectPrice(contract, provider, amount);
+  const priceInfo = await detectPrice(contract, provider, amount, { from });
   const value = priceInfo?.price ?? 0n;
 
   const args = buildArgs(detected.selector, { to: from, amount, proof: opts.proof, signature: opts.signature });

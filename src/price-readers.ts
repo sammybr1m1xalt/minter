@@ -34,6 +34,15 @@ export interface PriceReadCandidate {
   selector: string;
   /** Readers that take the batch size: totalPrice(uint256), quoteOf(uint256,uint256). */
   takesAmount: boolean;
+  /**
+   * Readers that take the BUYER's address: priceOf(address), getPrice(address).
+   *
+   * These were probed with `1n` as the argument, which encodes 0x…0001 — an
+   * address nobody controls, so a per-wallet price answered for the wrong wallet or
+   * reverted. Mathglyphs on Ink prices by wallet (priceOf(address) = 0.00033 ETH)
+   * and its report said "?" while the answer was one call away.
+   */
+  takesAddress: boolean;
   /** Lower is better. Used only for ordering; never as evidence. */
   score: number;
   /** `abi` = derived from a real ABI; `name-list` = seeded guess awaiting an answer. */
@@ -72,10 +81,12 @@ export function priceNameScore(name: string, inputs: number): number | null {
 }
 
 function candidate(sig: string, score: number, source: PriceReadCandidate["source"]): PriceReadCandidate {
+  const args = sig.slice(sig.indexOf("(") + 1, sig.lastIndexOf(")")).trim();
   return {
     sig,
     selector: keccakId(sig).slice(0, 10),
     takesAmount: sig !== `${sig.split("(")[0]}()`,
+    takesAddress: /^address(,|$)/i.test(args),
     score,
     source,
   };
@@ -110,6 +121,12 @@ const SEED_SIGNATURES: Array<[string, number]> = [
   ["getMintPrice()", 2],
   ["price()", 2],
   ["priceOf(uint256)", 2],
+  // Per-wallet pricing: the answer depends on who is asking.
+  ["priceOf(address)", 2],
+  ["getPrice(address)", 2],
+  ["mintPriceFor(address)", 2],
+  ["priceFor(address)", 2],
+  ["quoteFor(address)", 1],
   ["mintCost()", 3],
   ["costToMint()", 3],
   ["costOf(uint256)", 3],
@@ -145,7 +162,9 @@ export function priceReadersFromAbi(abi: any[]): PriceReadCandidate[] {
     if (mut !== "view" && mut !== "pure") continue;
     const inputs = Array.isArray(f.inputs) ? f.inputs : [];
     if (inputs.length > 2) continue;
-    if (!inputs.every((i: any) => /^u?int/.test(i?.type ?? ""))) continue;
+    // A price that depends on the buyer is a real reader; requiring integer inputs
+    // dropped priceOf(address) from every ABI-derived list.
+    if (!inputs.every((i: any) => /^u?int/.test(i?.type ?? "") || (i?.type === "address" && inputs.length === 1))) continue;
     const outputs = Array.isArray(f.outputs) ? f.outputs : [];
     if (outputs.length !== 1 || !/^u?int/.test(outputs[0]?.type ?? "")) continue;
     const score = priceNameScore(f.name, inputs.length);

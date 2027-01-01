@@ -432,6 +432,9 @@ export async function inspectMintSelectors(
       const guessed = await detectPrice(address, provider, amount, {
         abi: abi.length ? abi : null,
         dispatched,
+        // priceOf(address) prices THIS wallet; without it the reader is probed with
+        // 0x…0001 and the answer belongs to nobody.
+        from,
       }).catch(() => null);
       if (guessed) priceInfo = { price: guessed.price, getter: `${guessed.reader} (${guessed.source})` };
     }
