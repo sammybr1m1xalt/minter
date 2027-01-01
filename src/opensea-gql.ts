@@ -167,7 +167,15 @@ export function parsePriceToWei(value: unknown): bigint {
 export function parsePriceField(value: unknown): bigint {
   if (value != null && typeof value === "object") {
     const v = value as Record<string, any>;
-    return parsePriceToWei(v.token?.unit ?? v.unit ?? v.value ?? 0);
+    const scalar = v.token?.unit ?? v.unit ?? v.value ?? 0;
+    // A JSON *number* in a nested unit field is ETH, never wei: a wei amount
+    // above 2^53 cannot survive as a double, and a fractional one (0.0056) can
+    // only be ETH. Sending it through parsePriceToWei read { token: { unit: 1 } }
+    // as ONE WEI — a 1 ETH price reported as 0.000000000000000001, which passes
+    // every affordability and max-price check on the way to the send. Strings
+    // keep the wei interpretation (the REST `price`/`value` convention).
+    if (typeof scalar === "number") return parseGqlPriceToWei(scalar);
+    return parsePriceToWei(scalar);
   }
   return parsePriceToWei(value);
 }
