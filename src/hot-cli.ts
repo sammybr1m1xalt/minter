@@ -198,6 +198,17 @@ export function parseHotArgs(argv: string[]): HotArgs {
  * table. Bounds are checked here because the row count is known only after
  * the scan, not while parsing flags.
  */
+/**
+ * What an answer typed at a prompt is called when it does not parse.
+ *
+ * A prompt is not a flag. `parseTargetRanks` builds `invalid <label> "<spec>": …`, and
+ * the label defaults to `--target` — so a person who typed `9` at the picker and never
+ * typed `--target` in their life was told `invalid --target "9"`. Every interactive
+ * caller passes this instead, so the noun cannot drift per surface, and the flag names
+ * stay with the flags that are actually on the command line.
+ */
+export const PROMPT_PICK_LABEL = "pick";
+
 export function parseTargetRanks(spec: string, count: number, label = "--target"): number[] {
   const raw = String(spec ?? "").trim().toLowerCase();
   const bad = (msg: string): never => {
@@ -1373,7 +1384,7 @@ async function askTargetRanks(
     const raw = (await askText("ranks (e.g. 1,3,5 / 1-3 / all), blank = none", "")).trim();
     if (!raw || raw.toLowerCase() === "none") return [];
     try {
-      return parseTargetRanks(raw, targets.length);
+      return parseTargetRanks(raw, targets.length, PROMPT_PICK_LABEL);
     } catch (e: any) {
       console.log(chalk.red(`  ✗ ${e?.message ?? e}`));
     }

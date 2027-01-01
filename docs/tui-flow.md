@@ -514,3 +514,44 @@ Two things the trace ruled out, recorded so they are not re-diagnosed:
   yanked out from under them. That is the runtime reacting to stdio that changed under
   it, after the run had already printed `No TTY … Nothing was sent.`, and it is not
   this code.
+
+## 14. What happens to the answer after a report
+
+Reading §13's own prompts led back through the whole path between the table and the
+probe. It is one function and one loop, `runHotCli` (`hot-cli.ts:1609–1719`):
+
+| step | where | what the answer does |
+|---|---|---|
+| flatten | `:1609` | `allRows` → `flat`: chain order, then row order. A rank is an index into that. |
+| `--target` given | `:1612` | `resolveTargetPicks`: `0x…` → its position here, `1,3`/`1-3`/`all` as before. An address not in this ranking is refused by name and exits 2 — a silent skip would look like a run that worked. |
+| no `--target` | `:1620` | `askTargetRanks`: the numbered list, then `askText`. Blank or `none` → `[]` → `No target selected. Nothing was sent.`, exit 0. |
+| a bad entry | `:1376` | `parseTargetRanks` throws, the `✗` line prints, **the same question is asked again** — the list stays above it, so nothing is reprinted. |
+| ranks chosen | `:1622` | Empty → the same "No target selected" exit as blank. |
+| replace-by-fee | `:1626` | Asked only when `--rbf` was not given *and* stdin is a terminal; the default is off, and a pipe gets `false` rather than a question nobody can answer. |
+| wallets | `:1640` | `loadHotWallets`; a locked wallet returns 3, which the window turns into a passphrase offer instead of a bare failure. |
+| the loop | `:1652` | In the order the operator typed (`parseTargetRanks` keeps first-seen order). Round-robin wallet per target, `targetOne` per target, then `sent` / `cancelled` / `failed` tallied. A failure never aborts the rest: `— moving on.` |
+| exit | `:1717` | 2 if anything failed, else 0. A cancelled target does not fail the run. |
+
+### The defect this turned up
+
+The `✗` line named a flag. Typing `9` into the picker printed
+
+```
+  ✗ invalid --target "9": rank 9 is outside 1..3
+```
+
+`--target` was never typed — the person was answering a question. The message comes from
+`parseTargetRanks`, whose label defaults to `--target`, and three surfaces ask for a pick
+and each said something different about a bad one: `--target` (this picker), `--select`
+(the selector list in `mint-inspect`), `"rank"` (the ape list in `token-ape`). One
+constant, `PROMPT_PICK_LABEL`, is now passed by all three, and only by them — a
+flag-driven call keeps its flag, because there the operator did type it:
+
+```
+  ✗ invalid pick "9": rank 9 is outside 1..3
+  › ranks (e.g. 1,3,5 / 1-3 / all), blank = none:
+```
+
+The detail still says `rank`, so the wording that made the refusal useful is intact. The
+regression test asserts the sentence verbatim and that no prompted answer
+(`parseTargetRanks(raw, …)`) is ever labelled with a flag.

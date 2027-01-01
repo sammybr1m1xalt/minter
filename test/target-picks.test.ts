@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { resolveTargetPicks, noTargetLine, windowDriven, parseTargetRanks, parseHotArgs } from "../src/hot-cli";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { resolveTargetPicks, noTargetLine, windowDriven, parseTargetRanks, parseHotArgs, PROMPT_PICK_LABEL } from "../src/hot-cli";
 
 // A ranking is a list of addresses in rank order. The window sends addresses
 // because a rank is only true for the report it came from: measured on a live
@@ -88,5 +90,50 @@ describe("the flag itself takes either spelling", () => {
   it("refuses what is neither, before a scan is spent on it", () => {
     expect(() => parseHotArgs(["--target", "0xdeadbeef"])).toThrow(/must be a rank/);
     expect(() => parseHotArgs(["--target", "first"])).toThrow(/must be a rank/);
+  });
+});
+
+// Seen in a real terminal (docs/tui-flow.md §13): typing `9` at the picker after a
+// report printed
+//
+//     ✗ invalid --target "9": rank 9 is outside 1..3
+//
+// naming a flag the person never typed. The message built by parseTargetRanks is
+// `invalid <label> "<spec>": …` and the label defaulted to `--target`, so the prompt
+// inherited the command line's vocabulary. Three surfaces prompt for a pick and each
+// had answered that question differently: `--target`, `--select`, `"rank"`.
+describe("a refusal at a prompt names the answer, not a flag", () => {
+  it("calls a bad pick a bad pick, and says what was wrong with it", () => {
+    let message = "";
+    try {
+      parseTargetRanks("9", 3, PROMPT_PICK_LABEL);
+    } catch (e: any) {
+      message = e.message;
+    }
+    expect(message).toBe('invalid pick "9": rank 9 is outside 1..3');
+    expect(message).not.toMatch(/--/); // no flag was typed, so no flag is named
+    // The detail still uses the word the table uses, so the fix is not a loss of clarity.
+    expect(() => parseTargetRanks("0", 3, PROMPT_PICK_LABEL)).toThrow(/rank "0" must be ≥ 1/);
+  });
+
+  it("is what every surface that asks a person passes", () => {
+    // The flag-driven calls keep their flag name (`--target`, `--select`): there the
+    // operator did type it. Only the prompted ones share PROMPT_PICK_LABEL.
+    const prompted = [
+      ["src/hot-cli.ts", "parseTargetRanks(raw, targets.length, PROMPT_PICK_LABEL)"],
+      ["src/mint-inspect.ts", "parseTargetRanks(raw, reports.length, PROMPT_PICK_LABEL)"],
+      ["src/token-ape.ts", "parseTargetRanks(spec, picks.length, PROMPT_PICK_LABEL)"],
+    ] as const;
+    for (const [file, expected] of prompted) {
+      const text = fs.readFileSync(path.resolve(__dirname, "..", file), "utf8");
+      expect(text).toContain(expected);
+      // A prompted answer — the trimmed string the prompt returned, always named
+      // `raw` — is never labelled with a flag. (`if (spec) … "--select"` keeps its
+      // flag: there the operator did type it.)
+      for (const line of text.split("\n")) {
+        if (!/parseTargetRanks\(raw,/.test(line)) continue;
+        expect(line).not.toContain('"--');
+      }
+    }
   });
 });

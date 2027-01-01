@@ -17,7 +17,7 @@
 
 import chalk from "chalk";
 import { CHAINS } from "./chains";
-import { parseTargetRanks, resolveTargetPicks, noTargetLine, windowDriven } from "./hot-cli";
+import { parseTargetRanks, resolveTargetPicks, noTargetLine, windowDriven, PROMPT_PICK_LABEL } from "./hot-cli";
 import { askText, askYesNo } from "./prompt";
 import { getValidApiKey } from "./opensea-key";
 import { scanHotTokens, type HotTokenPick } from "./token-hot";
@@ -174,7 +174,7 @@ export async function runTokenApePicks(
       "Which rank(s) do you want to ape? in order, e.g. 3,1,2 (blank = none)", ""
     )).trim();
     if (!spec) { console.log(chalk.gray("  No selection — nothing was sent.\n")); return 0; }
-    try { ranks = parseTargetRanks(spec, picks.length, "rank"); }
+    try { ranks = parseTargetRanks(spec, picks.length, PROMPT_PICK_LABEL); }
     catch (e: any) { console.error(chalk.red(`\n❌ ${e?.message ?? e}\n`)); return 2; }
   } else {
     const cue = noTargetLine(picks.length, windowDriven(), "token(s)");

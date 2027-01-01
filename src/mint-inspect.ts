@@ -25,7 +25,7 @@ import { parseRpcEndpoints, waitForReceipt } from "./rpc-blast";
 import { createRbfMonitor, type RbfOptions } from "./rbf";
 import { askText, askYesNo } from "./prompt";
 import { loadHotWallets } from "./hot-cli";
-import { parseTargetRanks } from "./hot-cli";
+import { parseTargetRanks, PROMPT_PICK_LABEL } from "./hot-cli";
 import { swallow } from "./swallow";
 import { walletStopCode } from "./wallet-gate";
 import { rpcProvider } from "./rpc-provider";
@@ -722,7 +722,7 @@ export async function selectSelectorRanks(
     ).trim();
     if (!raw || /^none$/i.test(raw)) return [];
     try {
-      return parseTargetRanks(raw, reports.length, "--select");
+      return parseTargetRanks(raw, reports.length, PROMPT_PICK_LABEL);
     } catch (e: any) {
       console.log(chalk.red(`  ✗ ${e?.message ?? e}`));
     }
