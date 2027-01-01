@@ -87,7 +87,8 @@ import { WINDOW_LIST } from "./windows";
 const SUPPORTED_CHAINS = CHAINS.map((c) => c.key).join(" | ");
 
 
-const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowlist/OVR stages, plus any\n  contract with a discoverable mint function (ERC721/ERC1155, Manifold,\n  Zora, Scatter, or a bespoke mint).\n  Public mints need no OpenSea account; FCFS stages fetch a signed\n  payload from OpenSea (free API key, auto-managed).\n\nUsage\n  npm start                          run the interactive wizard\n  npm start -- --fcfs <target>       run the FCFS/allowlist/OVR branch directly\n  npm start -- --scatter <target>    mint a Scatter.art collection directly\n  npm start -- --eligibility <ca>   poll eligibility + gas for a contract (no mint)\n  npm start -- --doctor             health report: keys, wallets, sessions, RPC per chain\n  npm start -- --update             pull the newest code and rebuild the CLI and the window\n                                     (--check reports whether you are behind; nothing is pulled)\n  npm start -- --hot --window 15m  rank contracts by distinct minters, then target one or several (--target 1,3 or all)
+const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowlist/OVR stages, plus any\n  contract with a discoverable mint function (ERC721/ERC1155, Manifold,\n  Zora, Scatter, or a bespoke mint).\n  Public mints need no OpenSea account; FCFS stages fetch a signed\n  payload from OpenSea (free API key, auto-managed).\n\nUsage\n  npm start                          run the interactive wizard\n  npm start -- --fcfs <target>       run the FCFS/allowlist/OVR branch directly\n  npm start -- --scatter <target>    mint a Scatter.art collection: prints every phase (status, caps, eligibility)
+                                     then mints from the one you pick (--phase <n|name>; --yes takes the first usable)\n  npm start -- --eligibility <ca>   poll eligibility + gas for a contract (no mint)\n  npm start -- --doctor             health report: keys, wallets, sessions, RPC per chain\n  npm start -- --update             pull the newest code and rebuild the CLI and the window\n                                     (--check reports whether you are behind; nothing is pulled)\n  npm start -- --hot --window 15m  rank contracts by distinct minters, then target one or several (--target 1,3 or all)
                                 --chain bnb,ethereum scans several chains (or repeat --chain)
                                 --wallets 1,2 --rbf picks senders and bumps a stalled mint
   npm start -- --tokens-hot [--window 15m]   rank ERC-20s, load wallet, pick target(s), show dossier, then buy
@@ -183,6 +184,10 @@ interface CliFlags {
   /** true when --rbf was passed; null means "ask interactively". */
   rbf: boolean | null;
   maxPrice: string | null;
+  /** true when --yes was passed: never stop to ask, take the first usable option. */
+  yes: boolean;
+  /** --phase: which Scatter phase to mint from (a number from the report, or a name). */
+  phase: string | null;
   wallets: string | null;
   chain: string | null;
   quantity: number | null;
@@ -216,6 +221,8 @@ function parseFlags(argv: string[]): CliFlags {
     whenOpen: false,
     rbf: null,
     maxPrice: null,
+    yes: false,
+    phase: null,
     wallets: null,
     chain: null,
     quantity: null,
@@ -258,6 +265,9 @@ function parseFlags(argv: string[]): CliFlags {
     else if (a === "--site-plan") out.sitePlan = value(a, argv[++i]);
     else if (a === "--rpc") out.rpc.push(value(a, argv[++i]));
     else if (a === "--rbf") out.rbf = true;
+    else if (a === "--yes" || a === "-y") out.yes = true;
+    else if (a === "--phase") out.phase = value(a, argv[++i]);
+    else if (a.startsWith("--phase=")) out.phase = value("--phase", a.split("=").slice(1).join("="));
     else if (a === "--site-auth") out.siteAuth = true;
     else if (a === "--site") out.site = value(a, argv[++i]);
     else if (a === "--site-browser") out.siteBrowser = true;
@@ -1040,6 +1050,9 @@ async function main(): Promise<void> {
         chain: flags.chain,
         quantity: flags.quantity,
         rbf: flags.rbf,
+        phase: flags.phase,
+        yes: flags.yes,
+        maxPrice: flags.maxPrice,
       });
       log.info("Scatter branch completed successfully");
       log.end();

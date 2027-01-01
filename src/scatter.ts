@@ -226,17 +226,92 @@ export function listWindow(list: ScatterList, nowMs: number = Date.now()): ListW
   return { open: true, startsAt, endsAt, reason: null };
 }
 
+/** How a phase stands right now, as a fact rather than a colour. */
+export type PhaseStatus = "live" | "not-yet-live" | "ended" | "unknown";
+
+export interface PhaseWindowState {
+  status: PhaseStatus;
+  /** "LIVE", "opens in 12.3min", "ended 2026-12-31 14:00", "window unknown". */
+  label: string;
+  startsAt: number | null;
+  endsAt: number | null;
+  open: boolean;
+}
+
 /**
- * Choose the list to mint from.
+ * The window verdict for a phase, in the same words the OpenSea phase report
+ * uses: LIVE / opens in … / ended / unknown. A list with no end time is open
+ * ended, which is the normal case for a Scatter phase — not "ended".
  *
- * Native-currency lists win outright: an ERC20 price cannot be compared with a
- * native one, and a native mint needs no token approval. Within one currency the
- * cheapest wins, tie-break by earliest start. A list whose window is closed is
- * only chosen when nothing open exists — minting into it reverts, so the caller
- * must be told (see listWindow).
+ * `listWindow` answers only "may I mint right now"; the report needs to say WHY
+ * not, and to do it for phases that already closed too.
  */
-export function pickBestList(lists: ScatterList[], nowMs: number = Date.now()): ScatterList | null {
-  if (!lists.length) return null;
+export function listStatus(list: ScatterList, nowMs: number = Date.now()): PhaseWindowState {
+  const w = listWindow(list, nowMs);
+  const { startsAt, endsAt } = w;
+  if (startsAt == null && endsAt == null) {
+    return { status: "unknown", label: "window unknown — Scatter published no start or end", startsAt, endsAt, open: w.open };
+  }
+  if (startsAt != null && nowMs < startsAt) {
+    const mins = (startsAt - nowMs) / 60_000;
+    const label = mins >= 90
+      ? `opens ${formatLocalTime(new Date(startsAt))}`
+      : `opens in ${mins.toFixed(1)}min`;
+    return { status: "not-yet-live", label, startsAt, endsAt, open: false };
+  }
+  if (endsAt != null && nowMs >= endsAt) {
+    return { status: "ended", label: `ended ${formatLocalTime(new Date(endsAt))}`, startsAt, endsAt, open: false };
+  }
+  return {
+    status: "live",
+    label: endsAt != null ? `LIVE until ${formatLocalTime(new Date(endsAt))}` : "LIVE (open-ended)",
+    startsAt,
+    endsAt,
+    open: true,
+  };
+}
+
+/**
+ * Find a phase by what the user typed: a 1-based number in the reported order,
+ * or the name ("public", "free mint"). Exact name first, then a unique
+ * case-insensitive substring, so "free" is enough but "m" (ambiguous) is not.
+ */
+export function matchList(
+  lists: ScatterList[],
+  spec: string
+): { list: ScatterList } | { error: string } {
+  const raw = String(spec ?? "").trim();
+  if (!raw) return { error: "no phase given" };
+  const names = lists.map((l, i) => `[${i + 1}] ${l.name}`).join(", ");
+
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw);
+    if (n < 1 || n > lists.length) return { error: `phase ${n} is out of range — there are ${lists.length}: ${names}` };
+    return { list: lists[n - 1] };
+  }
+
+  const lower = raw.toLowerCase();
+  const exact = lists.filter((l) => (l.name ?? "").toLowerCase() === lower);
+  if (exact.length === 1) return { list: exact[0] };
+  const partial = lists.filter((l) => (l.name ?? "").toLowerCase().includes(lower));
+  if (partial.length === 1) return { list: partial[0] };
+  if (partial.length > 1) {
+    return { error: `"${raw}" matches ${partial.length} phases (${partial.map((l) => l.name).join(", ")}) — be more specific` };
+  }
+  return { error: `no phase is called "${raw}" — there are ${lists.length}: ${names}` };
+}
+
+/**
+ * Every list, best first.
+ *
+ * One collection commonly has several phases — "free mint" then "public" — and
+ * the order is a PREFERENCE, not a verdict: only the caller knows whether the
+ * preferred list still has supply. Returning the whole ranking is what lets a
+ * sold-out free phase fall through to the live paid one instead of ending the
+ * run on a fact about a list the wallet cannot use.
+ */
+export function rankLists(lists: ScatterList[], nowMs: number = Date.now()): ScatterList[] {
+  if (!lists.length) return [];
   const ranked = lists
     .map((l) => ({
       list: l,
@@ -257,8 +332,13 @@ export function pickBestList(lists: ScatterList[], nowMs: number = Date.now()): 
       const bs = Number.isNaN(b.start) ? 0 : b.start;
       return as - bs;
     });
-  return ranked[0].list;
+  return ranked.map((r) => r.list);
 }
+
+// There is deliberately no `pickBestList` any more. A single-list chooser is not
+// wrong about the ranking — it is wrong about being asked a question the caller
+// then acts on as a verdict: "the best list" is not "a list that can be minted
+// from", and the difference is a whole live phase (see planScatterMint).
 
 /**
  * Build the mint transaction via the API.

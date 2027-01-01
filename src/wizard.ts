@@ -27,7 +27,7 @@ import { RunLogger, say } from "./logger";
 import { loadKeysFromFile, readWalletFile, readWalletFilePath } from "./wallet-file";
 import { rememberChain } from "./env-file";
 import { JsonRpcProvider, Wallet, formatEther } from "ethers";
-import { CHAINS, ChainProfile, resolveChain, explorerTx } from "./chains";
+import { CHAINS, ChainProfile, chainKeyFromId, resolveChain, explorerTx } from "./chains";
 import { parseNftLink } from "./nft-link";
 import { resolveSlug, resolveContractToSlug, isSlug } from "./slug-resolver";
 import {
@@ -87,6 +87,9 @@ import { findUniversalMint, findAllUniversalMints, explainFailure, UniversalMint
 import { resolveSiteAbi } from "./abi-source";
 import {
   planScatterMint,
+  reportScatterPhases,
+  printScatterPhases,
+  chooseScatterPhase,
   executeScatterMint,
   describeScatterPlan,
   runScatterBranchCli,
@@ -2731,12 +2734,42 @@ async function runScatterWizardBranch(args: {
 
       let planned: Awaited<ReturnType<typeof planScatterMint>>;
       try {
+        // Report every phase first — status, price, phase cap, wallet cap,
+        // eligibility — then let the operator pick. Picking the "best" phase
+        // silently is how a maxed-out free phase hid a live public one.
+        const reports = await reportScatterPhases({
+          slug: scatter.slug,
+          collection: scatter,
+          wallet,
+          quantity,
+          provider,
+        });
+        printScatterPhases(reports, {
+          collection: scatter,
+          wallet: wallet.address,
+          chainName: (() => {
+            const key = chainKeyFromId(scatter.chainId) ?? String(scatter.chainId);
+            return resolveChain(key)?.name ?? key;
+          })(),
+        });
+        const choice = await chooseScatterPhase({
+          reports,
+          interactive: Boolean(process.stdin.isTTY),
+          ask: (q) => askText(q),
+        });
+        if ("error" in choice) {
+          console.log(chalk.yellow(`  ✗ ${choice.error}`));
+          log.warn(`W${i} refused: ${choice.error}`);
+          continue;
+        }
+        console.log(chalk.green(`  Using phase ${choice.report.index} "${choice.report.list.name}".`));
         planned = await planScatterMint({
           slug: scatter.slug,
           collection: scatter,
           wallet,
           quantity,
           provider,
+          onlyListId: choice.report.list.id,
         });
       } catch (e: any) {
         console.log(chalk.yellow(`  ✗ planning failed: ${e?.message ?? e}`));

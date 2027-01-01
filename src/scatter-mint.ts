@@ -19,7 +19,8 @@ import { planRpcs, resolveRpcsForChain } from "./rpc-resolver";
 import { RunLogger } from "./logger";
 import { parseTarget, ResolvedTarget } from "./target-resolver";
 import { promptKeys } from "./wizard";
-import { askYesNo } from "./prompt";
+import { askText, askYesNo } from "./prompt";
+import { parsePriceSpec } from "./price-protection";
 import { blastToAll, parseRpcEndpoints, prepareBlast, waitForReceipt, PreparedBlast } from "./rpc-blast";
 import { rankRpcEndpoints, settleRanking, type RankedEndpoint } from "./connection-warmer";
 import { explorerTx } from "./chains";
@@ -34,7 +35,10 @@ import {
   isNativeList,
   listPriceBaseUnits,
   listWindow,
-  pickBestList,
+  rankLists,
+  listStatus,
+  matchList,
+  type PhaseStatus,
   unitSizeOf,
   ScatterCollection,
   ScatterList,
@@ -45,6 +49,7 @@ import type { GasMode } from "./sell-after-mint";
 import { swallow } from "./swallow";
 import { requireChain } from "./chain-choice";
 import { rpcProvider } from "./rpc-provider";
+import { formatLocalTime } from "./time-format";
 
 /** How many of the fastest endpoints to fire at before escalating to the rest. */
 const BLAST_FIRST_WAVE = 2;
@@ -142,6 +147,35 @@ export interface ScatterPlanArgs {
    */
   provider?: JsonRpcProvider;
   progress?: ScatterProgress | null;
+  /**
+   * Hard ceiling per NFT, in the native currency's wei. A list above it is
+   * skipped by name, not silently minted from — the whole point of a ceiling is
+   * that a fallback phase cannot quietly cost more than the caller agreed to.
+   */
+  maxPriceWei?: bigint | null;
+  /**
+   * Mint from THIS phase only (its Scatter list id). Set when the operator chose
+   * a phase from the report: falling through to a different one would mint
+   * something they did not pick.
+   */
+  onlyListId?: string | null;
+}
+
+/** What happened to one list, so a refusal can name every alternative. */
+export interface ScatterListVerdict {
+  name: string;
+  /** Human price, e.g. "0.00306 ETH" or "free". */
+  price: string;
+  chosen: boolean;
+  /** Why this list was skipped. Null on the chosen one. */
+  reason: string | null;
+}
+
+export interface ScatterPlanOutcome {
+  plan: ScatterPlan | null;
+  reason: string;
+  /** Every list considered, in the order tried. Empty when the API gave none. */
+  verdicts: ScatterListVerdict[];
 }
 
 /**
@@ -149,11 +183,19 @@ export interface ScatterPlanArgs {
  *
  * Returns a reason rather than throwing: every refusal here is a fact about the
  * list or the wallet, and the caller has to show it.
+ *
+ * A collection can publish several phases at once — "free mint" then "public" —
+ * and only one of them has to be usable. This used to pick a single list, so a
+ * free phase that had hit its cap ended the whole run with a fact about a list
+ * the wallet could not use, while the live phase one row below was never tried
+ * (a real drop: free 500/500, public 0/1427, "public" never looked at). It now
+ * walks the ranking and takes the first list that passes, keeping every
+ * refusal so the caller can print what was skipped and why.
  */
 export async function planScatterMint(
   args: ScatterPlanArgs
-): Promise<{ plan: ScatterPlan | null; reason: string }> {
-  const { slug, collection, wallet, quantity } = args;
+): Promise<ScatterPlanOutcome> {
+  const { slug, wallet, collection } = args;
   const nowMs = args.nowMs ?? Date.now();
 
   const lists = await getEligibleLists(slug, wallet.address, args.timeoutMs);
@@ -165,11 +207,304 @@ export async function planScatterMint(
       reason:
         `no mint list came back for ${wallet.address}. Either this wallet is not ` +
         `eligible for any list, or the Scatter API did not answer — re-run to tell them apart.`,
+      verdicts: [],
     };
   }
 
-  const list = pickBestList(lists, nowMs);
-  if (!list) return { plan: null, reason: "no mint list could be selected." };
+  // Independent of any list: when the collection itself is minted out, no phase
+  // can help, so say that instead of one reason per list.
+  if (collection.maxItems != null && collection.numItems != null && collection.numItems >= collection.maxItems) {
+    return {
+      plan: null,
+      reason: `${collection.name} is minted out (${collection.numItems}/${collection.maxItems}).`,
+      verdicts: [],
+    };
+  }
+
+  const considered = args.onlyListId
+    ? rankLists(lists, nowMs).filter((l) => l.id === args.onlyListId)
+    : rankLists(lists, nowMs);
+  if (args.onlyListId && considered.length === 0) {
+    return {
+      plan: null,
+      reason: `phase "${args.onlyListId}" is not one Scatter offers this wallet any more — the drop may have changed since the report.`,
+      verdicts: [],
+    };
+  }
+
+  const verdicts: ScatterListVerdict[] = [];
+  for (const list of considered) {
+    const price = describeListPrice(list);
+    const attempt = await tryPlanList(args, list, nowMs);
+    if (attempt.plan) {
+      verdicts.push({ name: list.name, price, chosen: true, reason: null });
+      return { plan: attempt.plan, reason: "", verdicts };
+    }
+    verdicts.push({ name: list.name, price, chosen: false, reason: attempt.reason });
+  }
+
+  const detail = verdicts.map((v) => `"${v.name}" (${v.price}) — ${v.reason}`).join(" | ");
+  return {
+    plan: null,
+    reason: `no mint list could be used: ${detail}`,
+    verdicts,
+  };
+}
+
+
+// ── The phase report ────────────────────────────────────────────────────────
+//
+// A Scatter collection publishes its phases as a list, and a wallet is usually
+// eligible for several at once. Which one to mint from is a decision, not a
+// lookup: a free phase that has hit its cap and a paid one that is wide open are
+// both "live", and only the operator knows whether paying is acceptable. So the
+// report shows every phase with its real state — status, price, phase limit,
+// wallet limit, eligibility — and the caller picks. This mirrors the OpenSea
+// phase inventory (printDropsInventory) rather than deciding silently.
+
+export interface ScatterPhaseReport {
+  /** 1-based, in the order the report lists them (ranked, best first). */
+  index: number;
+  list: ScatterList;
+  status: PhaseStatus;
+  /** "LIVE (open-ended)", "opens in 12.3min", "ended …". */
+  statusLabel: string;
+  /** "2027-01-01 12:00 → open-ended", local time. */
+  windowLabel: string;
+  priceLabel: string;
+  currencySymbol: string;
+  walletLimit: number | null;
+  listLimit: number | null;
+  listMinted: number | null;
+  listLeft: number | null;
+  walletMinted: number | null;
+  /** How many more NFTs this wallet may take from this phase right now. */
+  walletCanMint: number | null;
+  /** True when Scatter returned this phase for this wallet (i.e. it can mint it). */
+  eligible: boolean;
+  /** True when this phase can mint the requested quantity right now. */
+  usable: boolean;
+  /** Why it cannot, when it cannot. */
+  reason: string | null;
+}
+
+/** Read on-chain progress for every phase of a wallet, then describe each. */
+export async function reportScatterPhases(args: {
+  slug: string;
+  collection: ScatterCollection;
+  wallet: Wallet;
+  quantity: number;
+  provider?: JsonRpcProvider;
+  nowMs?: number;
+  maxPriceWei?: bigint | null;
+}): Promise<ScatterPhaseReport[]> {
+  const { slug, collection, wallet, quantity } = args;
+  const nowMs = args.nowMs ?? Date.now();
+  const lists = await getEligibleLists(slug, wallet.address);
+  const ranked = rankLists(lists, nowMs);
+  const out: ScatterPhaseReport[] = [];
+
+  for (let i = 0; i < ranked.length; i++) {
+    const list = ranked[i];
+    const win = listStatus(list, nowMs);
+    const unitSize = unitSizeOf(list);
+    const nfts = Math.ceil(quantity / unitSize) * unitSize;
+    // The root is what the contract files mints under; without it the counts are
+    // unknown, which the report says rather than showing a confident zero.
+    const progress = args.provider
+      ? await readScatterProgress(args.provider, collection.address, list.root, wallet.address)
+      : { walletMinted: null, listMinted: null };
+
+    const listLimit = isUnlimited(list.list_limit) ? null : Number(list.list_limit);
+    const walletLimit = isUnlimited(list.wallet_limit) ? null : Number(list.wallet_limit);
+    const listMinted = progress.listMinted;
+    const walletMinted = progress.walletMinted;
+    const listLeft = listLimit != null && listMinted != null ? Math.max(0, listLimit - listMinted) : null;
+    const walletLeft = walletLimit != null && walletMinted != null ? Math.max(0, walletLimit - walletMinted) : null;
+    // The wallet's own room, capped by what the phase has left. Null when either
+    // number is unreadable — an unknown remainder is not a zero.
+    const walletCanMint =
+      walletLeft == null && listLeft == null
+        ? null
+        : Math.min(walletLeft ?? Number.MAX_SAFE_INTEGER, listLeft ?? Number.MAX_SAFE_INTEGER);
+
+    const price = listPriceBaseUnits(list);
+    const overPrice =
+      args.maxPriceWei != null && price != null && price > args.maxPriceWei * BigInt(unitSize);
+
+    let reason: string | null = null;
+    if (!win.open) reason = win.label;
+    else if (args.maxPriceWei != null && !isNativeList(list)) {
+      reason = `prices in ${list.currency_symbol || list.currency_address}, cannot be checked against a native ceiling`;
+    } else if (overPrice) {
+      reason = `${formatEther(price!)} ${list.currency_symbol || "native"} per unit is above the ${formatEther(args.maxPriceWei!)} ceiling per NFT`;
+    } else if (walletCanMint == null) {
+      reason = "remaining allocation could not be read from the contract — refusing to assume room";
+    } else if (walletCanMint <= 0) {
+      reason = listLeft === 0
+        ? `phase allocation used up (${listMinted}/${listLimit})`
+        : `this wallet's allocation is used up (${walletMinted}/${walletLimit})`;
+    } else if (walletCanMint < nfts) {
+      reason = `only ${walletCanMint} left for this wallet, fewer than the ${nfts} requested`;
+    }
+
+    out.push({
+      index: i + 1,
+      list,
+      status: win.status,
+      statusLabel: win.label,
+      windowLabel:
+        `${win.startsAt != null ? formatLocalTime(new Date(win.startsAt)) : "unknown"} → ` +
+        `${win.endsAt != null ? formatLocalTime(new Date(win.endsAt)) : "open-ended"}`,
+      priceLabel: describeListPrice(list),
+      currencySymbol: list.currency_symbol || (isNativeList(list) ? "native" : "tokens"),
+      walletLimit,
+      listLimit,
+      listMinted,
+      listLeft,
+      walletMinted,
+      walletCanMint,
+      eligible: true,
+      usable: reason == null,
+      reason,
+    });
+  }
+  return out;
+}
+
+/** Print the phase report, in the shape of the OpenSea phase inventory. */
+export function printScatterPhases(
+  reports: ScatterPhaseReport[],
+  ctx: { collection: ScatterCollection; wallet: string; chainName: string }
+): void {
+  const { collection, wallet, chainName } = ctx;
+  console.log(chalk.bold.white(`\nAll phases for ${collection.name} (Scatter)`));
+  console.log(chalk.gray(`  Chain:      ${chainName}`));
+  console.log(chalk.gray(`  Wallet:     ${wallet}`));
+  console.log(chalk.gray(`  Contract:   ${collection.address}`));
+  console.log(chalk.gray(`  Minted:     ${collection.numItems ?? "?"}/${collection.maxItems ?? "?"}`));
+  console.log(chalk.gray(`  Phases:     ${reports.length} for this wallet`));
+
+  for (const r of reports) {
+    const colour =
+      r.usable ? chalk.green : r.status === "live" ? chalk.yellow : chalk.gray;
+    console.log(chalk.bold.white(`\n  Phase ${r.index}: ${r.list.name}`));
+    console.log(chalk.gray(`  ${"─".repeat(62)}`));
+    console.log(chalk.gray(`    Window:      ${r.windowLabel}`));
+    console.log(colour(`    Status:      ${r.statusLabel}`));
+    console.log(
+      chalk.gray(
+        `    Price:       ${r.priceLabel}` +
+          (r.walletLimit != null ? ` × ${r.walletLimit} per wallet` : " · unlimited per wallet")
+      )
+    );
+    // Phase capacity and what is left of it — a different question from the
+    // wallet's own allowance, and printing one number for both is how a report
+    // says "N left" when N is the wallet's remainder.
+    if (r.listLimit != null) {
+      console.log(
+        chalk.gray(
+          `    Allocation:  ${r.listMinted ?? "?"}/${r.listLimit} used` +
+            (r.listLeft != null ? ` — ${r.listLeft} left` : "")
+        )
+      );
+    } else {
+      console.log(chalk.gray(`    Allocation:  no phase cap`));
+    }
+    console.log(
+      r.walletMinted == null || r.walletLimit == null
+        ? chalk.gray(`    You have:    ${r.walletMinted ?? "?"} minted in this phase`)
+        : chalk.gray(`    You have:    ${r.walletMinted}/${r.walletLimit} minted in this phase`)
+    );
+    console.log(
+      r.walletCanMint == null
+        ? chalk.gray(`    You can mint: unknown`)
+        : r.walletCanMint <= 0
+          ? chalk.red(`    You can mint: 0 — this phase's allocation is used up`)
+          : chalk.gray(`    You can mint: ${r.walletCanMint}`)
+    );
+    console.log(chalk.green(`    ✓ eligible — Scatter returned this phase for this wallet`));
+    if (r.reason) console.log(chalk.yellow(`    Not usable: ${r.reason}`));
+  }
+
+  const usable = reports.filter((r) => r.usable);
+  console.log();
+  console.log(
+    usable.length
+      ? chalk.green(`  ${usable.length} of ${reports.length} phase(s) can mint right now.`)
+      : chalk.red(`  No phase can mint right now.`)
+  );
+}
+
+/**
+ * Pick the phase to mint from.
+ *
+ * `spec` is what `--phase` carried (a number or a name). Without one, an
+ * interactive run asks; a headless run takes the first USABLE phase in the
+ * reported order and says which, so a window run never silently chooses for
+ * someone who cannot see the screen — the report is printed either way.
+ */
+export async function chooseScatterPhase(args: {
+  reports: ScatterPhaseReport[];
+  spec?: string | null;
+  interactive: boolean;
+  ask?: (question: string) => Promise<string>;
+}): Promise<{ report: ScatterPhaseReport } | { error: string }> {
+  const { reports, spec, interactive } = args;
+  if (!reports.length) return { error: "Scatter returned no phases for this wallet" };
+
+  if (spec) {
+    const m = matchList(reports.map((r) => r.list), spec);
+    if ("error" in m) return { error: m.error };
+    const r = reports.find((x) => x.list === m.list);
+    if (!r) return { error: `phase "${spec}" was not in the report` };
+    if (!r.usable) return { error: `phase ${r.index} "${r.list.name}" cannot mint right now — ${r.reason}` };
+    return { report: r };
+  }
+
+  const usable = reports.filter((r) => r.usable);
+  if (!usable.length) {
+    const why = reports.map((r) => `"${r.list.name}": ${r.reason}`).join(" | ");
+    return { error: `no phase can mint right now — ${why}` };
+  }
+
+  if (!interactive || !args.ask) return { report: usable[0] };
+
+  for (;;) {
+    const answer = (await args.ask(`  Phase number (1-${reports.length}, default ${usable[0].index}): `)).trim();
+    if (!answer) return { report: usable[0] };
+    const m = matchList(reports.map((r) => r.list), answer);
+    if ("error" in m) { console.log(chalk.yellow(`  ${m.error}`)); continue; }
+    const r = reports.find((x) => x.list === m.list)!;
+    if (!r.usable) {
+      console.log(chalk.yellow(`  Phase ${r.index} "${r.list.name}" cannot mint right now — ${r.reason}`));
+      continue;
+    }
+    return { report: r };
+  }
+}
+
+/** The list's price per unit, as the operator would say it. */
+export function describeListPrice(list: ScatterList): string {
+  const price = listPriceBaseUnits(list);
+  const symbol = list.currency_symbol || (isNativeList(list) ? "native" : "tokens");
+  if (price == null) return `unknown price in ${symbol}`;
+  if (price === 0n) return "free";
+  // ERC20 prices have their own decimals; show the raw decimal Scatter sent.
+  if (!isNativeList(list)) return `${list.token_price} ${symbol}`;
+  return `${formatEther(price)} ${symbol}`;
+}
+
+/**
+ * Try ONE list. Refusals are returned, never thrown, so the caller can move on
+ * to the next phase with the reason kept for the report.
+ */
+async function tryPlanList(
+  args: ScatterPlanArgs,
+  list: ScatterList,
+  nowMs: number
+): Promise<{ plan: ScatterPlan | null; reason: string }> {
+  const { collection, wallet, quantity } = args;
 
   const window = listWindow(list, nowMs);
   if (!window.open) {
@@ -179,6 +514,26 @@ export async function planScatterMint(
   const unitSize = unitSizeOf(list);
   const units = Math.ceil(quantity / unitSize);
   const nfts = units * unitSize;
+
+  // A ceiling is per NFT, in native wei. A list priced in another token cannot be
+  // checked against it, so it is skipped by name rather than assumed cheap.
+  if (args.maxPriceWei != null) {
+    if (!isNativeList(list)) {
+      return {
+        plan: null,
+        reason: `it prices in ${list.currency_symbol || list.currency_address}, which cannot ` +
+          `be checked against a ${formatEther(args.maxPriceWei)} native ceiling per NFT.`,
+      };
+    }
+    const unitPrice = listPriceBaseUnits(list);
+    if (unitPrice != null && unitPrice > args.maxPriceWei * BigInt(unitSize)) {
+      return {
+        plan: null,
+        reason: `it costs ${formatEther(unitPrice)} ${list.currency_symbol || "native"} per ` +
+          `unit, above the ${formatEther(args.maxPriceWei)} per NFT ceiling.`,
+      };
+    }
+  }
 
   // Caps are in NFTs, not units: Scatter's own docs tell creators to set the
   // wallet limit in multiples of the unit size, which only makes sense if the
@@ -232,9 +587,6 @@ export async function planScatterMint(
       };
     }
   }
-  if (collection.maxItems != null && collection.numItems != null && collection.numItems >= collection.maxItems) {
-    return { plan: null, reason: `${collection.name} is minted out (${collection.numItems}/${collection.maxItems}).` };
-  }
 
   let tx: ScatterMintTx;
   try {
@@ -247,6 +599,8 @@ export async function planScatterMint(
       timeoutMs: args.timeoutMs,
     });
   } catch (e: any) {
+    // The list can also be closed on Scatter's side (sold out, paused) while the
+    // chain still shows room. That is a fact about THIS list, so fall through.
     return { plan: null, reason: `Scatter would not build the mint: ${e?.message ?? e}` };
   }
 
@@ -309,6 +663,7 @@ export async function planScatterMint(
     reason: "",
   };
 }
+
 
 export interface ScatterWalletResult {
   walletIndex: number;
@@ -544,6 +899,12 @@ export interface ScatterCliOptions {
   chain?: string | null;
   quantity?: number | null;
   affiliate?: string | null;
+  /** --phase: which phase to mint from (a number from the report, or its name). */
+  phase?: string | null;
+  /** --yes: never stop to ask — take the first phase that can mint. */
+  yes?: boolean | null;
+  /** --max-price: per-NFT ceiling, in native units ("0.01", "free", "any"). */
+  maxPrice?: string | null;
   /** --rbf: opt in to replace-by-fee during the receipt wait. */
   rbf?: boolean | null;
 }
@@ -640,6 +1001,27 @@ export async function runScatterBranchCli(
 
   const quantity = Math.max(1, Math.floor(opts.quantity ?? 1));
   log.field("quantity", quantity);
+
+  // A per-NFT ceiling, in native wei. The window has offered --max-price on this
+  // action since it was written; until now nothing read it, so typing a cap
+  // changed nothing. Now a phase above the ceiling is reported as unusable
+  // instead of being minted from.
+  let unitPriceCapWei: bigint | null = null;
+  if (opts.maxPrice) {
+    let parsed;
+    try {
+      parsed = parsePriceSpec(opts.maxPrice, quantity);
+    } catch (e: any) {
+      throw new Error(`--max-price "${opts.maxPrice}" is not a recognised price: ${e?.message ?? e}`);
+    }
+    if (parsed && !parsed.isUnlimited && parsed.maxPriceWei != null) {
+      unitPriceCapWei = parsed.maxPriceWei / BigInt(quantity);
+      log.field("max_price", opts.maxPrice);
+      console.log(
+        chalk.gray(`  Price ceiling: ${formatEther(unitPriceCapWei)} native per NFT.`)
+      );
+    }
+  }
   log.field("wallet_count", wallets.length);
   log.field("chain", resolved.chainKey);
   log.field("scatter_slug", scatter.slug);
@@ -663,6 +1045,41 @@ export async function runScatterBranchCli(
     const provider = rpcProvider(rpcUrls[0], scatter.chainId, { staticNetwork: true });
     let planned: Awaited<ReturnType<typeof planScatterMint>>;
     try {
+      // Every phase, with its status, caps and this wallet's eligibility — then
+      // the operator picks. Reporting and choosing live here (not inside the
+      // planner) so the decision is made on what was printed.
+      const reports = await reportScatterPhases({
+        slug: scatter.slug,
+        collection: scatter,
+        wallet,
+        quantity,
+        provider,
+        maxPriceWei: unitPriceCapWei ?? undefined,
+      });
+      printScatterPhases(reports, {
+        collection: scatter,
+        wallet: wallet.address,
+        chainName: resolveChain(resolved.chainKey)!.name,
+      });
+      const choice = await chooseScatterPhase({
+        reports,
+        spec: opts.phase ?? null,
+        interactive: Boolean(process.stdin.isTTY) && !opts.yes,
+        ask: (q) => askText(q),
+      });
+      if ("error" in choice) {
+        console.log(chalk.yellow(`  ✗ ${choice.error}`));
+        log.warn(`W${i} refused: ${choice.error}`);
+        continue;
+      }
+      if (opts.phase) {
+        console.log(chalk.gray(`  Using phase ${choice.report.index} "${choice.report.list.name}" (--phase ${opts.phase}).`));
+      } else if (Boolean(opts.yes) || !process.stdin.isTTY) {
+        console.log(chalk.gray(`  Headless: using phase ${choice.report.index} "${choice.report.list.name}" — the first that can mint.`));
+      } else {
+        console.log(chalk.green(`  Using phase ${choice.report.index} "${choice.report.list.name}".`));
+      }
+
       planned = await planScatterMint({
         slug: scatter.slug,
         collection: scatter,
@@ -670,6 +1087,8 @@ export async function runScatterBranchCli(
         quantity,
         affiliate: opts.affiliate ?? undefined,
         provider,
+        maxPriceWei: unitPriceCapWei ?? undefined,
+        onlyListId: choice.report.list.id,
       });
     } finally {
       try { provider.destroy(); } catch (e) { swallow(e, "scatter-mint.ts:altEnv"); /* already destroyed */ }

@@ -1112,3 +1112,100 @@ sim funded (override) : 0x…ded9a = 912282 USDC-wei out
 `test/xlayer-probe.test.ts` pins the registry entry, the gate, the wiring and the fact that
 discovery reads the registry rather than a hardcoded chain list.
 
+## 22. A Scatter drop has phases; the tool had one answer
+
+A Scatter collection publishes its phases as a list, and one wallet is usually eligible for
+several at once. The tool picked **one** — native first, cheapest first — and treated that
+choice as the answer. On `scatter.art/c/pilk` that read:
+
+```
+[W0] 0x5B13…
+  ✗ "free mint" does not have 1 left (list limit 500, 500 minted).
+
+W0 refused: "free mint" does not have 1 left (list limit 500, 500 minted).
+```
+
+while the phase one row below it was live and empty:
+
+| phase | price | phase cap | wallet cap | state on chain |
+| --- | --- | --- | --- | --- |
+| `free mint` | 0 ETH | 500 | 5 | `listSupply(root 0x00…) = 500` — exhausted |
+| `public` | 0.00306 ETH | 1427 | 15 | `listSupply(root 0x…01) = 0` — untouched |
+
+The cheapest phase is not the mintable phase, and the difference was a whole phase that the
+TUI, the CLI and the window all failed to mention.
+
+### The fix is a report and a question, not a fallback
+
+Choosing between a free phase that is gone and a paid one that is open is the operator's
+decision — the money is theirs. So the run now prints **every phase** with its real state and
+then asks, in the same shape as the OpenSea phase inventory (§`printDropsInventory`):
+
+```
+All phases for pilk (Scatter)
+  Chain:      Ethereum
+  Wallet:     0x41fa124Eccd0C08cB7E928bE18d341ebd4E7cB4e
+  Contract:   0xc9D235e4255B575dB2C9bd11Ff3bc805030C80ec
+  Minted:     530/2027
+  Phases:     2 for this wallet
+
+  Phase 1: free mint
+  ──────────────────────────────────────────────────────────────
+    Window:      01/01/2027, 11:00:00 AM UTC → open-ended
+    Status:      LIVE (open-ended)
+    Price:       free × 5 per wallet
+    Allocation:  500/500 used — 0 left
+    You have:    0/5 minted in this phase
+    You can mint: 0 — this phase's allocation is used up
+    ✓ eligible — Scatter returned this phase for this wallet
+    Not usable: phase allocation used up (500/500)
+
+  Phase 2: public
+  ──────────────────────────────────────────────────────────────
+    Window:      01/01/2027, 11:20:00 AM UTC → open-ended
+    Status:      LIVE (open-ended)
+    Price:       0.00306 ETH × 15 per wallet
+    Allocation:  0/1427 used — 1427 left
+    You have:    0/15 minted in this phase
+    You can mint: 15
+    ✓ eligible — Scatter returned this phase for this wallet
+
+  1 of 2 phase(s) can mint right now.
+  › Phase number (1-2, default 2):
+```
+
+Every number in it is read, not inferred: `Status` from the phase's own window
+(`listStatus`: **LIVE** / *opens in 12.3min* / **ended** / *window unknown*), `Allocation`
+from `listSupply(root)` against the list's cap, `You have` from `minted(wallet, root)`, and
+`You can mint` as the smaller of what the phase has left and what the wallet has left. An
+unreadable count prints `unknown` — never `0`, which would read as "sold out".
+
+### Choosing
+
+- **Interactive** (TUI, or the CLI on a terminal): numbered prompt, default = the first phase
+  that can mint. An answer that cannot mint is refused with its reason and the prompt repeats
+  — it never silently substitutes a different phase.
+- **`--phase <n|name>`**: pick it explicitly, by number from the report or by name
+  (`--phase public`, `--phase "free mint"`, `--phase pub`). An ambiguous fragment
+  (`whitelist`) is refused rather than resolved by guessing.
+- **`--yes`** (and every window run): no prompt; the first phase that can mint is used and
+  the run says so — `Headless: using phase 2 "public" — the first that can mint.`
+
+The plan is then **pinned** to that phase (`onlyListId`), so a phase the operator declined
+cannot be minted by a later fall-through.
+
+### Two flags that existed and did nothing
+
+- **`--max-price`** is on the window's Scatter form and was never read by the branch, so
+  typing a ceiling changed nothing. It is now a per-NFT ceiling: a phase above it is reported
+  `Not usable: 0.00306 ETH per unit is above the 0.001 ceiling per NFT`. A phase priced in
+  another token is skipped too — an ERC20 price cannot be checked against a native ceiling,
+  and "probably cheap" is not a ceiling.
+- **`--yes`** was rejected by the flag parser while the form offered it, so the window's
+  Scatter action died on `❌ Unknown option "--yes"` whenever the box was ticked. It is
+  accepted now.
+
+`src/scatter.ts` no longer exports `pickBestList`. A single-list chooser is not wrong about
+the ranking; it is wrong about being asked a question whose answer is then acted on as a
+verdict.
+
