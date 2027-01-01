@@ -13,11 +13,31 @@
 import { CHAINS } from "../chains";
 import { WINDOW_SECONDS } from "../windows";
 
-export type FieldType = "text" | "number" | "bool" | "select" | "json" | "secret";
+export type FieldType = "text" | "number" | "bool" | "select" | "json" | "secret" | "choice";
+
+/**
+ * One position of a choice control — the switch that decides WHICH FLAG a run gets.
+ *
+ * `--wait` and `--mcap` are not values an operator types, they are two answers to
+ * "when should this buy". A checkbox beside a number asks the operator to know which
+ * flag wins; a choice asks the question the CLI asks. `argv` is the literal answer:
+ * the tokens this position puts on the command line, so the preview and the run agree
+ * without either of them re-deriving anything.
+ */
+export interface FieldChoice {
+  value: string;
+  label: string;
+  /** One line under the label: what choosing this does to the run. */
+  note?: string;
+  /** Tokens this position contributes to argv, in order. Empty means "none". */
+  argv?: string[];
+  /** What the press says while this is chosen ("hold to snipe"). */
+  runLabel?: string;
+}
 
 export interface ActionField {
   /** Where the field is shown. Omitted means "decided by key", see view-model. */
-  section?: "Details" | "Limits" | "Timing" | "Advanced";
+  section?: "Trigger" | "Details" | "Limits" | "Timing" | "Advanced";
   /** Key in the submitted values object. */
   key: string;
   label: string;
@@ -28,6 +48,8 @@ export interface ActionField {
   placeholder?: string;
   help?: string;
   options?: { value: string; label: string }[];
+  /** For `type: "choice"`: the positions, in order. The first is the default. */
+  choices?: FieldChoice[];
   /** Only show this field once another field has a truthy value. */
   showWhen?: { key: string; equals?: string | boolean };
   /**
@@ -774,21 +796,47 @@ export const ACTIONS: GuiAction[] = [
       chain(),
       { key: "amount", label: "Amount (native)", flag: "--amount", type: "text", required: true, placeholder: "0.01" },
       {
-        key: "wait",
-        label: "Wait for a usable pool",
-        flag: "--wait",
-        type: "bool",
-        help: "Do not buy now: fire the moment a pool with real reserves exists. No deadline — Stop ends it.",
+        key: "mode",
+        section: "Trigger",
+        label: "When to buy",
+        flag: null,
+        type: "choice",
+        help: "Waiting never adds a way to spend: the quote, the caps and the simulation are the same buy, taken later.",
+        choices: [
+          {
+            value: "now",
+            label: "Now",
+            note: "quote once and go",
+            argv: [],
+          },
+          {
+            value: "pool",
+            label: "First pool",
+            note: "wait for liquidity",
+            argv: ["--wait"],
+            runLabel: "hold to snipe",
+          },
+          {
+            value: "mcap",
+            label: "At a market cap",
+            note: "wait for a price",
+            argv: [],
+            runLabel: "hold to snipe",
+          },
+        ],
       },
       {
         key: "mcap",
+        section: "Trigger",
         label: "Market cap target (USD)",
         flag: "--mcap",
         type: "number",
+        required: true,
+        showWhen: { key: "mode", equals: "mcap" },
         placeholder: "250000",
         help:
-          "Fire when the market cap rises to this. Up to 5% above it still fires (feed lag); " +
-          "past that it keeps watching. Needs an OpenSea key.",
+          "Fires when the market cap rises to this. Up to 5% above it still fires (feed lag); " +
+          "past that it keeps watching. Needs an OpenSea key. No deadline — Stop ends the wait.",
       },
       { key: "slippage", label: "Slippage (bps)", flag: "--slippage-bps", type: "number", placeholder: "50" },
       { key: "minOut", label: "Min out (raw)", flag: "--min-out", type: "text" },
@@ -1077,6 +1125,16 @@ export function buildArgv(action: GuiAction, values: Record<string, unknown>): B
       if (field.required) {
         throw new Error(`${field.label} is required.`);
       }
+      continue;
+    }
+
+    // A choice contributes its own tokens and is never "not set": the first
+    // position is the default, which is why an untouched form still says
+    // `--token-buy … ` exactly as it did before the control existed.
+    if (field.type === "choice") {
+      const choices = field.choices ?? [];
+      const pick = choices.find((c) => c.value === raw) ?? choices[0];
+      if (pick) for (const token of pick.argv ?? []) argv.push(token);
       continue;
     }
 

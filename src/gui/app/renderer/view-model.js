@@ -70,7 +70,10 @@
   // first view to the decisions that matter. The registry still owns the fields;
   // this only decides where they sit.
 
-  const SECTION_ORDER = ["Details", "Limits", "Timing", "Advanced"];
+  // "Trigger" is first when an action has one: on a snipe the question is not
+  // "what am I buying" but "when does it fire", and a form that buries that under
+  // sixteen caps is a form whose point is below the fold.
+  const SECTION_ORDER = ["Trigger", "Details", "Limits", "Timing", "Advanced"];
 
   const LIMIT_KEYS = [
     // A ceiling, a size or a sample count: the numbers a run is bounded by.
@@ -192,6 +195,95 @@
 
   function visibleFields(action, values) {
     return action.fields.filter((f) => shouldAsk(f, values));
+  }
+
+  /**
+   * The argv tokens ONE field contributes, if any — the renderer's half of
+   * `buildArgv` in src/gui/actions.ts.
+   *
+   * It exists so the preview under the form is not a second implementation of the
+   * rule: `choice` contributes the tokens of the position it is on (`--wait` for
+   * "first pool", nothing for "at a market cap", whose number field emits `--mcap`
+   * itself), and everything else contributes the flag and the value it holds.
+   * `test/gui-view-model.test.ts` runs this beside the real builder.
+   */
+  function argvFor(field, values) {
+    if (!shouldAsk(field, values)) return [];
+    if (field.type === "choice") {
+      const choices = field.choices || [];
+      // No position chosen yet is the first position: an untouched form is the
+      // one-shot buy it was before the control existed.
+      const pick = choices.find((c) => c.value === values[field.key]) || choices[0];
+      return pick ? (pick.argv || []).slice() : [];
+    }
+    const raw = values[field.key];
+    const present = raw !== undefined && raw !== null && String(raw).trim() !== "" && raw !== false;
+    if (!present) return [];
+    if (field.type === "bool") return field.flag ? [field.flag] : [];
+    // A secret is never argv: the CLI refuses a passphrase flag, so callers pass
+    // it in the child's environment instead.
+    if (field.type === "secret") return [];
+    const text = String(raw).trim();
+    return field.flag ? [field.flag, text] : [text];
+  }
+
+  /** The position a choice control is on (`{value,label,note,argv,runLabel}`). */
+  function choicePick(field, values) {
+    const choices = field.choices || [];
+    return choices.find((c) => c.value === values[field.key]) || choices[0] || null;
+  }
+
+  /**
+   * The same lag tolerance the sniper fires with (SNIPE_TOLERANCE_PCT in
+   * src/token-snipe.ts). The window shows the ceiling a target implies, and a window
+   * that answered 5% while the CLI enforced 3% would be lying about the one number
+   * the operator is deciding on — so the two are pinned to each other by a test.
+   */
+  const SNIPE_TOLERANCE_PCT = 5;
+
+  function fmtUsd(n) {
+    return "$" + Math.round(n).toLocaleString("en-US");
+  }
+
+  /**
+   * What the trigger control says the run will do, as words and not as flags.
+   *
+   * Derived, not remembered: the option's own note, plus — when a market cap is the
+   * condition — the ceiling that target implies. A form that shows `--mcap 250000`
+   * and leaves the operator to work out what happens past the target is asking them
+   * to do arithmetic about their own money.
+   */
+  function triggerFacts(action, values) {
+    const field = (action.fields || []).find((f) => f.type === "choice");
+    if (!field) return null;
+    const pick = choicePick(field, values);
+    if (!pick) return null;
+    const mcapField = (action.fields || []).find((f) => f.key === "mcap");
+    const onMcap = Boolean(mcapField && shouldAsk(mcapField, values));
+    const waiting = Boolean((pick.argv || []).length) || onMcap;
+    const raw = String(values.mcap == null ? "" : values.mcap).replace(/[$,_]/g, "").trim();
+    const target = raw && isFinite(Number(raw)) && Number(raw) > 0 ? Number(raw) : null;
+    let verdict;
+    if (onMcap) {
+      verdict = target
+        ? `Fires when the market cap rises to ${fmtUsd(target)} — up to ${fmtUsd(
+            target * (1 + SNIPE_TOLERANCE_PCT / 100)
+          )} still counts (${SNIPE_TOLERANCE_PCT}% feed lag); past that it keeps watching.`
+        : "Set a market cap target — without one there is nothing to wait for.";
+    } else if (pick.argv && pick.argv.length) {
+      verdict = "Fires the moment a pool with real reserves exists, then buys once.";
+    } else {
+      verdict = "Nothing waits: this is the quote on this screen, sent once.";
+    }
+    return {
+      value: pick.value,
+      label: pick.label,
+      note: pick.note || "",
+      waiting,
+      runLabel: pick.runLabel || null,
+      verdict,
+      deadline: waiting ? "No deadline — Ctrl-C, or Stop, ends the wait." : "",
+    };
   }
 
   /**
@@ -1047,6 +1139,10 @@
     exitWord,
     sectionFor,
     groupFields,
+    argvFor,
+    choicePick,
+    triggerFacts,
+    SNIPE_TOLERANCE_PCT,
     groupActions,
     shouldAsk,
     visibleFields,

@@ -304,6 +304,48 @@
     const wrap = el("div", "field" + (field.type === "bool" ? " check" : "") + (field.type === "json" ? " json" : ""));
     wrap.dataset.key = field.key;
 
+    if (field.type === "choice") {
+      // A question, not a flag: the positions are the answers the CLI has, and the
+      // chosen one puts its own tokens on the command line (see VM.argvFor).
+      wrap.classList.add("field-choice");
+      const head = el("div", "ch-head");
+      head.appendChild(el("span", "ch-label", field.label));
+      if (field.required) head.appendChild(el("span", "req", "required"));
+      if (field.flag) head.appendChild(el("span", "flag", field.flag));
+      wrap.appendChild(head);
+
+      const pick = VM.choicePick(field, state.values);
+      const seg = el("div", "seg");
+      seg.setAttribute("role", "radiogroup");
+      seg.setAttribute("aria-label", field.label);
+      for (const choice of field.choices || []) {
+        const on = pick && pick.value === choice.value;
+        const btn = el("button", "seg-opt" + (on ? " on" : ""));
+        btn.type = "button";
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("aria-checked", on ? "true" : "false");
+        btn.dataset.value = choice.value;
+        btn.appendChild(el("span", "so-label", choice.label));
+        if (choice.note) btn.appendChild(el("span", "so-note", choice.note));
+        btn.addEventListener("click", () => {
+          state.values[field.key] = choice.value;
+          state.touched.add(field.key);
+          refresh();
+          // The form may have re-rendered (a chosen position can add a field), so the
+          // press is found again rather than held as a stale node.
+          const again = $("form").querySelector(`.field-choice[data-key="${field.key}"] .seg-opt[data-value="${choice.value}"]`);
+          if (again && again.focus) again.focus();
+        });
+        seg.appendChild(btn);
+      }
+      wrap.appendChild(seg);
+
+      // What this choice means, in money: filled in by paintTrigger.
+      wrap.appendChild(el("div", "trigger-fact"));
+      if (field.help) wrap.appendChild(el("div", "help", field.help));
+      return wrap;
+    }
+
     if (field.type === "bool") {
       // A machine switch: the label is the row, the switch is the control.
       wrap.classList.add("field-switch");
@@ -400,7 +442,10 @@
         continue;
       }
 
-      const sec = el("div", "sec" + (advanced ? " sec-advanced" : ""));
+      // The Trigger section is a card with its own heading (the choice's label), so
+      // it does not also get a section rule: two headings over one control read as a
+      // table of contents for a single row.
+      const sec = el("div", "sec" + (advanced ? " sec-advanced" : "") + (section === "Trigger" ? " sec-trigger" : ""));
       const head = el("div", "sec-head");
       head.appendChild(el("span", null, section));
       head.appendChild(el("span", "line"));
@@ -413,7 +458,7 @@
         });
         head.appendChild(hide);
       }
-      sec.appendChild(head);
+      if (section !== "Trigger") sec.appendChild(head);
 
       const grid = el("div", "sec-grid");
       for (const field of fields) grid.appendChild(renderField(field));
@@ -867,6 +912,7 @@
     // explanation is the worst possible refusal. Clicking it marks the fields that
     // are wrong and says why.
     paintPlan();
+    paintTrigger();
     $("run").disabled = state.running;
     $("run").classList.toggle("needs", !VM.isReady(action, state.values));
     // The press says what it is: a hold when it can spend, a click when it cannot.
@@ -876,6 +922,23 @@
     $("hazard").hidden = !action.canSend;
     paintRunNote();
     paintArgv(previewArgv(action));
+  }
+
+  /**
+   * The sentence under the trigger control: what this choice does, in the operator's
+   * terms — including the ceiling a market-cap target implies, so nobody has to hold
+   * the 5% in their head while deciding.
+   */
+  function paintTrigger() {
+    const facts = state.selected ? VM.triggerFacts(state.selected, state.values) : null;
+    for (const node of document.querySelectorAll(".trigger-fact")) {
+      node.textContent = "";
+      if (!facts) continue;
+      node.classList.toggle("waiting", facts.waiting);
+      node.appendChild(el("span", "tf-mark", facts.waiting ? "◷" : "▶"));
+      node.appendChild(el("span", "tf-text", facts.verdict));
+      if (facts.deadline) node.appendChild(el("span", "tf-deadline", facts.deadline));
+    }
   }
 
   /** Paint `minter …` with flags, values, addresses and numbers coloured. */
@@ -899,17 +962,11 @@
   function previewArgv(action) {
     const values = VM.collect(action, state.values);
     const argv = [];
+    // The tokens a field contributes come from the view model, which is the same
+    // rule `buildArgv` applies in the main process — a choice contributes `--wait`
+    // or nothing at all, and the preview cannot disagree with the run about that.
     for (const field of VM.visibleFields(action, values)) {
-      const raw = values[field.key];
-      const present = raw !== undefined && raw !== null && String(raw).trim() !== "" && raw !== false;
-      if (!present) continue;
-      if (field.type === "bool") {
-        if (field.flag) argv.push(field.flag);
-        continue;
-      }
-      if (field.type === "secret") continue;
-      if (field.flag) argv.push(field.flag, String(raw));
-      else argv.push(String(raw));
+      for (const token of VM.argvFor(field, values)) argv.push(token);
     }
     // The flag travels with the action from the registry (actionsWithFlags). Keeping a
     // copy of the table here is how `tokens-ape` came to preview as `minter --chain ink`.
@@ -1706,17 +1763,22 @@
             : !state.wallet.held
               ? "can spend, wallet locked — the run does its reading first, then asks for the key"
               : VM.isReady(action, state.values)
-                ? "this run can send a transaction; hold the bar to actuate"
+                ? (VM.triggerFacts(action, state.values)?.waiting
+                    ? "sends nothing until the trigger fires, then takes the one buy — no deadline, stop ends the wait"
+                    : "this run can send a transaction; hold the bar to actuate")
                 : "can spend — fill the marked fields and the hold will actuate it";
   }
 
   function paintRunLabel() {
     if (holdTimer) return;
     const run = $("run");
+    // A wait is not a plain run: the press says so while a trigger is chosen, so
+    // "snipe" is on the control the operator is holding, not only in the flags.
+    const facts = state.selected ? VM.triggerFacts(state.selected, state.values) : null;
     $("run-label").textContent = state.running
       ? "running"
       : run.dataset.canSend === "1"
-        ? "hold to run"
+        ? (facts && facts.runLabel) || "hold to run"
         : "Run";
   }
 

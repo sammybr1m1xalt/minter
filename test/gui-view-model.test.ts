@@ -72,7 +72,9 @@ describe("groupFields", () => {
       // same fields, re-ordered by section — nothing dropped, nothing invented
       expect(keys.slice().sort()).toEqual(VM.visibleFields(action as any, {}).map((f: any) => f.key).sort());
       const order = groups.map((g: any) => g.section);
-      expect(order).toEqual(["Details", "Limits", "Timing", "Advanced"].filter((s) => order.includes(s)));
+      expect(order).toEqual(
+        ["Trigger", "Details", "Limits", "Timing", "Advanced"].filter((s) => order.includes(s))
+      );
     }
   });
 

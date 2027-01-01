@@ -778,3 +778,107 @@ The action's form carries both flags (`--wait` as a toggle, `--mcap` as a number
 `test/gui-flags.test.ts` holds every module's flags to its form — a flag the window cannot
 express is a flag only half the product has. Stop kills the wait the same way it kills any
 other run.
+
+## 18. The window asks the question, and the sheet stops looking like a printout
+
+§17 put two ways to wait on `--token-buy`. The window offered them the way the parser
+sees them — a switch (`--wait`) and a number (`--mcap`) — which is honest about argv and
+wrong about the decision: two controls, one of which silently wins, and the operator has
+to know which. The form now asks what the CLI actually asks:
+
+```
+WHEN TO BUY
+┌───────────────┬───────────────────┬──────────────────────┐
+│ Now           │ First pool        │ At a market cap      │
+│ quote once    │ wait for liquidity│ wait for a price     │  ← one control
+└───────────────┴───────────────────┴──────────────────────┘
+▶ Nothing waits: this is the quote on this screen, sent once.
+```
+
+Each position contributes its own tokens, declared in the registry beside the label:
+
+| choice | argv | press |
+| --- | --- | --- |
+| Now | — | `hold to run` |
+| First pool | `--wait` | `hold to snipe` |
+| At a market cap | *(the number field emits `--mcap <usd>`)* | `hold to snipe` |
+
+The chosen position is also **what the press says**: `HOLD TO SNIPE` appears on the one
+control that spends, and the note under it stops saying "this run can send a transaction"
+and starts saying `sends nothing until the trigger fires, then takes the one buy — no
+deadline, stop ends the wait`.
+
+Nothing about the buy changed. Every position ends in the same `executeBuy`, with the
+same quote, caps and simulation; the window only chooses when.
+
+### The number under the switch is derived, and it is the CLI's number
+
+Under the control, the consequence is spelled in money rather than in flags:
+
+```
+◷ Fires when the market cap rises to $250,000 — up to $262,500 still counts (5% feed lag);
+  past that it keeps watching.        No deadline — Ctrl-C, or Stop, ends the wait.
+```
+
+`$262,500` is not a number typed into the window: it is `target × (1 + tolerance)`, and the
+tolerance is read from the same place the sniper reads it. `test/gui-snipe.test.ts` pins
+`SNIPE_TOLERANCE_PCT` in the view model to `SNIPE_TOLERANCE_PCT` in `src/token-snipe.ts`, so
+a window that promised 5% while the CLI refused at 3% fails the build instead of the trade.
+
+Two more rules hold the control to the product:
+
+- **"Now" is the default**, so an operator who never touches it gets exactly the one-shot
+  buy the action has always been — an untouched form cannot sneak a wait into a run.
+- **"At a market cap" with no number refuses.** The dangerous failure is not a wrong
+  number, it is a blank one falling back to "buy now"; `buildArgv` throws and the form
+  marks the field, so the press cannot be held on a buy that was really a snipe.
+
+### Preview and run are one rule again
+
+The renderer used to build its own argv for the preview under the form. That is the same
+mistake `tokens-ape` made in public (a rail entry previewing as `minter --chain ink`), and a
+choice control would have split the two again: the preview has to know that `--wait` is the
+*First pool* position, and so does the child. `VM.argvFor(field, values)` is that rule, the
+preview calls it, and `test/gui-snipe.test.ts` compares its output with the real `buildArgv`
+for all three positions.
+
+### The design pass
+
+The window was square-cornered, hairline-flat and correct — it read like a printout of a
+console rather than an instrument. The identity that matters is kept: mono micro-labels,
+hairlines, one accent, and colour that means state and nothing else. What changed:
+
+- **Surface depth.** The desk is a shade deeper than the panels; panels carry one border
+  and one two-layer shadow with an inner top light, so a pane boundary is felt without a
+  rule drawn through the page. Radii step up (14 / 9 / pill).
+- **The trigger is a card**, not another row: the question the whole sheet answers gets a
+  surface, and the market-cap field lives *inside* it, not under it.
+- **The command line is dark.** It is code, and it is the sentence the form composes; on
+  the same paper as the fields it read as one more value. It now wraps too — a command you
+  have to scroll sideways to finish reading is a command you skip checking.
+- **Typography.** Section heads became small-caps keys with a hairline that fades; flag
+  chips became pills; the sheet's title gained weight and lost tracking; help text dropped
+  a step so the values own the eye.
+- **The console** wraps long lines, its tabs are a segmented pill again, and the blank pane
+  is a card that says it is waiting rather than a void.
+- **Motion** is 120–160ms on colour and shadow only, and `prefers-reduced-motion` turns it
+  off entirely.
+
+Every ink still clears 4.5:1 on every paper — `test/gui-app-assets.test.ts` measures the
+ratios rather than trusting them — and the Run bar keeps its rule: a rule that paints a
+background states its colour.
+
+The window, live, running the snipe it just described:
+
+```
+$ minter --token-buy 0x532f…42e4 --chain base --amount 0.0002 --wait --dry-run --yes
+  Condition:  first usable pool
+  pool is live — firing
+  [1] pool: 5 native-quoted pools (on-chain)
+❌ swap simulation reverted: missing revert data
+  Nothing was sent.
+exit 2, 4.2s
+```
+
+Same command the CLI runs, same refusal, and the press said `HOLD TO SNIPE` before it was
+held.

@@ -87,7 +87,15 @@ function flagsOf(modulePath: string): Set<string> {
 
 function fieldsOf(action: GuiAction): Set<string> {
   const out = new Set<string>();
-  for (const f of action.fields) if (f.flag) out.add(f.flag);
+  for (const f of action.fields) {
+    if (f.flag) out.add(f.flag);
+    // A choice control offers flags too — `--wait` is the "first pool" position, and a
+    // form that can say it is a form that has it. Reading the fragments here keeps the
+    // parity rule true without pretending a switch is the only shape a flag can take.
+    for (const choice of f.choices ?? []) {
+      for (const token of choice.argv ?? []) if (token.startsWith("--")) out.add(token);
+    }
+  }
   return out;
 }
 
