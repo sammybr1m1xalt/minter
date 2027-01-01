@@ -577,28 +577,52 @@
     bar.appendChild(el("span", "rp-count", state.picked.size ? `${state.picked.size} picked` : "none picked"));
 
     const primary = VM.pickPrimary(action);
-    if (primary && primary.kind === "carry" && primary.alsoFills) {
-      // A scanner whose own target would re-derive the rows. The ticks carry to the
-      // destination that starts from an address (`--mints 0x…`), which is the
-      // window's spelling of what a terminal does by simply continuing. The old
-      // press — re-run this scan with the picks in its field — is still here, said
-      // plainly and second, for anyone who wants the flag itself.
-      const destAction = state.actions.find((a) => a.id === primary.dest);
-      const destName = destAction ? destAction.label.replace(/ — .*$/, "") : primary.dest;
-      const n = state.picked.size;
-      const carry = el("button", "btn tiny rp-go", carryLabel(destName, n));
-      carry.type = "button";
-      carry.disabled = !n;
-      carry.title = `Start ${destName} on the picked contract — one contract probed, no re-scan.`;
-      carry.addEventListener("click", () => {
+    // The hand-off button, wherever the bar wants it: carried first for a scanner whose
+    // own field re-derives its rows, second for one that can act on the address.
+    const carryEl = (destId) => {
+      const destAction = state.actions.find((a) => a.id === destId);
+      const destName = destAction ? destAction.label.replace(/ — .*$/, "") : destId;
+      const c = el("button", "btn tiny rp-go", carryLabel(destName, state.picked.size));
+      c.type = "button";
+      c.disabled = !state.picked.size;
+      c.title = `Start ${destName} on the picked contract — that feature's own rails, no re-scan.`;
+      c.addEventListener("click", () => {
         if (state.running) return;
-        handOff(primary.dest);
+        handOff(destId);
       });
-      bar.appendChild(carry);
+      return c;
+    };
+    const actHereEl = () => {
+      // The ticks are already in this action's own field (`writePicks` on each tick),
+      // and for a named contract that field is the probe: `--hot --target 0x…` builds
+      // no table and runs no scan (§15). So this is the window's spelling of what a
+      // terminal does by simply continuing, and it comes first.
+      const go = el("button", "btn tiny rp-go", pickButtonLabel(plan, state.picked.size));
+      go.type = "button";
+      go.disabled = !state.picked.size;
+      go.title = "Probe the picked contract here — one contract, no re-scan.";
+      go.addEventListener("click", () => {
+        if (state.running) return;
+        if (action.canSend) beginHold(null);
+        else void run();
+      });
+      return go;
+    };
+    if (primary && primary.kind === "fill" && primary.dest) {
+      // The registry named this press primary (`pick.primary`): act here, offer the
+      // hand-off second. Hiding the in-place press behind the hand-off was right while
+      // filling the field re-ranked the market; that stopped being true in §15.
+      bar.appendChild(actHereEl());
+      bar.appendChild(carryEl(primary.dest));
+    } else if (primary && primary.kind === "carry" && primary.alsoFills) {
+      // A scanner whose own field re-derives its rows. The ticks carry to the
+      // destination that starts from an address (`--mints 0x…`). The in-place press is
+      // still here, said plainly and second, for anyone who wants the flag itself.
+      bar.appendChild(carryEl(primary.dest));
       const fill = el("button", "btn tiny rp-fill", `fill ${plan.writes} ›`);
       fill.type = "button";
-      fill.disabled = !n;
-      fill.title = "Re-run this scan with the picked rows in its own field (re-ranks first).";
+      fill.disabled = !state.picked.size;
+      fill.title = "Put the picks in this feature's own field and press its Run.";
       fill.addEventListener("click", () => {
         if (state.running) return;
         if (action.canSend) beginHold(null);

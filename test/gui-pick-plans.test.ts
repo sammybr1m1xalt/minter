@@ -132,7 +132,7 @@ describe("every feature that reports pickable rows declares what a pick means", 
     // `then` on a scanner is the whole point of the direct flow: the rows carry to
     // the action that starts from an address, so the window neither re-ranks the
     // market nor spends a scan to arrive at a contract it already had.
-    hot: { kind: "contract", writes: "target", many: true, then: ["mints"] },
+    hot: { kind: "contract", writes: "target", many: true, then: ["mints"], primary: "fill" },
     "tokens-hot": { kind: "contract", writes: "target", many: true, then: ["token-buy"] },
     mints: { kind: "selector", writes: "select", many: true },
     snipe: { kind: "tokenId", writes: "tokenId", many: false },
@@ -160,9 +160,15 @@ describe("every feature that reports pickable rows declares what a pick means", 
   // the NEW ranking: a different contract is possible, and a whole scan is spent
   // finding out.
   describe("pickPrimary", () => {
-    it("carries a scanner's pick to the action that starts from an address", () => {
+    it("acts in place where the field no longer re-derives the rows", () => {
+      // `--hot --target 0x…` probes that contract and runs no scan (§15), so the press
+      // that fills hot's own field is the one a terminal's continuation corresponds to.
+      // The hand-off to Mints is still offered, second.
       const hot = VM.pickPrimary(actionById("hot"));
-      expect(hot).toEqual({ kind: "carry", dest: "mints", alsoFills: true });
+      expect(hot).toEqual({ kind: "fill", dest: "mints", alsoFills: true });
+    });
+
+    it("carries a scanner's pick to the action that starts from an address", () => {
       const tokensHot = VM.pickPrimary(actionById("tokens-hot"));
       expect(tokensHot).toEqual({ kind: "carry", dest: "token-buy", alsoFills: true });
     });

@@ -91,6 +91,16 @@ export interface PickPlan {
   many?: boolean;
   /** Action ids this report can be handed to, in the order the window offers them. */
   then?: string[];
+  /**
+   * Which press the bar puts first when the action both acts in place and can hand off.
+   *
+   * `carry` (the default) sends the pick to `then[0]`, for a scanner whose own field
+   * would re-derive its rows. `fill` acts on the rows in the action's own field, for a
+   * scanner whose field now points at the contract itself — `--hot --target 0x…` probes
+   * that contract and does not scan, so continuing in `hot` is what a terminal does by
+   * simply continuing. See docs/tui-flow.md §15.
+   */
+  primary?: "fill" | "carry";
 }
 
 export interface PickTarget {
@@ -448,7 +458,11 @@ export const ACTIONS: GuiAction[] = [
     // so. A terminal continues with the rows it already probed; a window has to start
     // a fresh process, so it starts it on the address: `--mints 0x…` probes that one
     // contract and nothing else. The rank field stays for anyone who wants the flag.
-    pick: { kind: "contract", writes: "target", many: true, then: ["mints"] },
+    // `primary: "fill"` because `--hot --target 0x…` no longer scans (§15): the pick
+    // goes into Targets and the press probes THAT contract, which is what a terminal
+    // does by continuing. It used to send the pick to Mints instead, precisely because
+    // filling `--hot --target` re-ranked the market — a reason this code no longer has.
+    pick: { kind: "contract", writes: "target", many: true, then: ["mints"], primary: "fill" },
     accepts: { field: "target", many: true, kind: "contract" },
     fields: [
       // hot: the window and the row count shape the scan. A named contract skips it,

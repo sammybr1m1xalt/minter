@@ -985,12 +985,15 @@
    * two bad answers and one good one:
    *
    *   fill   write the ticks into this action's own field and re-run it
-   *          ⇒ `--hot --target 1,3`, which re-ranks the market and then takes ranks
-   *            1 and 3 of the NEW ranking. A whole scan spent to arrive at a contract
-   *            that may not be the one ticked.
+   *          ⇒ `--hot --target 1,3` used to re-rank the market and then take ranks 1
+   *            and 3 of the NEW ranking: a whole scan spent to arrive at a contract
+   *            that may not be the one ticked. That is why this was not the primary
+   *            press. It is now `--hot --target 0x…` — a named contract is probed by
+   *            the same code a rank reaches (`targetOne`), so filling the field costs
+   *            no scan and the reason for hiding it is gone.
    *   carry  start the destination on the ADDRESS  ⇒ `--mints 0x…`, which probes that
-   *          contract and nothing else. This is the window's spelling of what the
-   *          terminal does by continuing.
+   *          contract through another feature's rails. Offered second where the
+   *          action can already act on the address itself.
    *
    * `fill` is still right where the action's own field IS the next step: `--mints
    * --select 1,3` mints the selectors that were picked, and `--snipe --token-id 42`
@@ -1000,6 +1003,9 @@
     const plan = pickPlan(action);
     if (!plan) return null;
     const dest = (plan.then && plan.then[0]) || null;
+    // The registry says which press comes first. `fill` keeps `dest` so the bar can
+    // still offer the hand-off, second.
+    if (plan.primary === "fill" && plan.writes) return { kind: "fill", dest, alsoFills: true };
     // A destination plus a field of its own: carry, and keep the field as the
     // operator's manual alternative.
     if (dest && plan.writes) return { kind: "carry", dest, alsoFills: true };

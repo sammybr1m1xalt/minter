@@ -555,3 +555,60 @@ flag-driven call keeps its flag, because there the operator did type it:
 The detail still says `rank`, so the wording that made the refusal useful is intact. The
 regression test asserts the sentence verbatim and that no prompted answer
 (`parseTargetRanks(raw, …)`) is ever labelled with a flag.
+
+## 15. The window's pick, after a pick stopped re-ranking
+
+§9–§14 were about the CLI. This is the window's copy of the same question, and it is
+where the operator saw the scan run *again*:
+
+```
+minter --hot --window 15m --chain xlayer --target 0x4a57…aaaa --top 20
+```
+
+That command is not produced by this code any more, and it is worth being precise about
+why it used to be. `--window` and `--top` are declared `whenTarget: "ranks"` in the
+registry (`src/gui/actions.ts`), and `fieldApplies` is the single predicate both drivers
+obey — so a named target drops them. Replaying the registry with that one predicate
+removed reproduces the old line exactly:
+
+| | argv |
+|---|---|
+| HEAD | `--hot --chain xlayer --target 0x4a57…aaaa` |
+| with `whenTarget` stripped | `--hot --window 15m --chain xlayer --target 0x4a57…aaaa --top 20` |
+
+### What each press does now
+
+The pick bar offers two presses, and the order is the registry's (`pick.primary`):
+
+| press | argv | what runs |
+|---|---|---|
+| `target 1 contract ›` (primary) | `--hot --chain xlayer --target 0x…` | hot's own `targetOne`: fresh SeaDrop cap, `probeHotLimit` for the sending wallet, the generic mint builder's full screen — **no table, no scan** |
+| `probe 1 in Mints ›` | `--mints 0x…` | the same contract through Mints' rails |
+
+The primary used to be the hand-off to Mints, and the reason was written down in
+`pickPrimary`: filling hot's own field meant `--hot --target 1,3`, "which re-ranks the
+market and then takes ranks 1 and 3 of the NEW ranking". That was true when a rank and
+an address both went through the scan. §12 ended it for addresses: a named contract
+takes the direct branch, so filling `--target` costs no scan and sends the probe down
+exactly the path a terminal's continuation takes. The reason expired; the button order
+outlived it, and the tooltip still said "(re-ranks first)". Both are fixed.
+
+Measured in the window itself (browser mode, headless Chromium, a real 15m xlayer scan
+of 273 pages):
+
+```
+scan command   : minter --hot --window 15m --chain xlayer --top 20          (20s, 20 rows)
+after the tick : minter --hot --chain xlayer --target 0x228765a3c18065c923f23a0ccb6c7cefb3ea2223
+pick bar       : all | none | target 1 contract › | probe 1 in Mints ›
+job command    : minter --hot --chain xlayer --target 0x228765a3c18065c923f23a0ccb6c7cefb3ea2223
+console        : xlayer — the picked contract: probed, not scanned or tabulated
+                 ❌ Pre-mint screen blocked 0x2287…2223: nothing was sent.  (exit 2, 5.0s)
+```
+
+The same contract through the CLI alone took 9.6s in a pty; the window's 5.0s is the
+same three steps with nothing to render.
+
+One rule still holds from §10: the window cannot continue in-process the way a terminal
+does — the menu spawns the CLI with inherited stdio and the pick happens *inside* that
+process. The window has to start a new one, so "just like a terminal" means "the same
+probe the terminal reaches", which is what `--target 0x…` now is.
