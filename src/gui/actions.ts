@@ -763,7 +763,9 @@ export const ACTIONS: GuiAction[] = [
     id: "token-buy",
     label: "Token buy — simulated swap",
     group: "Trade",
-    summary: "Quote and buy an ERC-20 through OpenSea or a verified PancakeSwap V2 pair.",
+    summary:
+      "Quote and buy an ERC-20 through OpenSea or a verified PancakeSwap V2 pair — " +
+      "or wait for it: on the first usable pool, or at a market-cap target.",
     canSend: true,
     needsWalletPass: true,
     accepts: { field: "target", many: false, kind: "contract" },
@@ -771,6 +773,23 @@ export const ACTIONS: GuiAction[] = [
       { key: "target", label: "ERC-20", flag: null, type: "text", required: true, placeholder: "0x…" },
       chain(),
       { key: "amount", label: "Amount (native)", flag: "--amount", type: "text", required: true, placeholder: "0.01" },
+      {
+        key: "wait",
+        label: "Wait for a usable pool",
+        flag: "--wait",
+        type: "bool",
+        help: "Do not buy now: fire the moment a pool with real reserves exists. No deadline — Stop ends it.",
+      },
+      {
+        key: "mcap",
+        label: "Market cap target (USD)",
+        flag: "--mcap",
+        type: "number",
+        placeholder: "250000",
+        help:
+          "Fire when the market cap rises to this. Up to 5% above it still fires (feed lag); " +
+          "past that it keeps watching. Needs an OpenSea key.",
+      },
       { key: "slippage", label: "Slippage (bps)", flag: "--slippage-bps", type: "number", placeholder: "50" },
       { key: "minOut", label: "Min out (raw)", flag: "--min-out", type: "text" },
       f.maxPrice(),

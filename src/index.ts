@@ -94,6 +94,8 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
                                  --no-buy keeps it read-only; --target/--wallets/--yes for headless
   npm start -- --tokens-ape [--window 15m]   alias of the interactive hot-ERC-20 rank -> dossier -> buy flow
   npm start -- --token-buy <erc20> --amount <eth> --chain <key>   simulated swap (OpenSea, or verified PancakeSwap V2 on BNB)
+                                 --wait snipes the first usable pool; --mcap <usd> fires when the
+                                 market cap rises to <usd> (5% lag tolerated, no deadline)
   npm start -- --lp-inspect <pool|token> --chain <key>   pool depth, fees, IL, break-even turnover (token CA auto-finds its pools)
   npm start -- --lp-create <erc20> --chain <key> --pool-type v2|v3|v4 --amount0 <n> --dry-run
                                  create the first pool (--initial-price; v4 --tick-spacing/--fee)
@@ -115,6 +117,13 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   --slippage-bps <n> max swap slippage for --token-buy (default 50 = 0.5%)
   --min-out <raw>    minimum token base units for --token-buy (checked against calldata)
   --dry-run          simulate --token-buy and print the quote without signing
+  --wait             --token-buy: do not buy now — fire the moment a usable pool
+                     exists (reserves on both sides, or a reserve in USD on OpenSea)
+  --mcap <usd>       --token-buy: fire when the market cap rises to <usd>; up to 5%
+                     above it still fires (feed lag), above that it keeps watching.
+                     Needs an OpenSea key (market cap is OpenSea's circulating
+                     stats.market_cap_usd, FDV said out loud when that is all there is).
+                     No deadline: Ctrl-C, or Stop in the window, ends the wait.
   --debug            at exit, print the errors the run swallowed (reverted
                      getters, refused endpoints) — diagnostics only, no signing
   --allow-gated      schedule even when the site's own bundle shows a third-party

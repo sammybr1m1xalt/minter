@@ -668,3 +668,113 @@ probe runs and puts them back when it ends.
 
 `test/gui-driver.test.ts` pins the contract that matters: a pick spawns nothing, has no
 argv, and its output lands in the job.
+
+## 17. Waiting for a token, then buying it once
+
+`--token-buy` could already buy an ERC-20 at the moment it was asked. What it could not do
+is wait — for a pool to exist, or for a price to arrive. Two flags, on the same command,
+no new subcommand:
+
+```
+npm start -- --token-buy <erc20> --chain <key> --amount <native> --wait
+npm start -- --token-buy <erc20> --chain <key> --amount <native> --mcap <usd>
+```
+
+`--wait` fires on the first usable pool. `--mcap` fires when the market cap rises to the
+target. The size flag is `--amount` in both modes: one name for one thing.
+
+### The buy is not a second implementation
+
+The one-shot path was split in two. `runTokenBuyCli` resolves the chain, the amount, the
+backends, the wallet and the provider, and builds a `BuySetup`; `executeBuy(setup, confirm)`
+is the part that spends — quote → `assertQuoteSafety` → the profit/risk gate → `simulateTx`
+→ gas → balance → sign → `blastToAll` → receipt → auto-sell. The sniper calls `executeBuy`
+and nothing else. `src/token-snipe.ts` contains no signing, no broadcast, no gas code, and
+`test/token-snipe.test.ts` fails if it ever grows one.
+
+That matters because it is the whole safety story: a snipe cannot reach the chain through
+a gate the ordinary buy does not have. Live, on Base, the same token and the same amount
+produced the same wall, in both modes:
+
+```
+❌ swap simulation reverted: missing revert data
+  Nothing was sent.
+exit 2
+```
+
+The confirmation is asked **once, before the loop** (`Snipe: buy automatically when the
+condition is met?`) and never at the moment it fires — a snipe that stops to ask has
+already missed the tick. `--yes` skips it; `--dry-run` skips it and stops at the quote.
+
+### The trigger is a window, not a comparison
+
+```
+target ────────────────────────────────────────────────►
+below        at target … target × 1.05        past that
+wait         FIRE                            keep watching
+```
+
+- **below** — not there yet.
+- **in-window** — at the target, and at most 5% past it. Fire. The 5% is lag: a price feed
+  is older than the block it describes, so a trigger that demanded an exact number would
+  never fire or would fire late and call it success.
+- **above** — the token ran without us. Do not fire, and *keep watching*: a token that ran
+  can come back into the window, and the operator asked for a price, not a rejection.
+- **no-price** — an unknown market cap is never read as zero. The loop waits.
+
+A live run, target set below the token's actual cap:
+
+```
+Token snipe — Base
+  Token:      0x532f27101965dd16442e59d40670faf5ebb142e4
+  Spend:      0.0002 ETH · slippage 50 bps
+  Condition:  market cap ≥ $24,000,000 · fires up to $25,200,000 (5% lag tolerance) · above that it keeps watching
+  No deadline: Ctrl-C (or Stop in the window) ends it. Nothing is sent before the condition.
+
+  condition met — firing
+  [1] pool: 5 native-quoted pools (on-chain) · market cap $24,837,579 — at the target $24,000,000 (ceiling $25,200,000)
+```
+
+and the same token with a target it had blown past:
+
+```
+  [1] pool: 5 native-quoted pools (on-chain) · market cap $24,837,579 — 2383.8% past the target $1,000,000, past the 5% tolerance
+⏹ stopped by SIGTERM
+```
+
+No buy, no clock. There is **no deadline**: an impatient operator should not have to guess a
+timeout, and an abandoned sniper should not poll all night. Ctrl-C, or Stop in the window,
+ends it.
+
+### Where the market cap comes from
+
+OpenSea's `stats.market_cap_usd` — circulating supply × price, which is what "market cap"
+means to the person setting the target. When OpenSea reports a price but no market cap (a
+very new token), the fallback is `fdv_usd` **said out loud as FDV**; comparing a target
+against a different quantity silently is the same class of mistake as calling an unknown
+limit zero. No key at all is a refusal, not a guess:
+
+```
+❌ --mcap needs an OpenSea API key: the market cap comes from OpenSea's token stats,
+   and no key is configured. Use --wait to fire on the first usable pool instead. Nothing was sent.
+```
+
+The probe for "is it tradeable yet" has two forms for the same reason the buy does. Where a
+verified DEX router is registered (Ethereum, Base, BNB), pools are read on-chain through
+`discoverPools` and a pair with no depth is not liquidity. Elsewhere OpenSea's
+liquidity-pool list is the answer, and a pool with no reserve in USD is not liquidity. With
+neither, the snipe says so instead of spinning:
+
+```
+  [1] no usable pool yet — no DEX router and no OpenSea key — cannot see pools (none)
+```
+
+Repeated states are printed at most once every 15 seconds, so a long wait reads as a
+watch, not a flood.
+
+### In the window
+
+The action's form carries both flags (`--wait` as a toggle, `--mcap` as a number), because
+`test/gui-flags.test.ts` holds every module's flags to its form — a flag the window cannot
+express is a flag only half the product has. Stop kills the wait the same way it kills any
+other run.

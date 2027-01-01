@@ -29,6 +29,7 @@ import { simulateTx } from "./simulate";
 import { getValidApiKey } from "./opensea-key";
 import { promptWalletChoice } from "./wallet-pick";
 import { dexRouterForChain, fetchDexBuyQuote } from "./dex-quote";
+import type { DexDeployment } from "./lp-dexes";
 import { discoverPools } from "./pool-discover";
 import { askYesNo } from "./prompt";
 import { swallow } from "./swallow";
@@ -59,6 +60,10 @@ export interface TokenBuyArgs {
   minVolumeUsd: number | null;
   requireVerified: boolean;
   maxCandleDropPct: number | null;
+  /** Wait for a usable pool, then fire — no mcap condition. */
+  wait: boolean;
+  /** Fire when OpenSea's market cap rises to this many USD (5% lag tolerance). */
+  mcapUsd: number | null;
   // Phase 3: explicit opt-in auto-exit
   autoSell: boolean;
   targetRoiPct: number;
@@ -73,6 +78,7 @@ export function parseTokenBuyArgs(argv: string[]): TokenBuyArgs {
     minProfitUsd: null, minRoiPct: null, maxPriceImpactPct: null,
     minLiquidityUsd: null, minVolumeUsd: null, requireVerified: false,
     maxCandleDropPct: null, autoSell: false, targetRoiPct: 0, allowLoss: false,
+    wait: false, mcapUsd: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -100,6 +106,12 @@ export function parseTokenBuyArgs(argv: string[]): TokenBuyArgs {
       out.minOut = raw;
     } else if (a === "--max-price") out.maxPrice = value(a);
     else if (a === "--yes" || a === "-y") out.yes = true;
+    else if (a === "--wait") out.wait = true;
+    else if (a === "--mcap") {
+      const n = Number(value(a).replace(/[$,_]/g, ""));
+      if (!Number.isFinite(n) || n <= 0) throw new Error(`--mcap must be a positive USD amount`);
+      out.mcapUsd = n;
+    }
     else if (a === "--rbf") out.rbf = true;
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--rpc") out.rpc.push(value(a));
@@ -346,6 +358,60 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     return 2;
   }
   const provider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  const setup: BuySetup = {
+    chain, opts, amountWei, maxPriceWei, dex, apiKey, osSupported, signer,
+    walletAddress: wallet.address, urls, provider,
+  };
+
+  // ── one shot, or wait for a condition ────────────────────────────────────
+  // `--wait` fires the instant a usable pool exists; `--mcap` adds a market-cap
+  // trigger on top. Both go through `executeBuy` below, so a snipe cannot take a
+  // path the one-shot buy does not: same quote, same safety gates, same simulation.
+  if (opts.wait || opts.mcapUsd != null) {
+    const { runTokenSnipe } = await import("./token-snipe");
+    return runTokenSnipe(setup, { wait: opts.wait, mcapUsd: opts.mcapUsd }, {
+      // Asked once, before the loop: the buy itself must not stop to ask at the
+      // moment it fires — that is the whole point of a snipe.
+      askBefore: async () =>
+        opts.yes || !!(process.stdin.isTTY && (await askYesNo("Snipe: buy automatically when the condition is met?", false))),
+    });
+  }
+
+  return executeBuy(setup, async () =>
+    !!(process.stdin.isTTY && (await askYesNo("Sign and send this swap?", false)))
+  );
+}
+
+/**
+ * Everything a buy needs once the chain, the wallet and the backends are known.
+ *
+ * Split out so the snipe loop hands `executeBuy` the same object the one-shot buy
+ * does: one set of gates, reached two ways (§17).
+ */
+export interface BuySetup {
+  chain: ChainProfile;
+  opts: TokenBuyArgs;
+  amountWei: bigint;
+  maxPriceWei: bigint | null;
+  dex: DexDeployment | null;
+  apiKey: string | null;
+  osSupported: boolean;
+  signer: Wallet;
+  /** The address the quote is made for and the wallet that signs. */
+  walletAddress: string;
+  urls: string[];
+  provider: JsonRpcProvider;
+}
+
+/**
+ * Quote, gate, simulate, price the gas, then sign and broadcast — the only path that
+ * spends anything on a token buy.
+ *
+ * `confirm` is the deliberate act: the CLI asks the operator, the snipe answers for
+ * itself because the operator already said yes to the wait.
+ */
+export async function executeBuy(setup: BuySetup, confirm: () => Promise<boolean>): Promise<number> {
+  const { chain, opts, amountWei, maxPriceWei, dex, apiKey, osSupported, signer, walletAddress, urls, provider } = setup;
   const fail = (msg: string): number => {
     console.error(chalk.red(`\n❌ ${msg}\n  Nothing was sent.\n`));
     provider.destroy();
@@ -355,7 +421,7 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
   let quote: SwapQuote;
   if (osSupported && apiKey) {
     try {
-      quote = await fetchSwapQuote(chain, opts.token, amountWei, wallet.address, opts.slippageBps, apiKey);
+      quote = await fetchSwapQuote(chain, opts.token, amountWei, walletAddress, opts.slippageBps, apiKey);
     } catch (e: any) { return fail(e?.message ?? String(e)); }
   } else {
     // Runtime-verified pool discovery (Flap portals, token.mainPool, verified
@@ -380,7 +446,7 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     for (const pool of candidates) {
       try {
         quote = await fetchDexBuyQuote(
-          chain, opts.token, amountWei, wallet.address, opts.slippageBps, urls, pool
+          chain, opts.token, amountWei, walletAddress, opts.slippageBps, urls, pool
         );
         break;
       } catch (e: any) {
@@ -476,7 +542,7 @@ export async function runTokenBuyCli(args: string[]): Promise<number> {
     provider.destroy();
     return 0;
   }
-  if (!opts.yes && !(process.stdin.isTTY && (await askYesNo("Sign and send this swap?", false)))) {
+  if (!opts.yes && !(await confirm())) {
     console.log(chalk.yellow("\n  Aborted — nothing was sent.\n"));
     provider.destroy();
     return 0;
