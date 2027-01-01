@@ -582,9 +582,22 @@ export async function probeAbiCandidate(
       // Decode named custom errors (e.g. WrongPhase()) instead of emitting
       // ethers' "execution reverted (unknown custom error)". The status and
       // scheduling logic both key off this string.
+      // An unnamed custom error still names its selector, and that selector is the
+      // only handle an operator has on a contract with no ABI: 0x589ed34b is
+      // "Minting is not open yet" on a site whose own table says so. Reporting
+      // ethers' "unknown custom error" threw that handle away.
+      const rawSel =
+        typeof errData === "string" && errData.startsWith("0x") && errData.length >= 10
+          ? errData.slice(0, 10)
+          : null;
       return {
         candidate, exists: true, wouldSucceed: false,
-        error: decodeRevertData(errData) ?? e?.reason ?? e?.shortMessage ?? "reverted",
+        error:
+          decodeRevertData(errData) ??
+          (rawSel ? `execution reverted (custom error ${rawSel})` : null) ??
+          e?.reason ??
+          e?.shortMessage ??
+          "reverted",
         revertData: typeof errData === "string" ? errData : undefined,
       };
     }

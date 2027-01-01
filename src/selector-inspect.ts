@@ -16,7 +16,7 @@
 import chalk from "chalk";
 import { ErrorFragment, FunctionFragment, Interface, id } from "ethers";
 import type { ChainProfile } from "./chains";
-import { resolveRpcsForChain } from "./rpc-resolver";
+import { firstAnsweringUrl, resolveRpcsForChain } from "./rpc-resolver";
 import { fetchAbi } from "./abi-mint";
 import { swallow } from "./swallow";
 
@@ -210,6 +210,10 @@ export async function inspectAllSelectors(
   const lower = address.toLowerCase();
   let urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
   if (!urls.length) throw new Error(`No RPC endpoints for ${chain.name}.`);
+  // Prefer an endpoint that can actually serve reads over one that merely knows the
+  // chain id — see firstAnsweringUrl.
+  const healthy = await firstAnsweringUrl(urls, chain.chainId);
+  if (healthy) urls = [healthy, ...urls.filter((u) => u !== healthy)];
   // Verify at least one endpoint serves this chain before reporting selectors.
   const chainCheck = await firstAnswer(
     urls, "eth_chainId", [],

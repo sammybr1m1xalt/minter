@@ -1345,3 +1345,59 @@ which would have written `--select 3` and targeted a row that does not exist. On
 catalog table is pickable for `mints`; `--selectors` still offers its own surface,
 because there the rows are the report.
 
+## 26. A mint function nobody published: declare it, then schedule it
+
+`--mints` could only see mint functions it already knew: ABI-named ones, or the
+built-in catalog. A drop whose site calls `mint(string)` and publishes no ABI was
+therefore a dead end — 53 dispatcheable selectors, none of them a candidate.
+
+`--mint-fn` names it. The selector is derived from the signature and checked against
+the dispatch table, so a typo cannot invent a function:
+
+```
+npm start -- --mints 0x28a2… --chain ink \
+  --mint-fn "mint(string)" --args-json '{"args":["(x*7+y*13+5)*3"],"maxTotal":"0"}'
+```
+
+```
+  Declared mint function: mint(string) → 0xd85d3d27 · in the dispatch table · args ["(x*7+y*13+5)*3"]
+
+Mint selectors on Ink (1 found)
+  # | selector | function | class | status | stage | price | note
+   1 | 0xd85d3d27 | mint(string) | public-shaped | ACTIVE | LIVE (simulated) | ? | simulated successfully from this wallet
+```
+
+From there it is an ordinary row: `--select 1`, `--quantity`, `--at` and `--max-price`
+all apply, so "mint this at 17:00 UTC, whatever the report says now" is one command
+— which is the whole point when the operator knows when the drop opens and the
+contract only says `Minting is not open yet`.
+
+Three rules this holds:
+
+- **Arguments are positional.** `--args-json '["…"]'` for the declared function
+  alone, or `{"args":[…],"maxTotal":"0"}` when a value ceiling has to come with it.
+  The merged map is what the send path receives; handing it the raw flag instead
+  encoded an empty string, and the contract answered "write a formula first" after
+  the wait had already been spent.
+- **An unreadable dispatch table is not evidence of absence.** When the RPC returned
+  no code the set was empty, and "the contract does not dispatch 0xd85d3d27" blamed
+  the operator's signature for a transport failure. Only a table that was actually
+  read can contradict a signature.
+- **An unnamed custom error keeps its selector.** `execution reverted (custom error
+  0x589ed34b)` is a handle; "unknown custom error" was not — the site's own table
+  says that code means "Minting is not open yet".
+
+### An unhealthy endpoint is not a fact about the contract
+
+While this was being tested, an Ink gateway answered `eth_chainId` with 200 and
+`eth_blockNumber` with `0x0` while every `eth_call` and `eth_getCode` came back
+`503 no backend is currently healthy to serve traffic`. Every read path took
+`urls[0]`, so the report said **0 bytes of code, 0 selectors** — a statement about
+the contract that was simply false, and the pre-mint screen said "not-a-contract"
+about a deployed ERC-721.
+
+`firstAnsweringUrl` now picks the first endpoint whose chain id matches **and whose
+head is above zero**, and the read paths, the pre-mint screen and the send all use it.
+Ink lists both official gateways (gel and ten), because one of them can be the broken
+one.
+

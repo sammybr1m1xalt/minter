@@ -440,12 +440,24 @@ export const ACTIONS: GuiAction[] = [
       { key: "proof", label: "Merkle proof", flag: "--proof", type: "text", placeholder: "0x…,0x…" },
       { key: "signature", label: "Signature", flag: "--signature", type: "text", placeholder: "0x…" },
       {
+        key: "mintFn",
+        label: "Mint function (signature)",
+        flag: "--mint-fn",
+        type: "text",
+        placeholder: "mint(string)",
+        help:
+          "How to mint on a contract with no published ABI: name the function the site's own code calls. " +
+          "The selector is derived and checked against the dispatch table, then the row is reported (and schedulable) like any other.",
+      },
+      {
         key: "argsJson",
         label: "Explicit args (JSON)",
         flag: "--args-json",
         type: "json",
-        placeholder: '{"permit":"123","expiry":"…"}',
-        help: "Parameters this tool cannot derive. Passing a permit implies you already completed the site's gate.",
+        placeholder: '{"args":["x*7"],"maxTotal":"0"}',
+        help:
+          "Parameters this tool cannot derive — object keyed by parameter name, or {\"args\":[…] , maxTotal} for --mint-fn, " +
+          "whose arguments are positional. Passing a permit implies you already completed the site's gate.",
       },
       { key: "abiFile", label: "ABI file", flag: "--abi-file", type: "text", placeholder: "./abi.json" },
       { key: "abiUrl", label: "ABI URL", flag: "--abi-url", type: "text", placeholder: "https://…/abi.json" },

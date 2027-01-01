@@ -3,7 +3,7 @@
 // several of them serially.
 import { existsSync, readFileSync } from "node:fs";
 import chalk from "chalk";
-import { Wallet } from "ethers";
+import { FunctionFragment, Wallet } from "ethers";
 import { resolveChain } from "./chains";
 import {
   dispatchedSelectors,
@@ -185,6 +185,14 @@ interface MintsArgs {
   abiContract: string | null;
   abiFromSite: string | null;
   explicitArgs: Record<string, string> | null;
+  /** Positional values for `--mint-fn`, in the order the function declares them. */
+  positionalArgs: string[] | null;
+  /**
+   * A mint function the operator names by signature — `mint(string)` — for a contract
+   * whose ABI nobody publishes. The selector is derived from the signature and then
+   * checked against the dispatch table, so a typo cannot invent a function.
+   */
+  mintFn: string | null;
   maxPrice: string | null;
 }
 
@@ -195,7 +203,8 @@ function parseMintsArgs(args: string[]): MintsArgs {
     watchPhase: null, watchTimeoutMs: 3_600_000,
     whenOpen: false, allowGated: false, openTimeoutMs: 1_800_000,
     wallets: null, rpc: [], rbf: false, yes: false, siteAuth: false, siteBrowser: false,
-    abiFile: null, abiUrl: null, abiContract: null, abiFromSite: null, explicitArgs: null, maxPrice: null,
+    abiFile: null, abiUrl: null, abiContract: null, abiFromSite: null, explicitArgs: null,
+    positionalArgs: null, mintFn: null, maxPrice: null,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -237,6 +246,7 @@ function parseMintsArgs(args: string[]): MintsArgs {
     else if (a === "--abi-contract") out.abiContract = value(a);
     else if (a === "--abi-from-site") out.abiFromSite = value(a);
     else if (a === "--max-price" || a === "--maxprice") out.maxPrice = value(a);
+    else if (a === "--mint-fn") out.mintFn = value(a);
     else if (a === "--args-json") {
       // Values this tool cannot derive — a permit id and its signature, a terms
       // id, an expiry — supplied by the operator, keyed by ABI parameter name.
@@ -245,10 +255,24 @@ function parseMintsArgs(args: string[]): MintsArgs {
       if (raw.startsWith("@") || existsSync(raw)) text = readFileSync(raw.startsWith("@") ? raw.slice(1) : raw, "utf8");
       try {
         const parsed = JSON.parse(text);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected a JSON object");
-        const out2: Record<string, string> = {};
-        for (const [k, v] of Object.entries(parsed)) out2[k] = String(v);
-        out.explicitArgs = out2;
+        // An object is keyed by ABI parameter name. An ARRAY is for --mint-fn, whose
+        // parameter names nobody knows: they are positional, arg0..argN.
+        if (Array.isArray(parsed)) {
+          out.positionalArgs = parsed.map((v) => String(v));
+        } else {
+          if (!parsed || typeof parsed !== "object") throw new Error("expected a JSON object or array");
+          const out2: Record<string, string> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            // With --mint-fn the arguments are positional and the parameter names are
+            // unknown, so they go under "args" and everything else (a value ceiling:
+            // maxTotal / value) stays addressable by name. Without this the two could
+            // not be supplied in one flag, and a payable mint with no ceiling is
+            // refused — correctly — after the wait.
+            if (k === "args" && Array.isArray(v)) out.positionalArgs = v.map((x) => String(x));
+            else out2[k] = String(v);
+          }
+          out.explicitArgs = out2;
+        }
       } catch (e: any) {
         console.error(chalk.red(`\n❌ --args-json: ${e?.message ?? e}\n`));
         process.exit(2);
@@ -434,6 +458,71 @@ export async function runMintsCli(args: string[]): Promise<number> {
     console.log(chalk.yellow(`\n  ⚠ Full selector report unavailable: ${e?.message ?? e}`));
     console.log(chalk.gray("    Continuing with the mint catalog only — the surface above is incomplete."));
   }
+  // ── A mint function the operator declares ─────────────────────────────────
+  //
+  // Some drops publish no ABI at all — the site's own JavaScript calls
+  // `mint(string)` and nothing on chain names it. The catalog then finds nothing and
+  // the run is a dead end, even though the operator knows exactly which function
+  // mints and when it opens. Naming it here turns it into an ordinary candidate:
+  // selector derived from the signature, checked against the dispatch table (a typo
+  // must not invent a function), arguments supplied positionally, and from there the
+  // normal report / --select / --at path applies.
+  let declaredAbi: any[] = [];
+  const explicitArgs: Record<string, string> = { ...(opts.explicitArgs ?? {}) };
+  if (opts.mintFn) {
+    let frag: FunctionFragment;
+    try {
+      frag = FunctionFragment.from(opts.mintFn);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ --mint-fn "${opts.mintFn}": ${e?.message ?? e}\n`));
+      return 2;
+    }
+    const selector = frag.selector.toLowerCase();
+    // Only a dispatch table we actually read can contradict the signature. An RPC that
+    // returned no code leaves the set empty, and "empty" is not evidence of absence —
+    // refusing on it blamed the operator's signature for a transport failure.
+    const tableKnown = Boolean(full && full.dispatchTableSize > 0);
+    if (tableKnown && dispatched && !dispatched.has(selector)) {
+      console.error(
+        chalk.red(
+          `\n❌ --mint-fn ${opts.mintFn} → ${selector}, and the contract does not dispatch it.\n` +
+          "   The signature is wrong somewhere; nothing was probed or sent.\n"
+        )
+      );
+      return 2;
+    }
+    const inputs = frag.inputs.map((inp, i) => ({
+      name: `arg${i}`,
+      type: inp.type,
+      components: (inp as any).components,
+    }));
+    if (opts.positionalArgs) {
+      if (opts.positionalArgs.length !== inputs.length) {
+        console.error(
+          chalk.red(
+            `\n❌ --args-json has ${opts.positionalArgs.length} value(s); ${opts.mintFn} takes ${inputs.length}.\n`
+          )
+        );
+        return 2;
+      }
+      inputs.forEach((inp, i) => { explicitArgs[inp.name] = opts.positionalArgs![i]; });
+    }
+    declaredAbi = [
+      { type: "function", name: frag.name, inputs, outputs: [], stateMutability: "payable" },
+    ];
+    const named = inputs.length
+      ? (opts.positionalArgs
+          ? `args ${JSON.stringify(opts.positionalArgs)}`
+          : `⚠ ${inputs.length} argument(s) — pass --args-json '["…"]' or this row is skipped with the reason`)
+      : "no arguments";
+    console.log(
+      chalk.gray(
+        `  Declared mint function: ${opts.mintFn} → ${selector} · ` +
+        `${tableKnown ? "in the dispatch table" : "dispatch table unreadable — unchecked, not assumed"} · ${named}`
+      )
+    );
+  }
+
   const numericQty =
     opts.quantity && /^\d+$/.test(opts.quantity.trim()) ? BigInt(opts.quantity.trim()) : 1n;
   const reports = await inspectMintSelectors(contract, chain, from, {
@@ -442,8 +531,8 @@ export async function runMintsCli(args: string[]): Promise<number> {
     amount: numericQty,
     proof,
     signature,
-    explicitArgs: opts.explicitArgs ?? undefined,
-    suppliedAbi: supplied?.abi,
+    explicitArgs: Object.keys(explicitArgs).length ? explicitArgs : undefined,
+    suppliedAbi: declaredAbi.length ? [...(supplied?.abi ?? []), ...declaredAbi] : supplied?.abi,
     dispatched,
     siteUrl,
   });
@@ -481,7 +570,9 @@ export async function runMintsCli(args: string[]): Promise<number> {
       console.log(
         chalk.gray(
           `\n  Full surface:  npm start -- --selectors ${contract} --chain ${chain.key}\n` +
-          `  Add names:     --abi-file <path> | --abi-url <url> | --abi-from-site <site url>`
+          `  Add names:     --abi-file <path> | --abi-url <url> | --abi-from-site <site url>\n` +
+          `  Know the mint: --mint-fn "mint(string)" --args-json '["…"]' ` +
+          `(then --at <time> schedules it)`
         )
       );
     }
@@ -711,7 +802,10 @@ export async function runMintsCli(args: string[]): Promise<number> {
     atMs,
     atGraceMs: opts.atGraceMs,
     maxPriceWei,
-    explicitArgs: opts.explicitArgs ?? undefined,
+    // The merged map, not the raw flag: --mint-fn's positional values live in
+    // `explicitArgs.arg0…`, and the send path needs them or it encodes an empty
+    // argument and the contract answers "write a formula first".
+    explicitArgs: Object.keys(explicitArgs).length ? explicitArgs : undefined,
     whenOpen: opts.whenOpen,
     siteUrl,
     openTimeoutMs: opts.openTimeoutMs,

@@ -6,7 +6,7 @@ import chalk from "chalk";
 import { noTargetLine, windowDriven } from "./gui-driven";
 import { JsonRpcProvider, Wallet, Interface, id as keccakId } from "ethers";
 import { CHAINS, explorerTx, formatNative, resolveChain, type ChainProfile } from "./chains";
-import { resolveRpcsForChain } from "./rpc-resolver";
+import { firstAnsweringUrl, resolveRpcsForChain } from "./rpc-resolver";
 import {
   fetchAbi, deriveMintCandidates, classifyParam, synthFromAbi, probeAbiCandidate,
   readPriceFromAbi, readPaymentFromRevert, type AbiMintCandidate,
@@ -209,7 +209,10 @@ export async function waitForPhase(
 ): Promise<boolean> {
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
   if (!urls.length) throw new Error("no RPC configured for the watch");
-  const provider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  // A dead first endpoint is not a contract that reverts: read through one that
+    // answers, and only fall back to urls[0] when nobody does.
+    const primary = (await firstAnsweringUrl(urls, chain.chainId)) ?? urls[0];
+    const provider = rpcProvider(primary, chain.chainId, { staticNetwork: true });
   const iface = new Interface(["function phase() view returns (uint8)"]);
   const data = iface.encodeFunctionData("phase", []);
   const deadline = Date.now() + (opts.timeoutMs ?? 3_600_000);
@@ -325,7 +328,10 @@ export async function selectorIsLive(
 ): Promise<{ live: boolean; reason: string }> {
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
   if (!urls.length) return { live: false, reason: "no RPC" };
-  const provider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  // A dead first endpoint is not a contract that reverts: read through one that
+    // answers, and only fall back to urls[0] when nobody does.
+    const primary = (await firstAnsweringUrl(urls, chain.chainId)) ?? urls[0];
+    const provider = rpcProvider(primary, chain.chainId, { staticNetwork: true });
   try {
     const synth = synthFromAbi(report.candidate, {
       to: from,
@@ -373,7 +379,10 @@ export async function inspectMintSelectors(
   const amount = opts.amount ?? 1n;
   const urls = resolveRpcsForChain(chain.key, opts.rpc ?? []).urls;
   if (!urls.length) return [];
-  const provider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+  // A dead first endpoint is not a contract that reverts: read through one that
+    // answers, and only fall back to urls[0] when nobody does.
+    const primary = (await firstAnsweringUrl(urls, chain.chainId)) ?? urls[0];
+    const provider = rpcProvider(primary, chain.chainId, { staticNetwork: true });
   try {
     const supplied = Array.isArray(opts.suppliedAbi) && opts.suppliedAbi.length
       ? opts.suppliedAbi
@@ -889,7 +898,9 @@ export async function runSelectedMints(
     const graceDeadline = opts.atMs != null ? Date.now() + (opts.atGraceMs ?? 120_000) : 0;
     let plan: Awaited<ReturnType<typeof buildGenericMintTx>> | null = null;
     for (;;) {
-      const buildProvider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+      // Same rule as the read paths: a screen that reads through a dead endpoint
+    // reports a healthy contract as an EOA.
+    const buildProvider = rpcProvider((await firstAnsweringUrl(urls, chain.chainId)) ?? urls[0], chain.chainId, { staticNetwork: true });
       const forced = () => buildGenericMintTx(address, buildProvider, wallet.address, amount, {
         forceSelector: report.selector,
         extraSelectors,
@@ -1045,7 +1056,9 @@ export async function runSelectedMints(
       continue;
     }
 
-    const sendProvider = rpcProvider(urls[0], chain.chainId, { staticNetwork: true });
+    // Same rule as the read paths: a screen that reads through a dead endpoint
+    // reports a healthy contract as an EOA.
+    const sendProvider = rpcProvider((await firstAnsweringUrl(urls, chain.chainId)) ?? urls[0], chain.chainId, { staticNetwork: true });
     try {
       const signer = new Wallet(wallet.key, sendProvider);
       const tx = await signer.sendTransaction({

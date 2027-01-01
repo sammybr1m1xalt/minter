@@ -15,6 +15,7 @@ import chalk from "chalk";
 import { resolveChain, type ChainProfile } from "./chains";
 import { maskRpc } from "./logger";
 import { swallow } from "./swallow";
+import { rpcProvider } from "./rpc-provider";
 
 interface ResolvedRpcs {
   urls: string[];
@@ -236,6 +237,45 @@ async function probe(
 // Some endpoints in the public list (Base's sequencer, for one) only accept
 // eth_sendRawTransaction — perfect to blast at, useless to read from. Anything
 // reporting a different chain is dropped outright rather than blasted at.
+/**
+ * The first endpoint in `urls` that actually answers, for the chain we mean.
+ *
+ * Every read path in this repo took `urls[0]` and hoped. That is fine until the
+ * first endpoint is the one that is down — and an unhealthy gateway is not a
+ * contract error. On 2026-12-23 `rpc-gel` answered Ink with
+ * `503 no backend is currently healthy to serve traffic`: `eth_getCode` came back
+ * empty, and the report said the contract had 0 bytes of code and dispatched 0
+ * selectors, which reads as a fact about the contract. Ordering by health costs one
+ * cheap probe per run and turns that into the next URL in the list.
+ *
+ * A URL that answers the wrong chain is skipped, not used: the same guard planRpcs
+ * applies, at the point of use.
+ */
+export async function firstAnsweringUrl(
+  urls: string[],
+  expectedChainId: number,
+  timeoutMs = 6_000
+): Promise<string | null> {
+  for (const url of urls) {
+    const provider = rpcProvider(url, expectedChainId, { staticNetwork: true, timeoutMs });
+    try {
+      const id = await provider.send("eth_chainId", []);
+      if (Number(BigInt(id)) !== expectedChainId) continue;
+      // chainId alone is not health. An Ink gateway answered eth_chainId 200 and
+      // eth_blockNumber 0x0 while every eth_call and eth_getCode came back
+      // "503 no backend is currently healthy" — a node with no data behind it. A
+      // head above zero is the cheapest evidence that the endpoint can serve reads.
+      const head = await provider.send("eth_blockNumber", []);
+      if (Number(BigInt(head)) > 0) return url;
+    } catch (e) {
+      swallow(e, "rpc-resolver.ts:firstAnsweringUrl");
+    } finally {
+      provider.destroy();
+    }
+  }
+  return null;
+}
+
 export async function planRpcs(urls: string[], expectedChainId: number): Promise<RpcPlan> {
   const probes = await Promise.all(
     urls.map(async (url) => ({ url, ...(await probe(url)) }))

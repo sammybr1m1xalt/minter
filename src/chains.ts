@@ -143,7 +143,16 @@ export const CHAINS: ChainProfile[] = [
     },
     rpc: {
       public: [
+        // Both official gateways, because one of them goes unhealthy on its own: on
+        // 2026-12-23 rpc-gel answered every call with
+        // `503 no backend is currently healthy to serve traffic` while rpc-ten served
+        // the same calls in 200 ms. With one URL, a degraded gateway is indistinguishable
+        // from a contract that cannot be read — the report said "code 0 bytes".
         "https://rpc-gel.inkonchain.com",
+        "https://rpc-ten.inkonchain.com",
+        // Kept last and read-only-never: this endpoint rejects eth_call outright
+        // (`-32601 the method eth_call does not exist/is not available`), so it can
+        // only ever be a last resort for chainId/blockNumber.
         "https://ink.drpc.org",
       ],
     },
