@@ -989,12 +989,30 @@
    * rank is the number the CLI's own `--select` takes — that is the whole point of
    * reading this table: a tick has to become `--select 1,3`, not a copied string.
    */
-  function parseSelectorRows(lines) {
+  function parseSelectorRows(lines, opts) {
+    // Which table this is matters, because the two are numbered independently.
+    //
+    //   dispatch surface  `# | selector | function | bucket | source | probe | note`
+    //   mint catalog      `# | selector | function | class | status | stage | price | note`
+    //
+    // `--mints --select 3` means the third row of the CATALOG. A window that offered
+    // the 53 dispatch rows as picks was offering 53 ranks the flag cannot address —
+    // a tick became `--select 3` and targeted a mint row that did not exist. For
+    // `--mints` only the catalog is pickable; `--selectors` reports the dispatch
+    // surface, and there its rows are what the menu is for.
+    const catalogOnly = Boolean(opts && opts.catalogOnly);
     const rows = [];
     let inTable = false;
     for (const raw of lines) {
       const line = stripAnsi(String(raw === null || raw === undefined ? "" : raw));
       if (/^\s*#\s*\|\s*selector/i.test(line)) {
+        const isCatalog = /\bclass\b/.test(line) && /\bstatus\b/.test(line);
+        if (catalogOnly && !isCatalog) {
+          // The dispatch surface: real information, but not something --select can
+          // name. Read it, do not offer it.
+          inTable = false;
+          continue;
+        }
         // A new header starts a new table, and the LAST one is the one that counts:
         // `--mints` prints the full selector report first and its mint-targetable
         // subset second, and `--select` numbers the subset. Reading both together
@@ -1116,7 +1134,9 @@
   function reportRows(action, lines) {
     const plan = pickPlan(action);
     const kind = plan ? plan.kind : "contract";
-    if (kind === "selector") return parseSelectorRows(lines);
+    if (kind === "selector") {
+      return parseSelectorRows(lines, { catalogOnly: Boolean(action && action.id === "mints") });
+    }
     if (kind === "tokenId") return parseTokenRows(lines);
     if (kind === "phase") return parsePhaseRows(lines);
     return parseReport(lines);

@@ -5,7 +5,12 @@ import { existsSync, readFileSync } from "node:fs";
 import chalk from "chalk";
 import { Wallet } from "ethers";
 import { resolveChain } from "./chains";
-import { dispatchedSelectors, inspectAllSelectors, printSelectorReport } from "./selector-inspect";
+import {
+  dispatchedSelectors,
+  inspectAllSelectors,
+  printSelectorReport,
+  type SelectorReport,
+} from "./selector-inspect";
 import { loadSuppliedAbi, resolveSiteAbi } from "./abi-source";
 import { authGateRefusal, formatAuthGates, scanSiteAuthGates } from "./auth-scan";
 import { probeSiteAuth, loginAndDiscover, type SiteAuthProfile } from "./site-auth";
@@ -414,15 +419,17 @@ export async function runMintsCli(args: string[]): Promise<number> {
   // which is a filter, not a report: a contract could expose 44 functions and
   // show 3. The dispatch table is reported in full and the catalog ranks below it.
   let dispatched: Set<string> | undefined;
+  let full: SelectorReport | null = null;
   try {
-    const full = await inspectAllSelectors(contract, chain, {
+    const report = await inspectAllSelectors(contract, chain, {
       rpc: opts.rpc,
       apiKey: process.env.ETHERSCAN_API_KEY,
       abi: supplied?.abi,
       abiLabel: supplied?.label,
     });
-    printSelectorReport(full, chain);
-    dispatched = dispatchedSelectors(full);
+    printSelectorReport(report, chain);
+    full = report;
+    dispatched = dispatchedSelectors(report);
   } catch (e: any) {
     console.log(chalk.yellow(`\n  ⚠ Full selector report unavailable: ${e?.message ?? e}`));
     console.log(chalk.gray("    Continuing with the mint catalog only — the surface above is incomplete."));
@@ -441,7 +448,44 @@ export async function runMintsCli(args: string[]): Promise<number> {
     siteUrl,
   });
   if (!reports.length) {
-    console.log(chalk.yellow("\nNo mint-looking selectors found (no verified ABI and no known selector answered). Nothing was sent."));
+    // A dead end that does not say what IS on the contract is the least useful thing
+    // this command can print. The dispatch surface above is the answer to "so what
+    // can it do?" — repeat its shape here, in the run's own words, and name the way
+    // to get the rest named. Same text in the terminal and in the window: the window
+    // relays this output, it does not re-render it.
+    console.log(
+      chalk.yellow(
+        "\nNo mint selector answered — nothing in the mint catalog reached this contract" +
+        " and no verified ABI named one."
+      )
+    );
+    if (full) {
+      const named = full.rows.filter((r) => r.signature && r.kind !== "error");
+      console.log(
+        chalk.gray(
+          `\n  The contract dispatches ${full.dispatchTableSize} selector(s): ` +
+          `${full.matched} named by an ABI, ${full.namedBySignature} by standard signature, ` +
+          `${full.unknownName} unknown · ${full.answered} answered a zero-arg call.`
+        )
+      );
+      if (named.length) {
+        console.log(chalk.gray("  Named selectors it dispatches:"));
+        for (const r of named) {
+          console.log(
+            chalk.gray(`    ${r.selector}  ${(r.signature ?? "").padEnd(44)} ${r.probe}`)
+          );
+        }
+      } else {
+        console.log(chalk.gray("  No selector on it has a known name — supply an ABI to read them."));
+      }
+      console.log(
+        chalk.gray(
+          `\n  Full surface:  npm start -- --selectors ${contract} --chain ${chain.key}\n` +
+          `  Add names:     --abi-file <path> | --abi-url <url> | --abi-from-site <site url>`
+        )
+      );
+    }
+    console.log(chalk.gray("  Nothing was sent."));
     return 2;
   }
   printSelectorTable(reports, chain);

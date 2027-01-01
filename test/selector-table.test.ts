@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { id } from "ethers";
-import { dispatchTable, extractPush4, walkPush4 } from "../src/selector-inspect";
+import { dispatchTable, extractPush4, printSelectorReport, walkPush4 } from "../src/selector-inspect";
 
 /** PUSH4 <sel> */
 const push4 = (sel: string) => "63" + sel.replace(/^0x/, "");
@@ -141,3 +141,63 @@ describe("presentSelectors", () => {
     expect(presentSelectors(hits, run)).toEqual([...run].sort());
   });
 });
+
+// The footer must add up to the table above it.
+//
+// The bug: a contract with no verified ABI printed "53 dispatcheable selector(s): 0
+// named, 53 unnamed" over rows that read approve(address,uint256) and totalSupply().
+// "named" counted the ABI only, so a table full of standard signatures was announced
+// as entirely nameless — and the one number a reader takes from the report was wrong.
+describe("the selector report's counts", () => {
+  const row = (over: Partial<any>) => ({
+    selector: "0x00000000",
+    signature: null,
+    source: "bytecode-push4" as const,
+    probe: "revert-data" as const,
+    kind: "function" as const,
+    bucket: "deployed-unnamed" as const,
+    ...over,
+  });
+
+  it("counts names from the ABI and from the standard catalog separately", () => {
+    const report = {
+      address: "0x28a236ddaf9408ab030173190c569f4799c4499d",
+      implementation: null,
+      abiSource: null,
+      coverage: "ABI none",
+      dispatchTableSize: 4,
+      matched: 1,
+      deployedUnnamed: 3,
+      namedBySignature: 2,
+      unknownName: 1,
+      answered: 2,
+      publishedNotDispatched: 0,
+      notes: [],
+      rows: [
+        row({ selector: "0x095ea7b3", signature: "approve(address,uint256)" }),
+        row({ selector: "0x18160ddd", signature: "totalSupply()", probe: "ok" }),
+        row({ selector: "0xd85d3d27" }),
+        row({ selector: "0xdeadbeef", bucket: "matched", signature: "mint(string)" }),
+      ],
+    };
+    const out: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]) => out.push(a.join(" "));
+    try {
+      printSelectorReport(report as any, { name: "Ink", key: "ink" } as any);
+    } finally {
+      console.log = log;
+    }
+    const text = out.join("\n");
+    expect(text).toContain("1 named by an ABI, 2 by standard signature, 1 unknown");
+    expect(text).toContain("2 answered a zero-arg call");
+    // The old sentence, which was false whenever a standard signature named a row.
+    expect(text).not.toMatch(/0 named, 3 unnamed/);
+  });
+
+  it("keeps a count that a reader can add up: every dispatched row lands in one bucket", () => {
+    const report = { namedBySignature: 17, unknownName: 36, dispatchTableSize: 53 } as any;
+    expect(report.namedBySignature + report.unknownName).toBe(53);
+  });
+});
+

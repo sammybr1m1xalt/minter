@@ -69,8 +69,18 @@ export interface SelectorReport {
   dispatchTableSize: number;
   /** Table entries named by the published ABI. */
   matched: number;
-  /** Table entries with no name from any source. */
+  /** Table entries the chain dispatches but the ABI does not name. */
   deployedUnnamed: number;
+  /**
+   * Of `deployedUnnamed`, how many still have a name — from the standard-signature
+   * catalog, not an ABI. Without this the report could say "0 named" over a table
+   * whose rows read `approve(address,uint256)` and `totalSupply()`.
+   */
+  namedBySignature: number;
+  /** Dispatched entries with no name from any source — the honest "unknown" count. */
+  unknownName: number;
+  /** Entries that answered a zero-argument call, i.e. proven live on the chain. */
+  answered: number;
   /** Published ABI functions whose selector the contract does not dispatch. */
   publishedNotDispatched: number;
   rows: SelectorRow[];
@@ -440,14 +450,20 @@ export async function inspectAllSelectors(
 
   const matched = rows.filter((r) => r.bucket === "matched" && r.kind === "function").length;
   const deployedUnnamed = rows.filter((r) => r.bucket === "deployed-unnamed").length;
+  const unnamedRows = rows.filter((r) => r.bucket === "deployed-unnamed" && r.kind !== "error");
+  const namedBySignature = unnamedRows.filter((r) => Boolean(r.signature)).length;
+  const unknownName = unnamedRows.length - namedBySignature;
+  const answered = rows.filter((r) => r.probe === "ok").length;
   const publishedNotDispatched = rows.filter((r) => r.bucket === "published-not-dispatched").length;
   const coverage = `ABI ${abi.length ? got.source ?? "verified" : "none"} · code ` +
     `${(code.length - 2) / 2}${implementation ? ` + impl ${(implCode.length - 2) / 2}` : ""} bytes · ` +
-    `dispatch table ${table.length} · matched ${matched} · deployed-unnamed ${deployedUnnamed} · ` +
-    `ABI-not-dispatched ${publishedNotDispatched}`;
+    `dispatch table ${table.length} · ${matched} named by ABI · ` +
+    `${namedBySignature} by standard signature · ${unknownName} unknown · ` +
+    `${answered} answered${publishedNotDispatched ? ` · ABI-not-dispatched ${publishedNotDispatched}` : ""}`;
   return {
     address: lower, implementation, abiSource: got.source, coverage,
-    dispatchTableSize: table.length, matched, deployedUnnamed, publishedNotDispatched,
+    dispatchTableSize: table.length, matched, deployedUnnamed,
+    namedBySignature, unknownName, answered, publishedNotDispatched,
     rows, notes,
   };
 }
@@ -488,15 +504,21 @@ export function printSelectorReport(report: SelectorReport, chain: ChainProfile)
       `${r.bucket.padEnd(24)} | ${r.source.padEnd(14)} | ${r.probe.padEnd(13)} | ${note}`
     );
   });
+  // Three kinds of name, counted separately: an ABI names a function, the standard
+  // catalog names a signature, and the rest are unknown. One "named" total over both
+  // sources is what let the report say "0 named" over rows reading approve(address,
+  // uint256) — the number has to add up to what the table above shows.
   console.log(chalk.gray(
-    `\n  ${report.dispatchTableSize} dispatcheable selector(s): ${report.matched} named, ` +
-    `${report.deployedUnnamed} unnamed` +
+    `\n  ${report.dispatchTableSize} dispatcheable selector(s): ` +
+    `${report.matched} named by an ABI, ${report.namedBySignature} by standard signature, ` +
+    `${report.unknownName} unknown · ${report.answered} answered a zero-arg call` +
     (report.publishedNotDispatched
-      ? `, plus ${report.publishedNotDispatched} ABI function(s) the chain does NOT dispatch`
+      ? ` · ${report.publishedNotDispatched} ABI function(s) the chain does NOT dispatch`
       : "") +
     ".\n  The dispatch table is the ground truth; the ABI only supplies names. Read-only —\n" +
     "  nothing was signed or broadcast. For a mint-targetable subset use --mints.\n"
   ));
+  return;
 }
 
 export async function runSelectorCli(args: string[]): Promise<number> {

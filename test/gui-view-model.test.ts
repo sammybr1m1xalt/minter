@@ -635,3 +635,40 @@ describe("the Scatter phase menu", () => {
   });
 });
 
+// Two selector tables, numbered independently — and only one of them `--select`
+// can address.
+//
+// The bug: `--mints` on a contract with no mint catalog still printed the 53-row
+// dispatch surface, the window parsed it as the menu, and a tick wrote `--select 3`
+// — which means the third row of the CATALOG, a table that was empty. A control that
+// produces an argv the CLI reads as something else.
+describe("selector tables in the window", () => {
+  const SURFACE = [
+    "All selectors on Ink (ink) · 0x28a2…",
+    "  # | selector   | function | bucket | source | probe | note",
+    "    1 | 0x095ea7b3 | approve(address,uint256) | deployed-unnamed | bytecode-push4 | revert-data |",
+    "    2 | 0x18160ddd | totalSupply() | deployed-unnamed | bytecode-push4 | ok |",
+  ];
+  const CATALOG = [
+    "Mint selectors on Ink (2 found)",
+    "  # | selector | function | class | status | stage | price | note",
+    "   1 | 0x5aa6fe17 | mintEarly(uint256,bytes32[]) | needs merkle proof | GATED | GATED | 0 | needs a proof",
+    "   2 | 0xbce6d672 | openMint() | public-shaped (no pr…) | UNKNOWN | UNKNOWN | 0 | missing revert data",
+  ];
+
+  it("offers nothing to --select when the run found no mint catalog", () => {
+    expect(VM.reportRows(actionById("mints"), SURFACE)).toHaveLength(0);
+  });
+
+  it("offers the catalog, and only the catalog, when there is one", () => {
+    const rows = VM.reportRows(actionById("mints"), [...SURFACE, "", ...CATALOG]);
+    expect(rows.map((r: any) => r.rank)).toEqual([1, 2]);
+    expect(rows[0].signature).toBe("mintEarly(uint256,bytes32[])");
+  });
+
+  it("still offers the dispatch surface for the action that reports it", () => {
+    const rows = VM.reportRows(actionById("selectors"), SURFACE);
+    expect(rows.map((r: any) => r.selector)).toEqual(["0x095ea7b3", "0x18160ddd"]);
+  });
+});
+

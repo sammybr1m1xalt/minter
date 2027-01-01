@@ -1295,3 +1295,53 @@ three surfaces, from the same rows:
 `You can mint` from the run is what marks a row usable — the window never re-derives supply
 from the status text, so it cannot disagree with the process that will send the mint.
 
+## 25. Probing a contract that has no ABI: say what it CAN do
+
+On a contract with no verified ABI, `--mints` had two ways of lying about the same
+table:
+
+1. **The count contradicted the rows.** `53 dispatcheable selector(s): 0 named, 53
+   unnamed` printed above rows reading `approve(address,uint256)`, `totalSupply()`,
+   `owner()`. "Named" counted the ABI only, so seventeen rows named by the standard
+   signature catalog were announced as nameless. The counts are now split by source
+   and add up to the table:
+
+   ```
+   ABI none · code 20547 bytes · dispatch table 53 · 0 named by ABI · 17 by standard
+   signature · 36 unknown · 28 answered
+   53 dispatcheable selector(s): 0 named by an ABI, 17 by standard signature, 36
+   unknown · 28 answered a zero-arg call
+   ```
+
+   "Answered" is the availability signal: a dispatched selector whose zero-arg call
+   succeeded is proven live; one that reverts with data has parameters this tool
+   cannot invent.
+
+2. **The dead end said nothing.** `No mint-looking selectors found … Nothing was
+   sent.` was the whole answer, after a 53-row table the reader had to scan
+   themselves. It now names the surface, lists every selector it can name, and says
+   how to get the rest named:
+
+   ```
+   No mint selector answered — nothing in the mint catalog reached this contract and
+   no verified ABI named one.
+
+     The contract dispatches 53 selector(s): 0 named by an ABI, 17 by standard
+     signature, 36 unknown · 28 answered a zero-arg call.
+     Named selectors it dispatches:
+       0x095ea7b3  approve(address,uint256)   revert-data
+       0x18160ddd  totalSupply()              ok
+       …
+     Full surface:  npm start -- --selectors 0x… --chain ink
+     Add names:     --abi-file <path> | --abi-url <url> | --abi-from-site <site url>
+     Nothing was sent.
+   ```
+
+The window relays this output rather than re-rendering it, so both surfaces say the
+same thing. It also stops offering a menu it cannot honour: `--mints --select 3` means
+the third row of the **mint catalog**, and when there is no catalog the window was
+offering the 53 rows of the dispatch surface as picks — ranks the flag cannot address,
+which would have written `--select 3` and targeted a row that does not exist. Only the
+catalog table is pickable for `mints`; `--selectors` still offers its own surface,
+because there the rows are the report.
+
