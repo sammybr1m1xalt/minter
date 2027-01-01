@@ -493,7 +493,8 @@
     if (!plan || !rows.length) return null;
 
     const kind = plan.kind;
-    const noun = kind === "selector" ? "selector" : kind === "tokenId" ? "token" : "contract";
+    const noun =
+      kind === "selector" ? "selector" : kind === "tokenId" ? "token" : kind === "phase" ? "phase" : "contract";
     // A `--chains ink,robinhood` run prints one table per chain and numbers its menu
     // across all of them; the picker has to hold every row or the later chains are
     // simply not targetable here.
@@ -506,7 +507,9 @@
         ? "mint which selectors?"
         : kind === "tokenId"
           ? "which token?"
-          : plan.then
+          : kind === "phase"
+            ? "mint from which phase?"
+            : plan.then
             ? "work on which of these?"
             : "target which contracts?";
     head.appendChild(el("span", "rp-title", title));
@@ -515,7 +518,9 @@
       el(
         "span",
         "rp-note",
-        plan.writes === "select"
+        plan.writes === "phase"
+          ? `${rows.length} phase${rows.length === 1 ? "" : "s"} — tick the one to mint from; nothing is chosen for you`
+          : plan.writes === "select"
           ? `${rows.length} selector${rows.length === 1 ? "" : "s"} — tick one or more, each is minted in turn`
           : plan.writes === "tokenId"
             ? `${rows.length} token${rows.length === 1 ? "" : "s"} — tick one, a snipe takes one id`
@@ -554,6 +559,13 @@
       item.title = describeRow(kind, row);
       const on = state.picked.has(key);
       item.classList.toggle("on", on);
+      if (kind === "phase" && !row.usable) {
+        // Dimmed, not hidden, and tinted without touching the stylesheet: the row says
+        // why in words, and a CSS rule added from a script is one more thing a theme
+        // can lose.
+        item.style.opacity = "0.55";
+        item.title = `${describeRow(kind, row)}\ncan't mint right now`;
+      }
       item.setAttribute("aria-pressed", on ? "true" : "false");
       item.setAttribute("aria-label", describeRow(kind, row).replace(/\n/g, " · "));
 
@@ -565,13 +577,18 @@
       } else if (kind === "selector") {
         who.appendChild(el("span", "rp-addr", row.selector));
         who.appendChild(el("span", "rp-name", row.signature || ""));
+      } else if (kind === "phase") {
+        who.appendChild(el("span", "rp-addr", `phase ${row.index}`));
+        if (row.name) who.appendChild(el("span", "rp-name", row.name));
       } else {
         who.appendChild(el("span", "rp-addr", `#${row.tokenId}`));
         if (row.name) who.appendChild(el("span", "rp-name", row.name));
       }
       item.appendChild(who);
       const meta =
-        kind === "selector"
+        kind === "phase"
+          ? [row.status, row.price].filter(Boolean).join(" · ")
+          : kind === "selector"
           ? (row.cols || []).slice(1, 4).filter(Boolean).join(" · ")
           : kind === "tokenId"
             ? ""
@@ -722,11 +739,13 @@
   function keyFor(kind, row) {
     if (kind === "selector") return String(row.rank);
     if (kind === "tokenId") return String(row.tokenId);
+    if (kind === "phase") return String(row.index);
     return String(row.address || "").toLowerCase();
   }
 
   function describeRow(kind, row) {
     if (kind === "selector") return `selector ${row.selector}\n${(row.cols || []).join(" · ")}`;
+    if (kind === "phase") return `phase ${row.index} · ${row.name}\n${row.status}`;
     if (kind === "tokenId") return `token ${row.tokenId}\n${row.name || ""}`;
     return `${row.address}\nrank ${row.rank}${row.name ? ` · ${row.name}` : ""}${row.type ? ` · ${row.type}` : ""}`;
   }
@@ -744,6 +763,7 @@
     if (!n) return "pick at least one";
     if (plan.writes === "select") return `mint ${n} selector${n === 1 ? "" : "s"} ›`;
     if (plan.writes === "tokenId") return "snipe this token ›";
+    if (plan.writes === "phase") return n === 1 ? "mint this phase ›" : `mint ${n} phases ›`;
     return `target ${n} contract${n === 1 ? "" : "s"} ›`;
   }
 
@@ -754,6 +774,8 @@
     if (plan.writes === "target") value = picked.map((r) => r.address).filter(Boolean).join(",");
     else if (plan.writes === "select") value = picked.map((r) => r.rank).join(",");
     else if (plan.writes === "tokenId") value = picked.length ? String(picked[picked.length - 1].tokenId) : "";
+    // A phase is named by its number in the report, which is what --phase takes.
+    else if (plan.writes === "phase") value = picked.length ? String(picked[picked.length - 1].index) : "";
     state.values[plan.writes] = value;
     state.touched.add(plan.writes);
     return value;
@@ -1926,7 +1948,14 @@
         a === "--select" || String(a).startsWith("--select=") ||
         a === "--token-id" || String(a).startsWith("--token-id=")
     );
-    const noun = plan && plan.kind === "selector" ? "selector" : plan && plan.kind === "tokenId" ? "token" : "contract";
+    const noun =
+      plan && plan.kind === "selector"
+        ? "selector"
+        : plan && plan.kind === "tokenId"
+          ? "token"
+          : plan && plan.kind === "phase"
+            ? "phase"
+            : "contract";
     if (reported.length) {
       state.reported = {
         chain: state.values.chain || null,

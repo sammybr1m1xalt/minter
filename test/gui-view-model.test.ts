@@ -575,3 +575,63 @@ describe("the docket's arithmetic", () => {
     expect(open.firesInMs).toBeNull();
   });
 });
+
+// The phase menu: the report's blocks, read back as rows a person can tick.
+// Copied from a real `--scatter pilk` run — free mint is sold out, public can mint.
+const SCATTER_PHASES = [
+  "All phases for pilk (Scatter)",
+  "  Chain:      Ethereum",
+  "  Phase 1: free mint",
+  "  ──────────────────────────────────────────────────────────────",
+  "    Window:      01/01/2027, 11:00:00 AM UTC → open-ended",
+  "    Status:      SOLD OUT — window open, 500/500 claimed",
+  "    Price:       free × 5 per wallet",
+  "    Allocation:  500/500 used — 0 left",
+  "    You can mint: 0 — this phase's allocation is used up",
+  "  Phase 2: public",
+  "  ──────────────────────────────────────────────────────────────",
+  "    Window:      01/01/2027, 11:20:00 AM UTC → open-ended",
+  "    Status:      LIVE — 1424 of 1427 left, 15 for this wallet",
+  "    Price:       0.00306 ETH × 15 per wallet",
+  "    Allocation:  3/1427 used — 1424 left",
+  "    You can mint: 15",
+  "  1 of 2 phase(s) can mint right now.",
+];
+
+describe("the Scatter phase menu", () => {
+  it("reads every phase, with the status the run printed", () => {
+    const rows = VM.parsePhaseRows(SCATTER_PHASES);
+    expect(rows.map((r: any) => r.index)).toEqual([1, 2]);
+    expect(rows[0].name).toBe("free mint");
+    expect(rows[0].status).toBe("SOLD OUT — window open, 500/500 claimed");
+    expect(rows[1].status).toBe("LIVE — 1424 of 1427 left, 15 for this wallet");
+    expect(rows[1].price).toBe("0.00306 ETH × 15 per wallet");
+  });
+
+  it("decides can-mint from the run's own `You can mint`, never by re-deriving", () => {
+    const rows = VM.parsePhaseRows(SCATTER_PHASES);
+    expect(rows[0].usable).toBe(false);
+    expect(rows[1].usable).toBe(true);
+  });
+
+  it("keeps a phase that cannot mint on the menu, marked — it answers 'why not?'", () => {
+    const rows = VM.parsePhaseRows(SCATTER_PHASES);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveProperty("status");
+  });
+
+  it("is what the registry's Scatter action reports", () => {
+    const rows = VM.reportRows(actionById("scatter"), SCATTER_PHASES);
+    expect(rows.map((r: any) => r.name)).toEqual(["free mint", "public"]);
+  });
+
+  it("is the field --phase reads, so a tick becomes the command", () => {
+    const plan = actionById("scatter").pick!;
+    expect(plan.kind).toBe("phase");
+    expect(plan.writes).toBe("phase");
+    // A field that takes one value cannot hold two phases.
+    expect(plan.many).toBe(false);
+    expect(plan.primary).toBe("fill");
+  });
+});
+

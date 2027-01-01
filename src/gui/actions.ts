@@ -106,9 +106,9 @@ export function fieldApplies(field: ActionField, values: Record<string, unknown>
  */
 export interface PickPlan {
   /** What the rows are. Decides the parser the window uses. */
-  kind: "contract" | "selector" | "tokenId";
+  kind: "contract" | "selector" | "tokenId" | "phase";
   /** Field the ticks fill, when this action can act on its own report. */
-  writes?: "target" | "select" | "tokenId";
+  writes?: "target" | "select" | "tokenId" | "phase";
   /** True when the field takes several values (`1,3`, `0x…,0x…`). */
   many?: boolean;
   /** Action ids this report can be handed to, in the order the window offers them. */
@@ -668,6 +668,10 @@ export const ACTIONS: GuiAction[] = [
       f.yes(),
       f.debug(),
     ],
+    // After the report, the phases ARE the menu: tick one and the window writes its
+    // number into --phase and runs again. The tool never picks for you, so the window
+    // has to offer the pick the way a terminal does — by answering the question.
+    pick: { kind: "phase", writes: "phase", many: false, primary: "fill" },
   },
   {
     id: "eligibility",

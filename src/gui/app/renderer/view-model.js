@@ -1118,7 +1118,66 @@
     const kind = plan ? plan.kind : "contract";
     if (kind === "selector") return parseSelectorRows(lines);
     if (kind === "tokenId") return parseTokenRows(lines);
+    if (kind === "phase") return parsePhaseRows(lines);
     return parseReport(lines);
+  }
+
+  /**
+   * The phases of a Scatter collection, read back out of the report.
+   *
+   * A terminal answers "which phase?" on stdin; the window has no stdin, so the report
+   * has to become something to press. Each block the CLI printed is
+   *
+   *     Phase 2: public
+   *       Status:       LIVE — 1424 of 1427 left, 15 for this wallet
+   *       Price:        0.00306 ETH × 15 per wallet
+   *       You can mint: 15
+   *
+   * and `You can mint` is the number that decides whether a tick can mint, so it is
+   * parsed rather than re-derived: the window must not disagree with the run.
+   */
+  function parsePhaseRows(lines) {
+    const rows = [];
+    let cur = null;
+    const push = () => {
+      if (cur) rows.push(cur);
+      cur = null;
+    };
+    for (const raw of lines) {
+      const line = stripAnsi(String(raw === null || raw === undefined ? "" : raw));
+      const head = /^\s*Phase\s+(\d+):\s*(.+?)\s*$/.exec(line);
+      if (head) {
+        push();
+        cur = {
+          rank: Number(head[1]),
+          index: Number(head[1]),
+          name: head[2],
+          status: "",
+          price: "",
+          canMint: null,
+        };
+        continue;
+      }
+      if (!cur) continue;
+      const status = /^\s*Status:\s*(.+?)\s*$/.exec(line);
+      if (status) {
+        cur.status = status[1];
+        continue;
+      }
+      const price = /^\s*Price:\s*(.+?)\s*$/.exec(line);
+      if (price) {
+        cur.price = price[1];
+        continue;
+      }
+      const can = /^\s*You can mint:\s*(\d+)/.exec(line);
+      if (can) cur.canMint = Number(can[1]);
+    }
+    push();
+    // A phase that can mint is the only kind a tick can act on right now; a future one
+    // is schedulable, which the status line already says in words. Nothing is hidden:
+    // the sold-out phase stays on the menu, marked, because "why can't I mint that?"
+    // is a question the row answers.
+    return rows.map((r) => ({ ...r, usable: r.canMint === null ? false : r.canMint > 0 }));
   }
 
   /**
@@ -1162,6 +1221,7 @@
     pickPrimary,
     pickTarget,
     reportRows,
+    parsePhaseRows,
     parseReport,
     targetsByRank,
     ansi256To16,

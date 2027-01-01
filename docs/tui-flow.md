@@ -1270,3 +1270,28 @@ Two properties matter more than the countdown:
 Nothing here invents a deadline. `--at`, `--phase` and `--when-open` all name a real
 absolute time, and Ctrl-C ends the wait — the same rule the token sniper follows.
 
+## 24. The phase menu
+
+The report says what each phase is doing. The menu is how that becomes a choice — in all
+three surfaces, from the same rows:
+
+```
+  Choose a phase:
+    [1] free mint  SOLD OUT — window open, 500/500 claimed
+    [2] public     LIVE — 1424 of 1427 left, 15 for this wallet
+  ›   Phase number (1-2, default 2):
+```
+
+- **Terminal** (wizard and CLI): printed immediately before the question, so the numbers
+  being asked for are on screen rather than remembered. The prompt, its default and its
+  re-prompt on an unusable answer are unchanged.
+- **Window**: the report is parsed back into rows (`kind: "phase"` in the registry, which is
+  also what says a tick writes `--phase`) and offered as the same menu — "mint from which
+  phase?", one row per phase, status and price on the row. A phase that cannot mint stays on
+  the menu, dimmed: the row is the answer to "why not that one?". Ticking writes the number
+  into Phase and the press becomes `mint this phase ›`.
+- **Headless**: the same menu is printed, followed by the refusal that names what to pass.
+
+`You can mint` from the run is what marks a row usable — the window never re-derives supply
+from the status text, so it cannot disagree with the process that will send the mint.
+

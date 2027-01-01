@@ -704,6 +704,23 @@ export function printScatterPhases(
  * took the first usable phase silently, which is how a paid phase got minted
  * without anyone choosing it.
  */
+/**
+ * The phase menu: the report's rows, numbered, so the choice is a number rather than a
+ * memory test. Printed immediately before the question a terminal answers, and before
+ * the refusal a window gets — the same rows either way, so the two surfaces can never
+ * offer different choices.
+ */
+export function printPhaseMenu(reports: ScatterPhaseReport[]): void {
+  if (!reports.length) return;
+  const width = Math.max(...reports.map((r) => r.list.name.length));
+  console.log(chalk.gray("\n  Choose a phase:"));
+  for (const r of reports) {
+    const who = `[${r.index}] ${r.list.name.padEnd(width)}`;
+    const line = `    ${who}  ${r.statusLabel}`;
+    console.log(r.usable ? chalk.white(line) : chalk.gray(line));
+  }
+}
+
 export async function chooseScatterPhase(args: {
   reports: ScatterPhaseReport[];
   spec?: string | null;
@@ -727,6 +744,10 @@ export async function chooseScatterPhase(args: {
     const why = reports.map((r) => `"${r.list.name}": ${r.reason}`).join(" | ");
     return { error: `no phase can mint right now — ${why}` };
   }
+
+  // The menu comes AFTER the report and immediately BEFORE the question: the report
+  // explains, the menu chooses, and neither is a paragraph to re-read.
+  if (interactive && args.ask) printPhaseMenu(reports);
 
   if (!interactive || !args.ask) {
     // No one can be asked, so nothing is chosen. Not even when only one phase can
@@ -1354,6 +1375,7 @@ export async function runScatterBranchCli(
       });
       const need = await chooseScatterPhase({ reports: reports0, interactive: false });
       if ("error" in need) {
+        printPhaseMenu(reports0);
         console.log(chalk.yellow(`\n  ✗ ${need.error}`));
         log.warn(`phase not chosen: ${need.error}`);
         return;
