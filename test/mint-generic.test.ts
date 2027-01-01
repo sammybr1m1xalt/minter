@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AbiCoder, Interface, id as keccakId } from "ethers";
 import {
   MINT_SIGNATURES,
+  annotateSimulationError,
   buildArgs,
   decodeMintRevert,
   decodeRevertData,
@@ -229,5 +230,22 @@ describe("useful constants", () => {
     for (const s of MINT_SIGNATURES) {
       expect(keccakId(s.sig).slice(0, 10)).toBe(s.selector);
     }
+  });
+});
+
+describe("annotateSimulationError", () => {
+  it("names an unreadable price on a revert", () => {
+    const out = annotateSimulationError("execution reverted (custom error 0x788a686f)", true);
+    expect(out).toContain("0x788a686f");
+    expect(out).toContain("price unreadable");
+    expect(out).toContain("msg.value was planned as 0");
+  });
+
+  it("leaves a revert alone when the price was known", () => {
+    expect(annotateSimulationError("NotOpen()", false)).toBe("NotOpen()");
+  });
+
+  it("invents nothing when there was no error", () => {
+    expect(annotateSimulationError(undefined, true)).toBeUndefined();
   });
 });

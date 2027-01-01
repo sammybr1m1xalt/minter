@@ -41,6 +41,18 @@ import { withRpcTimeout, DEFAULT_READ_TIMEOUT_MS } from "./rpc-timeout";
 import type { GateSolution } from "./mint-gate";
 import { swallow } from "./swallow";
 
+/**
+ * What to print for a price we may not have.
+ *
+ * `priceInfo?.price ?? 0n` formatted as "0.0 ETH" claims a free mint whenever no
+ * price reader answered. The value sent is still 0 — the plan is honest about
+ * msg.value — but the label must not be, so an unread price reads as unknown.
+ */
+function priceLabel(priceInfo: { price: bigint } | null | undefined): string {
+  return priceInfo ? `${formatEther(priceInfo.price)} ETH` : "price unknown";
+}
+
+
 export type MintAdapter =
   | "seadrop-public"
   | "seadrop-allowlist"
@@ -356,7 +368,7 @@ export async function findUniversalMint(
               to: contract,
               data,
               value: priceInfo?.price ?? 0n,
-              description: `${candidate.signature} (${formatEther(priceInfo?.price ?? 0n)} ETH)`,
+              description: `${candidate.signature} (${priceLabel(priceInfo)})`,
               signature: candidate.signature,
               simulated: true,
             },
@@ -513,7 +525,7 @@ export async function findAllUniversalMints(
           to: contract,
           data: iface.encodeFunctionData(candidate.name, synth.args),
           value: priceInfo?.price ?? 0n,
-          description: `${candidate.signature} (${formatEther(priceInfo?.price ?? 0n)} ETH)`,
+          description: `${candidate.signature} (${priceLabel(priceInfo)})`,
           signature: candidate.signature,
           simulated: true,
         });

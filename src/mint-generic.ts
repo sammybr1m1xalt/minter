@@ -953,6 +953,12 @@ export interface GenericMintPlan {
    */
   screenRefused: boolean;
   screen: ContractScreen;
+  /**
+   * True when no price reader answered, so `value`/`price` are 0 because the
+   * price is UNKNOWN, not because the mint is free. Callers must report it as
+   * unknown rather than quoting a free mint.
+   */
+  priceUnknown?: boolean;
 }
 
 /**
@@ -1115,6 +1121,22 @@ export function decodeMintRevert(e: any): string {
   return e?.shortMessage ?? e?.reason ?? e?.info?.error?.message ?? e?.message ?? "unknown revert";
 }
 
+/**
+ * Name an unreadable price on a revert, when that is what happened.
+ *
+ * A wrong-payment revert is indistinguishable from any other revert in the raw
+ * data, and the plan reached it by sending msg.value = 0 it could not verify.
+ * Saying so is the difference between "this contract refused" and "we could not
+ * read the price, so the payment check failed".
+ */
+export function annotateSimulationError(
+  error: string | undefined,
+  priceUnknown: boolean
+): string | undefined {
+  if (!error || !priceUnknown) return error;
+  return `${error} — price unreadable, so msg.value was planned as 0; a wrong-payment revert looks like this`;
+}
+
 export async function buildGenericMintTx(
   contract: string,
   provider: JsonRpcProvider,
@@ -1156,6 +1178,11 @@ export async function buildGenericMintTx(
   if (!detected) return null;
 
   const priceInfo = await detectPrice(contract, provider, amount, { from });
+  // No reader answered. That is "unknown", not "free": planning msg.value = 0
+  // on a paid mint makes the simulation revert on the payment check, and the
+  // caller then reports a revert for a contract that would have minted. The
+  // plan says so instead of passing 0 off as a price.
+  const priceUnknown = priceInfo == null;
   const value = priceInfo?.price ?? 0n;
 
   const args = buildArgs(detected.selector, { to: from, amount, proof: opts.proof, signature: opts.signature });
@@ -1183,6 +1210,7 @@ export async function buildGenericMintTx(
       simulationError = decodeMintRevert(e);
     }
   }
+  simulationError = annotateSimulationError(simulationError, priceUnknown);
 
   // Bounded and parallel. The previous local autoGas copy ran estimateGas then
   // getFeeData sequentially with no timeout, so one stalled RPC hung the plan
@@ -1203,6 +1231,7 @@ export async function buildGenericMintTx(
     simulationError,
     screenRefused: false,
     screen,
+    priceUnknown,
   };
 }
 
