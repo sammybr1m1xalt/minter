@@ -633,6 +633,7 @@ export const ACTIONS: GuiAction[] = [
       { key: "target", label: "URL", flag: null, type: "text", required: true, placeholder: "https://…" },
       { key: "timeout", label: "Fetch timeout (ms)", flag: "--timeout", type: "number", placeholder: "15000" },
       { key: "noBundles", label: "Skip the bundle crawl", flag: "--no-bundles", type: "bool", help: "Look at the page only, not the scripts it loads." },
+      { key: "noChains", label: "Skip the on-chain chain check", flag: "--no-chains", type: "bool", help: "Do not probe the top three addresses for code on each chain. Faster, but the list no longer says where each one lives." },
       f.debug(),
     ],
   },

@@ -21,6 +21,7 @@ import { resolveChain } from "./chains";
 import { SEADROP_ADDRESS } from "./seadrop-public";
 import { swallow } from "./swallow";
 import { rpcProvider } from "./rpc-provider";
+import { DEFAULT_READ_CONCURRENCY, mapLimit } from "./concurrency";
 
 // ── ERC165 interface IDs ────────────────────────────────────────────────────
 // ERC165 works by asking a contract "do you support interface X?" — the answer
@@ -162,6 +163,53 @@ export async function isContract(
     swallow(e, "contract-verify.ts:isContract");
     return false;
   }
+}
+
+/**
+ * Which of these chains have code at this address?
+ *
+ * `isContract(address, chainId)` answers "is there a contract here *on this
+ * chain*", which is not the same question as "is this the drop's contract". A
+ * site that names 0x28a2… for a drop on Ink says nothing about Base, and the
+ * address space is independent per chain: a deterministic singleton (a registry,
+ * a create2 deploy) can sit at an unrelated address on every chain at once.
+ *
+ * So when the top-ranked address is not a contract on the chain we were asked
+ * about, this asks where it *is* — and the answer is usually "the site is on a
+ * chain you did not pick", which is actionable, where "no contract found" is not.
+ *
+ * Bounded: chains are probed in parallel up to the read concurrency, and a chain
+ * whose RPC fails is simply absent from the answer rather than failing the call.
+ */
+export async function chainsWithCode(
+  address: string,
+  chainIds: number[],
+  opts: { concurrency?: number; budgetMs?: number } = {}
+): Promise<number[]> {
+  if (!address || !/^0x[0-9a-fA-F]{40}$/.test(address) || chainIds.length === 0) return [];
+  // Bounded in time as well as in width. One dead RPC must not turn a scan into a
+  // fifteen-second wait per chain; a partial answer ("no code found") is reported
+  // as no code, which is why the caller says which chains it checked.
+  const budgetMs = opts.budgetMs ?? 8000;
+  const work = mapLimit<number, number | null>(chainIds, opts.concurrency ?? DEFAULT_READ_CONCURRENCY, async (chainId) => {
+    try {
+      const code = await getCode(address, chainId);
+      if (code === "0x" || code.length <= 2) return null;
+      // A delegated EOA has code but nothing to call — same rule as isContract().
+      if (isDelegatedEoaCode(code)) return null;
+      return chainId;
+    } catch (e) {
+      swallow(e, "contract-verify.ts:chainsWithCode");
+      return null;
+    }
+  });
+  const raced = await Promise.race<Array<number | null>>([
+    work,
+    new Promise<Array<number | null>>((resolve) =>
+      setTimeout(() => resolve(new Array<number | null>(chainIds.length).fill(null)), budgetMs)
+    ),
+  ]);
+  return raced.filter((id): id is number => id !== null);
 }
 
 // ── Step 2: ERC165 ──────────────────────────────────────────────────────────

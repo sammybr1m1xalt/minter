@@ -36,6 +36,20 @@ loaded only when the run needs it, and a locked file stops with `exit 3` and a n
 fix instead of asking a question nothing can answer. Unlock in the window's wallet
 readout, or set `WALLETS_PASSPHRASE`. See [wallets](wallets.md#the-wallet-is-reached-for-when-the-run-needs-it-not-before).
 
+**A custom site "found" the wrong contract, or found none at all**
+Addresses are independent per chain, and a deterministic deployment can sit at
+the same address on many chains — so "has code on this chain" is not "is this
+drop's contract". `https://mathglyphs.xyz/` ranks `0x28a2…` first (Mathglyphs, on
+**Ink**); `0x265bb2…` is a `ToolRegistry` that exists at that address on Base and
+Ethereum. Aimed at Base, the old resolver took the registry and called it a
+verified contract. `--scan` now prints `code on <chain>` next to the top three,
+and the resolver follows the top-ranked address to the one chain it lives on,
+says so, and asks before a run is aimed there. When the top address lives on
+several chains it refuses instead of choosing. If a lower-ranked candidate is
+used because a higher-ranked one is not a contract anywhere, the report names
+what was skipped — and a same-address stranger that is not an NFT is refused
+rather than trusted.
+
 **`minter: command not found` after a build**
 The shim is installed next to the `node` that ran the build, in npm's global bin,
 or in `~/.local/bin` (`%LOCALAPPDATA%\Programs\minter\bin` on Windows) — and in

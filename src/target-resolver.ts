@@ -22,7 +22,7 @@ import { resolveSlug, isSlug } from "./slug-resolver";
 import { getScatterCollection, ScatterCollection } from "./scatter";
 import { CHAINS, chainKeyFromId, resolveChain } from "./chains";
 import { scanWithBundles } from "./site-scanner";
-import { isContract } from "./contract-verify";
+import { chainsWithCode, isContract, verifyContract } from "./contract-verify";
 import { probeInjectedSite, findBrowserExecutable } from "./site-browser";
 import { fetchSiteManifest } from "./abi-source";
 import { Wallet } from "ethers";
@@ -140,6 +140,12 @@ export interface ResolvedTarget {
   resolvedViaFallback: boolean;
   /** True when the contract came from scanning a generic site. */
   viaSite?: boolean;
+  /**
+   * True when the chain was taken from where the site's contract actually lives
+   * rather than from the chain the caller asked for. Callers should say so before
+   * spending anything on a network nobody chose.
+   */
+  chainFromContract?: boolean;
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────────
@@ -376,6 +382,109 @@ export function scoreManifestKey(key: string, hints: string[]): number {
   return best;
 }
 
+/**
+ * What to do when the site's best-scored address is not a contract on the chain
+ * we were asked about.
+ *
+ * The failure this exists for: mathglyphs.xyz ranks 0x28a2… (Mathglyphs, Ink) at
+ * the top, and "first candidate with code on Base" is 0x265bb2… — a ToolRegistry
+ * deployed at the same address on several chains. The old code took that and
+ * called it a verified contract, so the run aimed at a stranger. A high score is
+ * evidence about the *site*; code on one chain is evidence about *one chain*;
+ * neither is evidence that they are the same contract.
+ *
+ * The rule, in order:
+ *   • the top address verified on the preferred chain      → use it
+ *   • it lives on exactly one other supported chain        → use it there, say so
+ *   • it lives on several                                 → refuse; only a human can pick
+ *   • it lives on none, but a lower-ranked candidate does and looks like an NFT
+ *                                                          → use that, name what was skipped
+ *   • otherwise                                            → refuse, naming both
+ *
+ * Pure so the reasoning is testable without a chain in the loop.
+ */
+export interface SiteCandidate {
+  address: string;
+  score: number;
+  source?: string;
+}
+
+export interface SiteChoice {
+  action: "use" | "refuse";
+  address?: string;
+  /** Chain to target on. Differs from preferredChain only when switched is true. */
+  chainKey?: string;
+  /** True when the chain came from where the contract lives, not from the user. */
+  switched?: boolean;
+  /** Higher-ranked candidates that could not be used on the preferred chain. */
+  skipped?: SiteCandidate[];
+  reason: string;
+}
+
+export function chooseSiteContract(input: {
+  /** Score-sorted, as the scanner ranked them. */
+  ranked: SiteCandidate[];
+  preferredChain: string;
+  /** First candidate with code on the preferred chain, if any. */
+  foundOnPreferred: SiteCandidate | null;
+  /** Supported chain keys where ranked[0] has code (preferred chain excluded). */
+  topCodeElsewhere: string[];
+  /** Is the preferred-chain candidate an ERC-721/1155 (or otherwise recognisable)? */
+  substituteLooksMintable: boolean;
+}): SiteChoice {
+  const { ranked, preferredChain, foundOnPreferred, topCodeElsewhere, substituteLooksMintable } = input;
+  const top = ranked[0];
+  if (!top) return { action: "refuse", reason: "the scan found no address-shaped strings on that page" };
+
+  const isTop = foundOnPreferred?.address.toLowerCase() === top.address.toLowerCase();
+  if (isTop) {
+    return { action: "use", address: top.address, chainKey: preferredChain, reason: `top-ranked address is a contract on ${preferredChain}` };
+  }
+  if (topCodeElsewhere.length === 1) {
+    return {
+      action: "use",
+      address: top.address,
+      chainKey: topCodeElsewhere[0],
+      switched: true,
+      reason: `the top-ranked address has no code on ${preferredChain}; it is a contract on ${topCodeElsewhere[0]}`,
+    };
+  }
+  if (topCodeElsewhere.length > 1) {
+    return {
+      action: "refuse",
+      reason:
+        `the top-ranked address ${top.address} has no code on ${preferredChain}, and exists on ` +
+        `${topCodeElsewhere.join(", ")} — the chain cannot be chosen from the site alone`,
+    };
+  }
+  if (foundOnPreferred && substituteLooksMintable) {
+    return {
+      action: "use",
+      address: foundOnPreferred.address,
+      chainKey: preferredChain,
+      skipped: [top],
+      reason:
+        `the top-ranked address ${top.address} is not a contract on any supported chain; using ` +
+        `${foundOnPreferred.address} (score ${foundOnPreferred.score}), which is`,
+    };
+  }
+  if (foundOnPreferred) {
+    return {
+      action: "refuse",
+      skipped: [top],
+      reason:
+        `the top-ranked address ${top.address} is not a contract on ${preferredChain}, and the only ` +
+        `candidate that is — ${foundOnPreferred.address} — does not look like an NFT or a mint contract`,
+    };
+  }
+  return {
+    action: "refuse",
+    reason:
+      `no candidate from that page is a contract on ${preferredChain} or any other supported chain ` +
+      `(top address ${top.address})`,
+  };
+}
+
 export async function resolveTarget(
   target: ParsedTarget,
   apiKey = "",
@@ -518,10 +627,15 @@ async function resolveTargetUnchecked(
       // The only branch that silently defaulted a custom site to Ethereum.
       // A site URL carries no chain; guessing one can aim the mint at the wrong
       // network. Require an explicit or preferred chain, as the other branches do.
-      const chainKey = target.chain || preferredChain;
+      let chainKey = target.chain || preferredChain;
       if (!chainKey) return null;
-      const chain = resolveChain(chainKey);
-      if (!chain) return null;
+      const startChain = resolveChain(chainKey);
+      if (!startChain) return null;
+      // Reassigned when the chain comes from where the contract lives instead.
+      let chain: NonNullable<ReturnType<typeof resolveChain>> = startChain;
+      // True when the chain was taken from where the contract lives instead of
+      // the chain the caller asked for — the wizard asks before spending on it.
+      let chainSwitched = false;
       console.log(chalk.gray(`  ↳ Custom site: scanning ${target.url} for a mint contract…`));
       const scan = await scanWithBundles(target.url, 12_000, 8, 20);
       const candidates = scan?.candidates ?? [];
@@ -598,19 +712,72 @@ async function resolveTargetUnchecked(
           );
         }
       }
+      // "Has code on this chain" is not "is this drop's contract". Before trusting
+      // the winner — or giving up because there is none — check whether it is the
+      // address the site ranked first, and if it is not, find out where that
+      // address actually lives. A page that names an Ink contract while we were
+      // asked about Base has an answer; "no contract found" was not it.
+      const top = candidates[0];
+      const winnerIsTop = !!winner && !!top && top.address.toLowerCase() === winner.address.toLowerCase();
+      if (top && !winnerIsTop) {
+        const elsewhere = await chainsWithCode(
+          top.address,
+          CHAINS.filter((c) => c.chainId !== chain.chainId).map((c) => c.chainId)
+        );
+        const topCodeElsewhere = elsewhere.map((id) => chainKeyFromId(id)).filter((k): k is string => !!k);
+        const sub = winner
+          ? await verifyContract(winner.address, chain.chainId).catch(() => null)
+          : null;
+        const decision = chooseSiteContract({
+          ranked: candidates,
+          preferredChain: chainKey,
+          foundOnPreferred: winner,
+          topCodeElsewhere,
+          substituteLooksMintable: !!sub?.isContract && sub.standard !== "unknown",
+        });
+        console.log(
+          decision.action === "use"
+            ? chalk.yellow(`  ⚠ ${decision.reason}`)
+            : chalk.red(`  ✗ ${decision.reason}`)
+        );
+        if (decision.action === "refuse" || !decision.address || !decision.chainKey) return null;
+        if (decision.switched) {
+          // The chain is a property of the contract, not a preference: the site
+          // named this address and it only has code on one chain, so use that one
+          // and say so out loud rather than aiming the run somewhere else.
+          console.log(
+            chalk.gray(
+              `  ↳ Using ${decision.address} (score ${top.score}) on ${resolveChain(decision.chainKey)?.name ?? decision.chainKey}`
+            )
+          );
+        }
+        const sameTop = top.address.toLowerCase() === decision.address.toLowerCase();
+        winner = {
+          address: decision.address,
+          score: sameTop ? top.score : winner?.score ?? 0,
+          source: winner?.source ?? "site-top",
+        };
+        chainKey = decision.chainKey;
+        chainSwitched = decision.switched === true;
+        // Later layers (the browser fallback) read the chain too.
+        chain = resolveChain(chainKey) ?? chain;
+      }
       if (!winner) return null;
+      const found = winner;
+
       console.log(
         chalk.gray(
-          `  ✓ Site scan found verified contract ${winner.address} (score ${winner.score}, ${winner.source}).`
+          `  ✓ Site scan found verified contract ${found.address} (score ${found.score}, ${found.source}).`
         )
       );
       return {
         platform: "direct",
-        contract: winner.address,
+        contract: found.address,
         chainKey,
         amount: target.amount,
         resolvedViaFallback: true,
         viaSite: true,
+        ...(chainSwitched ? { chainFromContract: true } : {}),
       };
     }
 

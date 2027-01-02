@@ -313,7 +313,7 @@ command with the same arguments ([running it from anywhere](#running-it-from-any
 | `npm start -- --lp-supply <erc20> --chain <key>` | Supply liquidity to an existing verified v2/v3/v4 pool — live ratio/PoolKey checks, dry-run then receipt-gated steps |
 | `npm start -- --volume-sweep` | Read-only screen for high `5m`/`1h`/`4h`/`24h` volume ERC-20s with liquidity ≤ 10–20% of market cap, OpenSea + bounded on-chain fallback (see [Thin-liquidity sweep](docs/tokens.md#thin-liquidity--high-volume-sweep---volume-sweep)) |
 | `npm start -- --classify <ca> --chain <key>` | Read-only contract standard tags and routing: ERC-20 / Base's native B20 precompile / BEP-20 (informal B20, BNB20, BSC20 on BNB) vs ERC-721 / ERC-1155 / ERC-5679, EOA, proxy, callable scripts (see [Contract classification](docs/selectors.md#contract-classification---classify)) |
-| `npm start -- --scan <url>` | Exploratory any-site scan — list candidate contract addresses and their evidence |
+| `npm start -- --scan <url>` | Exploratory any-site scan — list candidate contract addresses with their evidence, and for the top three, **which chain they are a contract on** (`code on ink`). A page whose drop lives on Ink says so rather than leaving you to guess; `--no-chains` skips the on-chain check |
 | `npm start -- --reveal-scan <contract>` | Check whether a drop's token-id → artwork mapping is public; `--rarity` scores the metadata (see [Reveal scan](docs/marketplace.md#reveal-scan---reveal-scan)) |
 | `npm start -- --snipe [target]` / `--buy <id>` | Rarity + listing prices, then buy one or several listed tokens in one transaction (see [Listings](docs/marketplace.md#listings---listings---snipe---buy)) |
 | `npm start -- --drop-uri` | Read SeaDrop's `DropURIUpdated` event history |

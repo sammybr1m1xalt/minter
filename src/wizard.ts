@@ -2966,6 +2966,34 @@ async function promptTarget(
       console.log(chalk.yellow(`  ⚠ Resolution issue: ${err.message}`));
     }
 
+    // A site whose top-ranked contract has no code on the chain the user picked
+    // resolves to the chain that contract actually lives on. That is a fact about
+    // the contract, not a preference, so say it and let the user confirm before a
+    // whole run is aimed at a network nobody chose.
+    if (resolved?.chainFromContract) {
+      const landed = resolveChain(resolved.chainKey);
+      const asked = resolveChain(activeChain);
+      console.log(
+        chalk.yellow(
+          `  ⚠ ${resolved.contract} is not a contract on ${asked?.name ?? activeChain} — it is on ${landed?.name ?? resolved.chainKey}.`
+        )
+      );
+      if (process.stdin.isTTY) {
+        const ok = await askChoice<string>(
+          `Use ${landed?.name ?? resolved.chainKey} for this run?`,
+          [
+            { label: `Yes — switch this run to ${landed?.name ?? resolved.chainKey}`, value: "yes" },
+            { label: "No — I will pick a different target or chain", value: "no" },
+          ],
+          0
+        );
+        if (ok === "no") continue;
+      } else {
+        console.log(chalk.gray(`    (no terminal to ask — using ${landed?.name ?? resolved.chainKey})`));
+      }
+      activeChain = resolved.chainKey;
+    }
+
     // A bare address resolves trivially — resolveTarget returns it unchanged
     // without any lookup. Confirm it is a contract on the selected chain before
     // accepting it, so a wallet address or a dead link is caught here rather
