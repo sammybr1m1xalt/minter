@@ -611,7 +611,9 @@ export const ACTIONS: GuiAction[] = [
     needsWalletPass: true,
     fields: [
       { key: "url", label: "Site or API URL", flag: null, type: "text", required: true, placeholder: "https://…" },
-      { key: "count", label: "How many mints", flag: "--count", type: "number", placeholder: "1" },
+      { key: "count", label: "Mints per wallet", flag: "--count", type: "number", placeholder: "1" },
+      { key: "parallel", label: "Wallets at once", flag: "--parallel", type: "number", placeholder: "3", help: "How many wallets solve and fire concurrently. Solving is an off-chain round trip, so serialising it makes the fleet as slow as its slowest wallet." },
+      { key: "for", label: "Keep firing for", flag: "--for", type: "text", placeholder: "5m | 30s | 900", help: "Time budget. Default: keep going until every selected wallet has minted or the contract reports no supply left." },
       chain(false),
       { key: "mints", label: "Contract (if the site does not name one)", flag: "--mints", type: "text", placeholder: "0x…" },
       f.wallets(),

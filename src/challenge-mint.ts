@@ -29,6 +29,15 @@ import { CHAINS, chainKeyFromId, resolveChain } from "./chains";
 import { chainsWithCode, isContract } from "./contract-verify";
 import { scanWithBundles } from "./site-scanner";
 import { swallow } from "./swallow";
+import { simulateTx } from "./simulate";
+import {
+  fleetSummaryLines,
+  newLedger,
+  runFleet,
+  walletTag,
+  type FleetDeps,
+  type FleetVoucher,
+} from "./challenge-fleet";
 
 // ── The puzzle ──────────────────────────────────────────────────────────────
 
@@ -447,16 +456,41 @@ interface ChallengeCliArgs {
   dryRun: boolean;
   force: boolean;
   timeoutMs: number;
+  /** Wallets solved and fired at once. 1 = the old serial behaviour. */
+  parallel: number;
+  /** Time budget in ms; undefined = keep firing until the set is spent. */
+  forMs?: number;
+}
+
+/** "30s" | "5m" | "900" | "1h" → milliseconds. Throws on anything else. */
+export function parseDuration(raw: string): number {
+  const m = String(raw).trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*(ms|s|m|h)?$/);
+  if (!m) throw new Error(`--for takes a duration like 30s, 5m, 900 or 1h — not "${raw}".`);
+  const n = Number(m[1]);
+  const unit = m[2] ?? "s";
+  const ms = unit === "ms" ? n : unit === "s" ? n * 1000 : unit === "m" ? n * 60_000 : n * 3_600_000;
+  if (!Number.isFinite(ms) || ms <= 0) throw new Error(`--for must be a positive duration, not "${raw}".`);
+  return Math.floor(ms);
 }
 
 function parseChallengeArgs(args: string[]): ChallengeCliArgs {
-  const out: ChallengeCliArgs = { url: null, chain: null, mints: null, count: 1, wallets: null, dryRun: false, force: false, timeoutMs: 15_000 };
+  const out: ChallengeCliArgs = {
+    url: null, chain: null, mints: null, count: 1, wallets: null,
+    dryRun: false, force: false, timeoutMs: 15_000, parallel: 3,
+  };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--challenge") out.url = args[++i] ?? null;
     else if (a === "--chain") out.chain = args[++i] ?? null;
     else if (a === "--mints") out.mints = args[++i] ?? null;
     else if (a === "--count") out.count = Math.max(1, Number(args[++i] ?? 1) || 1);
+    else if (a === "--parallel") {
+      const raw = args[++i];
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1) throw new Error(`--parallel takes a whole number of wallets ≥ 1, not "${raw}".`);
+      out.parallel = Math.min(16, n);
+    }
+    else if (a === "--for") out.forMs = parseDuration(args[++i] ?? "");
     else if (a === "--wallets") out.wallets = args[++i] ?? null;
     else if (a === "--timeout") out.timeoutMs = Number(args[++i] ?? 15000) || 15000;
     else if (a === "--dry-run") out.dryRun = true;
@@ -478,15 +512,25 @@ submits the signed voucher the site hands back with
 mint(price, expiry, signature).
 
   --challenge <url>   the drop's site or API origin (e.g. https://drop.xyz)
-  --count N           mint N times, one fresh challenge each (default 1)
+  --count N           mint N times per wallet, one fresh challenge each (default 1)
+  --wallets <spec>    which loaded wallets sign (all | N | 1,3) — EVERY selected
+                      wallet is used, not just the first
+  --parallel N        wallets solved and fired at once (default 3, max 16)
+  --for <duration>    keep firing for this long (30s, 5m, 900, 1h). Default: until
+                      the set is spent or the contract reports no supply left
   --chain <key>       chain to mint on; default is where the contract lives
   --mints <addr>      the contract, if the site does not name one
   --dry-run           solve a challenge and print the voucher without sending
   --force             mint even when the supply counters say the drop is closed
-  --wallets <spec>    which loaded wallet signs (all | N | 1,3)
 
 The voucher is wallet-bound, one-time and short-lived, so the mint happens in the
-same run as the answer — there is no way to solve now and mint later.`);
+same run as the answer — there is no way to solve now and mint later.
+
+Each wallet runs as its own pipeline: solve → simulate THAT wallet's voucher →
+send → confirm. A voucher that would revert is thrown away and a fresh challenge
+is requested, because a per-wallet mint can only be spent once. On a measured
+drop (NULL on Ink), 5,068 mints came from 5,064 wallets at a median tip of
+0.000 gwei: the score is wallets equipped with valid vouchers, not gas or speed.`);
     return opts.url ? 0 : 2;
   }
 
@@ -535,87 +579,130 @@ same run as the answer — there is no way to solve now and mint later.`);
   if (verdict.exhausted) console.log(chalk.yellow("  ⚠ counters say closed, but --force was given: asking anyway"));
 
   const provider = rpcProvider(chain.rpc.public[0], chain.chainId, { staticNetwork: true });
-  const wallet = new Wallet(signer.privateKey, provider);
 
-  let minted = 0;
-  for (let attempt = 1; attempt <= opts.count; attempt++) {
-    let solved: SolvedChallenge;
-    try {
-      solved = await solveChallenge({
-        baseUrl: base,
-        wallet: walletAddress,
-        timeoutMs: opts.timeoutMs,
-        log: (line) => console.log(chalk.gray(line)),
+  // One ledger per selected wallet. Every selected wallet is used now: the old
+  // path fired only wallets[0] and silently ignored the rest of the selection.
+  const signers = opts.wallets ? choice.wallets : choice.wallets;
+  const ledgers = signers.map((w) => newLedger(getAddress(w.address), opts.count));
+
+  // Gas is estimated per wallet, once, and reused: an estimate inside the fire
+  // loop is a round trip on the critical path, and a failed estimate must not
+  // stop a voucher from being spent while it is still valid.
+  const gasCache = new Map<string, bigint | null>();
+  const gasLimitFor = async (address: string, data: string, value: bigint): Promise<bigint | null> => {
+    const key = address.toLowerCase();
+    if (gasCache.has(key)) return gasCache.get(key) ?? null;
+    const gas = await provider
+      .estimateGas({ to: target.contract, data, value, from: address })
+      .then((g) => (g * 12n) / 10n)
+      .catch((e) => {
+        swallow(e, "challenge-mint.ts:estimateGas");
+        return null;
       });
-    } catch (e: any) {
-      const err = e instanceof ChallengeError ? e : new ChallengeError("network", String(e?.message ?? e));
-      if (err.kind === "sold-out" || err.kind === "capped") {
-        console.log(chalk.red(`\n  ✗ ${err.message} — stopping. Nothing was sent.\n`));
-        return minted > 0 ? 0 : 1;
+    gasCache.set(key, gas);
+    return gas;
+  };
+
+  const walletOf = new Map(signers.map((w) => [getAddress(w.address).toLowerCase(), w]));
+  const deps: FleetDeps = {
+    async solve(address: string): Promise<FleetVoucher> {
+      const solved = await solveChallenge({
+        baseUrl: base,
+        wallet: getAddress(address),
+        timeoutMs: opts.timeoutMs,
+      });
+      if (solved.contract) {
+        const said = getAddress(solved.contract);
+        if (said.toLowerCase() !== target.contract.toLowerCase()) {
+          // Two sources, two answers: minting against the voucher's contract
+          // while aiming at another is a signed transaction to the wrong place.
+          const err: any = new Error(
+            `the voucher is signed for ${said}, but the target is ${target.contract} — nothing was sent`
+          );
+          err.kind = "wrong-contract";
+          throw err;
+        }
       }
-      console.log(chalk.yellow(`  ⚠ ${err.message}${err.retryable ? " — requesting a fresh challenge" : ""}`));
-      if (!err.retryable) return 1;
-      attempt--;
-      continue;
-    }
+      return {
+        value: BigInt(solved.voucher.price),
+        data: encodeMintCalldata(solved.voucher),
+        note: `value ${formatEther(BigInt(solved.voucher.price))} ${chain.nativeSymbol} · expiry ${solved.voucher.expiry}`,
+      };
+    },
 
-    if (solved.contract) {
-      const said = getAddress(solved.contract);
-      if (said.toLowerCase() !== target.contract.toLowerCase()) {
-        // Two sources, two answers. The voucher is only valid on one contract, and
-        // minting against the other would be a signed transaction to the wrong place.
-        console.log(
-          chalk.red(
-            `  ✗ The voucher is signed for ${said}, but the target is ${target.contract}. Nothing was sent.`
-          )
-        );
-        return 2;
-      }
-    }
+    async simulate(address: string, v: FleetVoucher) {
+      // Simulated with THIS wallet's address, because the voucher is bound to it.
+      const sim = await simulateTx(provider, {
+        to: target.contract,
+        from: getAddress(address),
+        data: v.data,
+        value: v.value,
+      });
+      return {
+        ok: sim.ok,
+        reverted: sim.reverted === true,
+        indeterminate: sim.indeterminate === true,
+        reason: sim.reason,
+      };
+    },
 
-    const value = BigInt(solved.voucher.price);
-    const data = encodeMintCalldata(solved.voucher);
-    console.log(
-      chalk.gray(
-        `  ↳ voucher: value ${formatEther(value)} ${chain.nativeSymbol} · expiry ${solved.voucher.expiry} · calldata ${(data.length - 2) / 2} bytes`
-      )
-    );
-
-    if (opts.dryRun) {
-      console.log(chalk.yellow("  ◆ dry run — the voucher is real, this run does not send it."));
-      console.log(chalk.gray(`    minter would call ${target.contract}.mint(${solved.voucher.price}, ${solved.voucher.expiry}, ${solved.voucher.signature.slice(0, 18)}…)`));
-      console.log(chalk.gray(`    vouchers expire in minutes: mint in the same run as the answer.\n`));
-      return 0;
-    }
-
-    try {
-      const gas = await provider.estimateGas({ to: target.contract, data, value, from: wallet.address }).catch(() => null);
+    async send(address: string, v: FleetVoucher) {
+      const signer = walletOf.get(getAddress(address).toLowerCase());
+      if (!signer) throw new Error(`wallet ${address} is no longer loaded`);
+      const wallet = new Wallet(signer.privateKey, provider);
+      const gasLimit = await gasLimitFor(getAddress(address), v.data, v.value);
       const tx = await wallet.sendTransaction({
         to: target.contract,
-        data,
-        value,
-        ...(gas ? { gasLimit: (gas * 12n) / 10n } : {}),
+        data: v.data,
+        value: v.value,
+        ...(gasLimit ? { gasLimit } : {}),
       });
-      console.log(chalk.gray(`  ↳ sent ${tx.hash}`));
       const receipt = await tx.wait();
-      if (!receipt || receipt.status !== 1) {
-        console.log(chalk.red(`  ✗ reverted in block ${receipt?.blockNumber ?? "?"} — the voucher was rejected on-chain.`));
-        return 1;
-      }
-      minted++;
-      const tokenId = tokenIdFromReceipt(receipt);
-      console.log(
-        chalk.green(
-          `  ✓ minted${tokenId ? ` token ${tokenId}` : ""} in block ${receipt.blockNumber} · ${chain.explorer}/tx/${tx.hash}`
-        )
-      );
-    } catch (e: any) {
-      console.log(chalk.red(`  ✗ send failed: ${e?.shortMessage ?? e?.message ?? e}`));
-      console.log(chalk.gray("    The voucher may already be spent. Check the drop's status before retrying."));
-      return minted > 0 ? 0 : 1;
-    }
-  }
+      return {
+        hash: tx.hash,
+        status: receipt?.status ?? 0,
+        blockNumber: receipt?.blockNumber,
+        tokenId: tokenIdFromReceipt(receipt),
+      };
+    },
 
-  console.log(chalk.green(`\n  ✓ ${minted} mint(s) complete.\n`));
-  return 0;
+    async supplyLeft() {
+      // Only the chain gets a vote, and only when it names a cap. A site flag
+      // that has gone stale must not end a run (or keep one alive).
+      const now = await readOnchainSupply(target.contract, chain.chainId).catch(() => ({ onchainTotal: null, onchainMax: null }));
+      if (now.onchainTotal == null || now.onchainMax == null) return null;
+      // Both are decimal strings: subtracting them as numbers silently produced
+      // NaN on a supply above 2^53, which read as "unknown supply" forever.
+      const left = BigInt(now.onchainMax) - BigInt(now.onchainTotal);
+      if (left <= 0n) return 0;
+      return left > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(left);
+    },
+
+    log(tag: string, line: string) {
+      console.log(chalk.gray(`  [${tag}] ${line}`));
+    },
+  };
+
+  console.log(
+    chalk.gray(
+      `  Fleet:  ${ledgers.length} wallet(s) · ${opts.parallel} at a time · ${opts.count} mint(s) each` +
+        (opts.forMs ? ` · budget ${(opts.forMs / 1000).toFixed(0)}s` : " · until the set is spent")
+    )
+  );
+  if (opts.dryRun) console.log(chalk.yellow("  ◆ dry run — every voucher is solved and printed, nothing is signed."));
+
+  const summary = await runFleet(ledgers, deps, {
+    concurrency: opts.parallel,
+    deadline: opts.forMs ? Date.now() + opts.forMs : undefined,
+    dryRun: opts.dryRun,
+  });
+
+  console.log("");
+  for (const line of fleetSummaryLines(summary)) {
+    const failed = /given-up|failed/.test(line);
+    console.log(failed ? chalk.yellow(`  ${line.trim()}`) : chalk.gray(`  ${line.trim()}`));
+  }
+  console.log("");
+  if (opts.dryRun) return 0;
+  return summary.minted > 0 ? 0 : 1;
 }

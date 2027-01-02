@@ -75,6 +75,27 @@ means the answer missed the window — request a fresh challenge by re-running.
 A voucher is wallet-bound, one-time and expires in minutes: solving now and
 minting later is not a thing, so the tool does both in one run.
 
+**A challenge run used one wallet when I selected ten**
+Fixed — but worth knowing why it mattered. Every selected wallet now runs as its
+own pipeline: `solve → simulate that wallet's voucher → send → confirm`, with
+`--parallel N` wallets in flight and `--for <duration>` as a budget. The measured
+reason: on NULL (Ink) **5,068 mints came from 5,064 wallets** — one mint per
+wallet, enforced on-chain — while winners paid a median tip of **0.000 gwei**. So
+a challenge drop is scored in wallets equipped with valid vouchers, not in gas or
+latency. The old path solved one voucher at a time for `wallets[0]` and ignored
+the rest of the selection entirely.
+
+Two consequences that cost tokens when they are wrong:
+
+- **A voucher that would revert is thrown away, not sent.** It is simulated with
+  the address that requested it (vouchers are wallet-bound, so simulating with
+  another `from` proves nothing), and a definitive revert means a fresh challenge
+  instead of a burned mint. The five wallets that lost on NULL all sent a real
+  voucher that reverted in the closing block.
+- **A simulation that cannot answer is not a revert.** A dead endpoint is "we
+  could not tell"; the run says so and sends anyway, because the voucher expires
+  in minutes and the window is worth more than the gas.
+
 **A custom site "found" the wrong contract, or found none at all**
 Addresses are independent per chain, and a deterministic deployment can sit at
 the same address on many chains — so "has code on this chain" is not "is this

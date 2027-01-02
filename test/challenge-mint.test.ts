@@ -18,6 +18,7 @@ import {
   mintSelector,
   solveChallenge,
   supplyVerdict,
+  parseDuration,
   tokenIdFromReceipt,
   type ChallengeSpec,
 } from "../src/challenge-mint";
@@ -278,5 +279,23 @@ describe("supplyVerdict", () => {
     const v = supplyVerdict(null, { onchainTotal: null, onchainMax: null });
     expect(v.exhausted).toBe(false);
     expect(v.line).toBe("supply unknown");
+  });
+});
+
+describe("--for budgets", () => {
+  it("reads the units a user would actually type", () => {
+    expect(parseDuration("30s")).toBe(30_000);
+    expect(parseDuration("5m")).toBe(300_000);
+    expect(parseDuration("1h")).toBe(3_600_000);
+    expect(parseDuration("900")).toBe(900_000); // bare number = seconds
+    expect(parseDuration("1500ms")).toBe(1_500);
+    expect(parseDuration(" 2 m ")).toBe(120_000);
+  });
+
+  it("refuses a duration it cannot read instead of guessing one", () => {
+    expect(() => parseDuration("soon")).toThrow(/duration/);
+    expect(() => parseDuration("")).toThrow(/duration/);
+    expect(() => parseDuration("0")).toThrow(/positive/);
+    expect(() => parseDuration("-5m")).toThrow(/duration/);
   });
 });

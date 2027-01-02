@@ -159,7 +159,9 @@ describe("the menu asks the new fields, and builds the same argv", () => {
   // wrong field while the test still passed.
   it("challenge: URL, count and chain reach argv exactly as typed", async () => {
     const h = harness(
-      [[/Site or API URL/, "https://nullsector.online"], [/How many mints/, "2"]],
+      // The count field is per-wallet now (a fleet run gives each wallet its own
+      // goal), so the label the menu prints changed with the behaviour.
+      [[/Site or API URL/, "https://nullsector.online"], [/Mints per wallet/, "2"]],
       { "Chain": "ink" }
     );
     const values = await collectValues(action("challenge"), h.io as TuiIo);
@@ -167,6 +169,10 @@ describe("the menu asks the new fields, and builds the same argv", () => {
     expect(buildArgv(action("challenge"), values).argv).toEqual([
       "--challenge", "https://nullsector.online", "--count", "2", "--chain", "ink",
     ]);
+    // The fleet fields exist and stay out of argv when untouched: an empty form
+    // must not invent --parallel or --for.
+    expect(h.asked.some((q) => /wallets at once/i.test(q))).toBe(true);
+    expect(h.asked.some((q) => /keep firing/i.test(q))).toBe(true);
   });
 
   it("selectors: probe rows and the implementation as call target", async () => {
