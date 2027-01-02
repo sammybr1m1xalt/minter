@@ -588,8 +588,10 @@ export const ACTIONS: GuiAction[] = [
       { key: "fromSite", label: "Discover ABI from site", flag: "--abi-from-site", type: "text", placeholder: "https://…" },
       { key: "probe", label: "Probe (call) these rows", flag: "--probe", type: "text", placeholder: "all | run | 2,5,9 | 0x…", help: "Discovery calls nothing. Naming rows here is the only thing that makes the run call the contract, and only those rows — one zero-argument eth_call each, nothing signed." },
       { key: "probeVia", label: "Send the probes to", flag: "--probe-via", type: "select", options: [
-        { value: "address", label: "The contract (what a mint does)" },
-        { value: "implementation", label: "Its implementation (behind a clone/proxy)" },
+        // Empty first so an untouched form emits nothing: the CLI's default is
+        // already "the address you named", and a form should not spell it out.
+        { value: "", label: "The contract (default — what a mint actually calls)" },
+        { value: "implementation", label: "Its implementation (behind a clone or proxy)" },
       ], help: "Discovery reads both blobs either way; this decides which address the calls are sent to." },
       f.abiContract(),
       f.rpc(),
