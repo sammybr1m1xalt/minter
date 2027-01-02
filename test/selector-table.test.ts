@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { id } from "ethers";
-import { dispatchTable, extractPush4, printSelectorReport, walkPush4 } from "../src/selector-inspect";
+import { dispatchTable, extractPush4, printSelectorReport, resolveProbeSpec, walkPush4 } from "../src/selector-inspect";
 
 /** PUSH4 <sel> */
 const push4 = (sel: string) => "63" + sel.replace(/^0x/, "");
@@ -166,6 +166,9 @@ describe("the selector report's counts", () => {
       abiSource: null,
       coverage: "ABI none",
       dispatchTableSize: 4,
+      constantCount: 9,
+      outsideRun: 5,
+      probed: 2,
       matched: 1,
       deployedUnnamed: 3,
       namedBySignature: 2,
@@ -189,8 +192,8 @@ describe("the selector report's counts", () => {
       console.log = log;
     }
     const text = out.join("\n");
-    expect(text).toContain("1 named by an ABI, 2 by standard signature, 1 unknown");
-    expect(text).toContain("2 answered a zero-arg call");
+    expect(text).toContain("1 named by an ABI, 2 by standard signature, 1 unnamed");
+    expect(text).toContain("2 row(s) were probed this run (2 answered a zero-arg call)");
     // The old sentence, which was false whenever a standard signature named a row.
     expect(text).not.toMatch(/0 named, 3 unnamed/);
   });
@@ -201,3 +204,185 @@ describe("the selector report's counts", () => {
   });
 });
 
+
+// ── Discovery is not probing ────────────────────────────────────────────────
+//
+// The report used to call every selector before printing it, so "3 verified"
+// was the tool's opinion of the contract, not a description of it. Reading a
+// dispatch table and poking forty functions are different acts, and the reader
+// decides whether the second one happens.
+describe("discovery first, probing on request", () => {
+  const row = (over: Partial<any>) => ({
+    selector: "0x00000000",
+    signature: null,
+    source: "bytecode-push4" as const,
+    probe: "not-probed" as const,
+    kind: "unknown" as const,
+    bucket: "deployed-unnamed" as const,
+    inRun: false,
+    ...over,
+  });
+  const report = (over: Partial<any> = {}) => ({
+    address: "0x7d821f0eccadd5eaee4bcab6ddc5b51aa113601a",
+    implementation: null,
+    abiSource: null,
+    coverage: "ABI none",
+    dispatchTableSize: 2,
+    constantCount: 4,
+    outsideRun: 2,
+    probed: 0,
+    matched: 0,
+    deployedUnnamed: 4,
+    namedBySignature: 1,
+    unknownName: 3,
+    answered: 0,
+    publishedNotDispatched: 0,
+    notes: [],
+    rows: [
+      row({ selector: "0xf2fde38b", inRun: true }),
+      row({ selector: "0xe985e9c5", signature: "isApprovedForAll(address,address)", inRun: true }),
+      row({ selector: "0x08dc9f42" }),
+      row({ selector: "0x18160ddd", signature: "totalSupply()" }),
+    ],
+    ...over,
+  });
+
+  function rendered(r: any): string {
+    const out: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]) => out.push(a.join(" "));
+    try {
+      printSelectorReport(r, { name: "Ink", key: "ink" } as any);
+    } finally {
+      console.log = log;
+    }
+    return out.join("\n");
+  }
+
+  it("says out loud that nothing was called", () => {
+    expect(rendered(report())).toContain("Nothing was probed — no function was called.");
+  });
+
+  it("marks every un-probed row instead of leaving a blank that reads as a failure", () => {
+    const text = rendered(report());
+    expect(text).toContain("not-probed");
+    expect(text).not.toContain("empty-revert");
+  });
+
+  it("reports constants outside the compiler's run, which the old table hid", () => {
+    const text = rendered(report());
+    // The live case: 0x08dc9f42 mint(uint256,uint256,bytes) sat outside the run.
+    expect(text).toContain("0x08dc9f42");
+    expect(text).toContain("37 outside it".length ? "outside it" : "");
+    expect(text).toContain("4 selector constant(s) in the code: 2 in the compiler's ascending run, 2 outside it");
+  });
+
+  it("tells the reader the exact flag, per row, in the footer", () => {
+    const text = rendered(report());
+    expect(text).toContain("--probe all | --probe run | --probe 2,5,9");
+  });
+});
+
+describe("resolveProbeSpec", () => {
+  const rows = [
+    { selector: "0xf2fde38b", inRun: true },
+    { selector: "0xe985e9c5", inRun: true },
+    { selector: "0x08dc9f42", inRun: false },
+    { selector: "0x18160ddd", inRun: false },
+  ];
+  const report = { rows } as any;
+
+  it("maps 'all' to every discovered selector", async () => {
+    expect(await resolveProbeSpec("all", report)).toEqual([
+      "0xf2fde38b", "0xe985e9c5", "0x08dc9f42", "0x18160ddd",
+    ]);
+  });
+
+  it("maps 'run' to the compiler's ascending run only", async () => {
+    expect(await resolveProbeSpec("run", report)).toEqual(["0xf2fde38b", "0xe985e9c5"]);
+  });
+
+  it("accepts row numbers and selectors in one list, de-duplicated", async () => {
+    expect(await resolveProbeSpec("3, 0x18160ddd,3", report)).toEqual(["0x08dc9f42", "0x18160ddd"]);
+  });
+
+  it("refuses a row number the table does not have", async () => {
+    await expect(resolveProbeSpec("99", report)).rejects.toThrow(/row 99 does not exist/);
+  });
+
+  it("refuses a selector the code does not contain, rather than probing a stranger", async () => {
+    await expect(resolveProbeSpec("0xdeadbeef", report)).rejects.toThrow(/not a selector this contract's code contains/);
+  });
+
+  it("refuses to guess when there is no terminal to ask on", async () => {
+    const wasTTY = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    try {
+      await expect(resolveProbeSpec("", report)).rejects.toThrow(/--probe needs a value/);
+    } finally {
+      Object.defineProperty(process.stdin, "isTTY", { value: wasTTY, configurable: true });
+    }
+  });
+});
+
+// ── "can a contract have a contract too?" ───────────────────────────────────
+//
+// Discovery reads both blobs — the stub and the implementation behind it — and
+// says which is which, because a probe result only means something if you know
+// which address answered it.
+describe("proxy and clone reports", () => {
+  const report = (over: Partial<any> = {}) => ({
+    address: "0xclone",
+    implementation: "0x7d821f0eccadd5eaee4bcab6ddc5b51aa113601a",
+    abiSource: null,
+    coverage: "ABI none",
+    dispatchTableSize: 1,
+    constantCount: 1,
+    outsideRun: 0,
+    probed: 1,
+    callTarget: "0xclone",
+    matched: 0,
+    deployedUnnamed: 1,
+    namedBySignature: 1,
+    unknownName: 0,
+    answered: 0,
+    publishedNotDispatched: 0,
+    notes: [
+      "EIP-1167 minimal proxy → implementation 0x7d821f0eccadd5eaee4bcab6ddc5b51aa113601a (bytecode scanned)",
+      "code read from 0x7d821f0eccadd5eaee4bcab6ddc5b51aa113601a (the implementation); calls went to 0xclone",
+    ],
+    rows: [{
+      selector: "0x08dc9f42", signature: null, source: "bytecode-push4", probe: "empty-revert",
+      kind: "unknown", bucket: "deployed-unnamed", inRun: false,
+    }],
+    ...over,
+  });
+
+  function rendered(r: any): string {
+    const out: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]) => out.push(a.join(" "));
+    try {
+      printSelectorReport(r, { name: "Base", key: "base" } as any);
+    } finally {
+      console.log = log;
+    }
+    return out.join("\n");
+  }
+
+  it("names the implementation the code came from", () => {
+    expect(rendered(report())).toContain("EIP-1167 minimal proxy → implementation 0x7d82");
+  });
+
+  it("says which address the calls went to, so a probe result is attributable", () => {
+    expect(rendered(report())).toContain("calls went to 0xclone");
+  });
+
+  it("says 'calls would go to' when nothing was probed yet", () => {
+    const r = report({ probed: 0, notes: [
+      "EIP-1167 minimal proxy → implementation 0x7d821f0eccadd5eaee4bcab6ddc5b51aa113601a (bytecode scanned)",
+      "code read from 0x7d821f0eccadd5eaee4bcab6ddc5b51aa113601a (the implementation); calls would go to 0xclone",
+    ] });
+    expect(rendered(r)).toContain("calls would go to 0xclone");
+  });
+});

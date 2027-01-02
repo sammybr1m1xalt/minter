@@ -417,7 +417,7 @@ export async function inspectMintSelectors(
     }
     if (catalogSkipped) {
       console.log(chalk.gray(
-        `  ${catalogSkipped} catalog signature(s) skipped — not in the contract's dispatch table`
+        `  ${catalogSkipped} catalog signature(s) skipped — that constant is not in this contract's code`
       ));
     }
 

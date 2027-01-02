@@ -595,4 +595,4 @@ The README covers setup, the wizard and the CLI. Detailed behaviour lives in `do
 
 ## License
 
-MIT
+MIT| `--selectors <contract>` | **Discovery first.** Reports every selector constant in the code — including the ones outside the compiler's ascending run that the old table hid — with each row marked `in run` / not, and **calls nothing**. Nothing is probed until you name rows: `--probe all`, `--probe run`, `--probe 2,5,9` (table indices) or `--probe 0x08dc9f42,…`. On a clone or proxy it reads the implementation's code and says which address the probes go to (`--probe-via address|implementation`). |

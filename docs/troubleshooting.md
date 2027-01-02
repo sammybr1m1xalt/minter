@@ -36,6 +36,16 @@ loaded only when the run needs it, and a locked file stops with `exit 3` and a n
 fix instead of asking a question nothing can answer. Unlock in the window's wallet
 readout, or set `WALLETS_PASSPHRASE`. See [wallets](wallets.md#the-wallet-is-reached-for-when-the-run-needs-it-not-before).
 
+**`--selectors` says everything is "not-probed"**
+By design. Discovery reads the bytecode and reports the whole surface — every
+`PUSH4` constant, with the compiler's ascending run marked — and calls nothing.
+Probing is a separate, explicit act: `--probe all`, `--probe run`, `--probe 2,5,9`
+(table indices) or `--probe 0x08dc9f42,…`; only the rows you name are called, one
+zero-argument `eth_call` each. Bare `--probe` asks on a terminal and refuses to
+guess on a pipe. On a clone or proxy the report names the implementation the code
+came from and the address the calls go to, and `--probe-via implementation` sends
+the calls to the template instead of the clone.
+
 **`--mints` finds no mint selector on a drop that clearly mints**
 Two causes, and the report now names both. First, a compiler is not obliged to
 lay its dispatcher out as one ascending run of `PUSH4`s, so the sorted-run

@@ -586,6 +586,11 @@ export const ACTIONS: GuiAction[] = [
       { key: "abiFile", label: "ABI file", flag: "--abi-file", type: "text" },
       { key: "abiUrl", label: "ABI URL", flag: "--abi-url", type: "text" },
       { key: "fromSite", label: "Discover ABI from site", flag: "--abi-from-site", type: "text", placeholder: "https://…" },
+      { key: "probe", label: "Probe (call) these rows", flag: "--probe", type: "text", placeholder: "all | run | 2,5,9 | 0x…", help: "Discovery calls nothing. Naming rows here is the only thing that makes the run call the contract, and only those rows — one zero-argument eth_call each, nothing signed." },
+      { key: "probeVia", label: "Send the probes to", flag: "--probe-via", type: "select", options: [
+        { value: "address", label: "The contract (what a mint does)" },
+        { value: "implementation", label: "Its implementation (behind a clone/proxy)" },
+      ], help: "Discovery reads both blobs either way; this decides which address the calls are sent to." },
       f.abiContract(),
       f.rpc(),
       f.debug(),

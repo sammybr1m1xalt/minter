@@ -53,7 +53,17 @@ export interface SelectorRow {
   source: "verified-abi" | "bytecode-push4";
   probe:
     | "verified-abi" | "revert-data" | "ok" | "empty-revert" | "no-response"
-    | "not-dispatched" | "untestable";
+    | "not-dispatched" | "untestable"
+    /** Discovered and reported, deliberately not called. The default. */
+    | "not-probed";
+  /**
+   * True when the selector sits inside the compiler's ascending dispatch run —
+   * the shape solc emits for binary search. False means the constant is in the
+   * bytecode but outside that run, so it is either a function the heuristic
+   * missed or a custom error / unrelated constant. Only a probe settles which,
+   * and probing is the caller's choice.
+   */
+  inRun?: boolean;
   /** Functions and custom errors are both selector-shaped; never conflate them. */
   kind: "function" | "error" | "unknown";
   bucket: "matched" | "deployed-unnamed" | "published-not-dispatched";
@@ -66,8 +76,16 @@ export interface SelectorReport {
   implementation: string | null;
   abiSource: string | null;
   coverage: string;
-  /** Entries in the dispatch table — the honest count of callable functions. */
+  /** Entries in the compiler's ascending run — the likely callable functions. */
   dispatchTableSize: number;
+  /** Every distinct PUSH4 constant found in the code, run or not. */
+  constantCount: number;
+  /** Constants outside the ascending run: functions or custom errors, decided by probe. */
+  outsideRun: number;
+  /** How many rows were actually called in this run. Zero unless probing was asked for. */
+  probed: number;
+  /** The address the probes were sent to — the contract, or its implementation. */
+  callTarget?: string;
   /**
    * Every distinct PUSH4 constant in the scanned code, whether or not the
    * sorted-run heuristic kept it. A compiler that does not lay the dispatcher out
@@ -213,6 +231,28 @@ export async function inspectAllSelectors(
     abi?: any[];
     /** Provenance label for the supplied ABI, shown in the report. */
     abiLabel?: string;
+    /**
+     * Which selectors to CALL.
+     *
+     *   "none" (default) — report the surface and call nothing. Reading a
+     *     contract's dispatch table is not the same act as poking every function
+     *     on it, and the report should not do the second to answer the first.
+     *   "all"            — probe every discovered constant.
+     *   string[]         — probe exactly these selectors.
+     *
+     * Rows that were not called say so ("not-probed") instead of looking failed.
+     */
+    probe?: "none" | "all" | string[];
+    /**
+     * Which address the probes CALL. Discovery always reads both blobs (a clone's
+     * stub and its implementation); this decides where the eth_calls are sent:
+     *
+     *   "address" (default) — the contract you named. This is what a mint does.
+     *   "implementation"    — the code behind a clone/proxy. Useful to ask what
+     *                         the template answers when the clone itself is
+     *                         uninitialised, and clearly labelled when it happens.
+     */
+    probeVia?: "address" | "implementation";
   } = {}
 ): Promise<SelectorReport> {
   const lower = address.toLowerCase();
@@ -331,57 +371,89 @@ export async function inspectAllSelectors(
   const ascending = dispatchTable(hits).filter(
     (h) => h.selector !== "0xffffffff" && h.selector !== "0x00000000"
   );
+  const runSet = new Set(ascending.map((h) => h.selector.toLowerCase()));
 
-  // Two sources of truth, used honestly:
-  //   * names available → every named selector whose constant exists in the code;
-  //   * no names → the sorted-run heuristic, which is exact for the common solc
-  //     layout but not for every compiler version (measured: a 23 KB Ink ERC-721
-  //     yields a 4-entry run while all 64 of its functions are present).
-  let table: { selector: string; at: number }[];
-  if (sigBySel.size) {
-    table = presentSelectors(hits, sigBySel.keys()).map((selector) => ({ selector, at: -1 }));
-    notes.push(
-      `names from ABI (${sigBySel.size} functions): ${table.length} selector constant(s) present in the code` +
-      (ascending.length ? ` · bytecode sorted-run heuristic found ${ascending.length}` : "")
-    );
-  } else {
-    table = ascending.map((h) => ({ selector: h.selector, at: h.at }));
-    if (table.length) {
-      notes.push(
-        `dispatch table (bytecode heuristic): ${table.length} entr${table.length === 1 ? "y" : "ies"} between byte ` +
-        `${table[0].at} and ${table[table.length - 1].at}`
-      );
-    } else if (scannedCode) {
-      notes.push("no sorted PUSH4 run found and no ABI names — supply --abi-file / --abi-from-site for a full report");
-    }
+  // Report EVERY constant the code holds, not only the ones the ascending-run
+  // heuristic kept. The run is strong evidence of a dispatcher, but it is a guess
+  // about a compiler's layout, and a guess is not a reason to hide a function:
+  // a live drop minted with mint(uint256,uint256,bytes) whose selector sits at
+  // byte 1018 and never appeared in the report because it fell outside the run.
+  // Each row now carries `inRun`, so the reader can tell evidence from a hunch,
+  // and can probe exactly the rows they care about (see opts.probe).
+  const constants = [...new Set(hits.map((h) => h.selector.toLowerCase()))].filter(
+    (sel) => sel !== "0xffffffff" && sel !== "0x00000000"
+  );
+  const atOf = new Map(hits.map((h) => [h.selector.toLowerCase(), h.at] as const));
+  const ordered = [
+    ...ascending.map((h) => h.selector.toLowerCase()),
+    ...constants.filter((sel) => !runSet.has(sel)).sort(),
+  ];
+  const table = [...new Set(ordered)].map((selector) => ({ selector, at: atOf.get(selector) ?? -1 }));
+
+  notes.push(
+    `${table.length} selector constant(s) in the code · ${ascending.length} in the compiler's ascending run · ` +
+      `${table.length - ascending.length} outside it` +
+      (sigBySel.size ? ` · names from ABI (${sigBySel.size} functions)` : "")
+  );
+  if (!table.length && scannedCode) {
+    notes.push("no PUSH4 constant found — the code has no dispatch table at all (a stub, or not a contract)");
   }
   const dispatched = new Set(table.map((h) => h.selector));
+
+  const labelCandidate = (sel: string): { signature: string | null; labelNote: string } => {
+    const standard = STANDARD_BY_SELECTOR.get(sel);
+    return standard
+      ? { signature: standard, labelNote: "standard interface signature (no verified ABI)" }
+      : { signature: null, labelNote: "" };
+  };
+
+  const probeMode = opts.probe ?? "none";
+  const probeTo = opts.probeVia === "implementation" && implementation ? implementation : lower;
+  const probeWanted = new Set(
+    (probeMode === "all" ? [...dispatched] : probeMode === "none" ? [] : probeMode).map((x) => x.toLowerCase())
+  );
 
   const rows: SelectorRow[] = [];
   const toProbe: string[] = [];
   for (const hit of table) {
     const sel = hit.selector;
+    const inRun = runSet.has(sel);
     const sig = sigBySel.get(sel);
     const errSig = errorBySel.get(sel);
+    const named = labelCandidate(sel);
     if (sig) {
       rows.push({
         selector: sel, signature: sig, source: "verified-abi", probe: "verified-abi",
-        kind: "function", bucket: "matched",
+        kind: "function", bucket: "matched", inRun,
       });
+      if (probeWanted.has(sel)) toProbe.push(sel);
     } else if (errSig) {
       // A selector inside the table that the ABI only declares as an error: report
       // it, but never as a function.
       rows.push({
         selector: sel, signature: null, source: "verified-abi", probe: "verified-abi",
-        kind: "error", bucket: "matched", errorName: errSig,
+        kind: "error", bucket: "matched", errorName: errSig, inRun,
         labelNote: "declared as an error in the ABI yet present in the dispatch table",
       });
-    } else if (scannedCode) {
-      toProbe.push(sel);
-    } else {
+    } else if (!scannedCode) {
       rows.push({
         selector: sel, signature: null, source: "bytecode-push4", probe: "no-response",
-        kind: "unknown", bucket: "deployed-unnamed", labelNote: "bytecode unreadable — name unknown",
+        kind: "unknown", bucket: "deployed-unnamed", inRun,
+        labelNote: "bytecode unreadable — name unknown",
+      });
+    } else if (probeWanted.has(sel)) {
+      toProbe.push(sel);
+    } else {
+      // Discovered, named if the standard catalog knows it, and NOT called. The
+      // row says "not-probed" so nobody mistakes silence for a failed probe.
+      rows.push({
+        selector: sel, signature: named.signature, source: "bytecode-push4",
+        probe: "not-probed", kind: "unknown", bucket: "deployed-unnamed", inRun,
+        labelNote: named.signature
+          ? named.labelNote
+          : inRun
+            ? "in the ascending run — likely a function; probe it to call it"
+            : "outside the ascending run — a function or a custom error; only a probe says which",
       });
     }
   }
@@ -402,13 +474,6 @@ export async function inspectAllSelectors(
       `ABI is stale for those signatures; calling them would hit the fallback`
     );
   }
-  const labelCandidate = (sel: string): { signature: string | null; labelNote: string } => {
-    const standard = STANDARD_BY_SELECTOR.get(sel);
-    return standard
-      ? { signature: standard, labelNote: "standard interface signature (no verified ABI)" }
-      : { signature: null, labelNote: "" };
-  };
-
   // Zero-filled calldata probe distinguishes a selector that reverts with data
   // (custom error / reason — the function exists) from an empty revert (usually
   // no such function). A contract with a catch-all fallback can still behave
@@ -418,9 +483,9 @@ export async function inspectAllSelectors(
   // every per-selector result below is untestable and is reported as such.
   const controlSelector = id("arena-selector-probe-control").slice(0, 10).toLowerCase();
   let fallbackDetected = false;
-  for (const url of urls.slice(0, 3)) {
+  for (const url of toProbe.length ? urls.slice(0, 3) : []) {
     const r = await rpcRaw(url, "eth_call",
-      [{ to: lower, data: controlSelector + "0".repeat(128) }, "latest"], CALL_TIMEOUT_MS);
+      [{ to: probeTo, data: controlSelector + "0".repeat(128) }, "latest"], CALL_TIMEOUT_MS);
     if (r.ok || (r.error?.data && r.error.data !== "0x")) { fallbackDetected = true; break; }
   }
   if (fallbackDetected) {
@@ -436,6 +501,7 @@ export async function inspectAllSelectors(
     const base = {
       selector: sel, signature, source: "bytecode-push4" as const,
       kind: "unknown" as const, bucket: "deployed-unnamed" as const,
+      inRun: runSet.has(sel),
     };
     if (fallbackDetected) {
       return { ...base, probe: "untestable", labelNote: labelNote || "fallback answers every selector" };
@@ -443,7 +509,7 @@ export async function inspectAllSelectors(
     let lastError = "";
     let sawEmptyRevert = false;
     for (const url of urls.slice(0, 3)) {
-      const r = await rpcRaw(url, "eth_call", [{ to: lower, data }, "latest"], CALL_TIMEOUT_MS);
+      const r = await rpcRaw(url, "eth_call", [{ to: probeTo, data }, "latest"], CALL_TIMEOUT_MS);
       if (r.ok && typeof r.result === "string") {
         return { ...base, probe: "ok", labelNote };
       }
@@ -469,7 +535,7 @@ export async function inspectAllSelectors(
 
   const rank: Record<SelectorRow["probe"], number> = {
     "verified-abi": 0, "revert-data": 1, ok: 2, "empty-revert": 3,
-    "not-dispatched": 4, untestable: 5, "no-response": 6,
+    "not-dispatched": 4, untestable: 5, "no-response": 6, "not-probed": 7,
   };
   rows.sort((a, b) =>
     a.bucket.localeCompare(b.bucket) || rank[a.probe] - rank[b.probe] ||
@@ -482,16 +548,26 @@ export async function inspectAllSelectors(
   const namedBySignature = unnamedRows.filter((r) => Boolean(r.signature)).length;
   const unknownName = unnamedRows.length - namedBySignature;
   const answered = rows.filter((r) => r.probe === "ok").length;
+  const probed = rows.filter((r) => r.probe !== "not-probed" && r.probe !== "not-dispatched" && r.probe !== "verified-abi").length;
   const publishedNotDispatched = rows.filter((r) => r.bucket === "published-not-dispatched").length;
+  if (implementation) {
+    notes.push(
+      `code read from ${implementation} (the implementation); ` +
+      (probed ? `calls went to ${probeTo}` : `calls would go to ${probeTo}`)
+    );
+  }
   const coverage = `ABI ${abi.length ? got.source ?? "verified" : "none"} · code ` +
     `${(code.length - 2) / 2}${implementation ? ` + impl ${(implCode.length - 2) / 2}` : ""} bytes · ` +
-    `dispatch table ${table.length} · ${matched} named by ABI · ` +
-    `${namedBySignature} by standard signature · ${unknownName} unknown · ` +
-    `${answered} answered${publishedNotDispatched ? ` · ABI-not-dispatched ${publishedNotDispatched}` : ""}`;
+    `${table.length} selector(s) discovered (${ascending.length} in the run) · ${matched} named by ABI · ` +
+    `${namedBySignature} by standard signature · ${unknownName} unnamed · ` +
+    (probed ? `${probed} probed, ${answered} answered` : "nothing probed") +
+    (publishedNotDispatched ? ` · ABI-not-dispatched ${publishedNotDispatched}` : "");
   return {
     address: lower, implementation, abiSource: got.source, coverage,
-    dispatchTableSize: table.length, matched, deployedUnnamed,
-    bytecodeSelectors: [...new Set(hits.map((h) => h.selector.toLowerCase()))].sort(),
+    dispatchTableSize: ascending.length, matched, deployedUnnamed,
+    bytecodeSelectors: constants.slice().sort(),
+    constantCount: table.length, outsideRun: table.length - ascending.length, probed,
+    callTarget: probeTo,
     namedBySignature, unknownName, answered, publishedNotDispatched,
     rows, notes,
   };
@@ -514,14 +590,16 @@ export function printSelectorReport(report: SelectorReport, chain: ChainProfile)
   console.log(chalk.bold.white(`\nAll selectors on ${chain.name} (${chain.key}) · ${report.address}`));
   console.log(chalk.gray(`  ${report.coverage}`));
   for (const n of report.notes) console.log(chalk.gray(`  ${n}`));
-  console.log(chalk.gray("  # | selector   | function | bucket | source | probe | note"));
+  console.log(chalk.gray("  # | selector   | function | in run | bucket | source | probe | note"));
   report.rows.forEach((r, i) => {
     const sig = r.signature ?? "unknown";
     const note = r.kind === "error" ? `custom error ${r.errorName ?? ""}`.trim() :
       r.probe === "empty-revert"
-        // These rows come FROM the dispatch table, so existence is proven; an
-        // empty revert just means the zero-arg call failed to decode.
-        ? "dispatched; reverts without data on a zero-arg call (expected with parameters)"
+        // An empty revert means the call failed without a reason: expected when the
+        // function takes arguments, and no proof of existence outside the run.
+        ? (r.inRun
+            ? "in the run; reverts without data on a zero-arg call (expected with parameters)"
+            : "reverts without data — consistent with a function that takes arguments, not proof of one")
         : r.probe === "no-response" ? "rpc did not answer"
           : r.probe === "untestable" ? "fallback answers every selector — unprovable"
             : r.probe === "not-dispatched" ? "ABI says it exists; the chain does not dispatch it"
@@ -530,6 +608,7 @@ export function printSelectorReport(report: SelectorReport, chain: ChainProfile)
                   : r.labelNote ?? "";
     console.log(
       `  ${String(i + 1).padStart(3)} | ${r.selector} | ${sig.slice(0, 56).padEnd(56)} | ` +
+      `${(r.inRun === false ? "no" : r.inRun ? "yes" : "?").padEnd(6)} | ` +
       `${r.bucket.padEnd(24)} | ${r.source.padEnd(14)} | ${r.probe.padEnd(13)} | ${note}`
     );
   });
@@ -538,16 +617,72 @@ export function printSelectorReport(report: SelectorReport, chain: ChainProfile)
   // sources is what let the report say "0 named" over rows reading approve(address,
   // uint256) — the number has to add up to what the table above shows.
   console.log(chalk.gray(
-    `\n  ${report.dispatchTableSize} dispatcheable selector(s): ` +
+    `\n  ${report.constantCount ?? report.rows.length} selector constant(s) in the code: ` +
+    `${report.dispatchTableSize} in the compiler's ascending run, ${report.outsideRun ?? 0} outside it. ` +
     `${report.matched} named by an ABI, ${report.namedBySignature} by standard signature, ` +
-    `${report.unknownName} unknown · ${report.answered} answered a zero-arg call` +
+    `${report.unknownName} unnamed` +
     (report.publishedNotDispatched
       ? ` · ${report.publishedNotDispatched} ABI function(s) the chain does NOT dispatch`
       : "") +
-    ".\n  The dispatch table is the ground truth; the ABI only supplies names. Read-only —\n" +
-    "  nothing was signed or broadcast. For a mint-targetable subset use --mints.\n"
+    ".\n  Discovery reads the code; probing calls it. Only the rows you name are called:\n" +
+    `  --probe all | --probe run | --probe 2,5,9   (indices from the table above, or 0x selectors)\n` +
+    `  ${report.probed ? `${report.probed} row(s) were probed this run (${report.answered} answered a zero-arg call).` : "Nothing was probed — no function was called."}` +
+    "\n  Read-only either way: nothing was signed or broadcast. For a mint-targetable subset use --mints.\n"
   ));
   return;
+}
+
+/**
+ * Turn `--probe` into the selectors to call.
+ *
+ *   all   → everything discovered
+ *   run   → the compiler's ascending run (the likely functions)
+ *   n,n,… → 1-based row numbers from the table, or 0x selectors, or both
+ *   ""    → ask, on a terminal; on a pipe this refuses rather than guessing
+ *
+ * A number that is not a row, or a 0x selector the code does not contain, is
+ * refused by name: probing something that is not there would read as a bug in
+ * the contract rather than a typo in the flag.
+ */
+export async function resolveProbeSpec(spec: string, report: SelectorReport): Promise<string[]> {
+  const trimmed = spec.trim().toLowerCase();
+  const rows = report.rows;
+  if (!trimmed) {
+    if (!process.stdin.isTTY) {
+      throw new Error(
+        "--probe needs a value when there is no terminal to ask on: --probe all | run | 2,5,9 | 0x…"
+      );
+    }
+    const { askChoices } = await import("./prompt");
+    const picked = await askChoices<string>(
+      "Which selectors should be called? (a zero-argument eth_call each, nothing signed)",
+      rows.slice(0, 60).map((r, i) => ({
+        label: `${i + 1}) ${r.selector} ${r.signature ?? "unknown"}${r.inRun ? "  [in run]" : ""}`,
+        value: r.selector,
+      })),
+      { allowEmpty: true, emptyHint: "probe nothing" }
+    );
+    return picked;
+  }
+  if (trimmed === "all") return rows.map((r) => r.selector);
+  if (trimmed === "run") return rows.filter((r) => r.inRun).map((r) => r.selector);
+
+  const known = new Set(rows.map((r) => r.selector.toLowerCase()));
+  const out: string[] = [];
+  for (const token of trimmed.split(",").map((t) => t.trim()).filter(Boolean)) {
+    if (/^0x[0-9a-f]{8}$/.test(token)) {
+      if (!known.has(token)) throw new Error(`${token} is not a selector this contract's code contains.`);
+      out.push(token);
+    } else if (/^\d+$/.test(token)) {
+      const idx = Number(token) - 1;
+      const row = rows[idx];
+      if (!row) throw new Error(`row ${token} does not exist — the table has ${rows.length}.`);
+      out.push(row.selector);
+    } else {
+      throw new Error(`--probe "${token}" is neither a row number nor a 0x selector.`);
+    }
+  }
+  return [...new Set(out)];
 }
 
 export async function runSelectorCli(args: string[]): Promise<number> {
@@ -559,6 +694,9 @@ export async function runSelectorCli(args: string[]): Promise<number> {
   let abiUrl: string | undefined;
   let abiContract: string | undefined;
   let abiFromSite: string | undefined;
+  /** "", "all", "run" or a comma list. `--probe` with no value asks. */
+  let probeArg: string | null = null;
+  let probeVia: "address" | "implementation" = "address";
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     const val = (flag: string): string => {
@@ -573,10 +711,24 @@ export async function runSelectorCli(args: string[]): Promise<number> {
     else if (a === "--abi-from-site") abiFromSite = val(a);
     else if (a === "--rpc") rpc.push(val(a));
     else if (a === "--etherscan-key") apiKey = val(a);
+    else if (a === "--probe-via") {
+      const v = val(a).toLowerCase();
+      if (v !== "address" && v !== "implementation") throw new Error(`--probe-via takes "address" or "implementation", not "${v}".`);
+      probeVia = v;
+    }
+    else if (a === "--probe") {
+      // `--probe` alone (or followed by another flag) means "ask me which rows".
+      const next = args[i + 1];
+      probeArg = next && !next.startsWith("-") ? (i++, next) : "";
+    }
     else if (a === "--help" || a === "-h") {
       console.log(
         "Usage: minter --selectors <ca> --chain <key> [--rpc <url>] [--etherscan-key <key>]\n" +
-        "       [--abi-file <path> | --abi-url <url> | --abi-from-site <origin>] [--abi-contract <name>]"
+        "       [--abi-file <path> | --abi-url <url> | --abi-from-site <origin>] [--abi-contract <name>]\n" +
+        "       [--probe all|run|<n,n,…>|0x…,…] [--probe-via address|implementation]\n\n" +
+        "Discovery reads the bytecode and calls nothing. Probing is opt-in and only\n" +
+        "calls the rows you name: --probe all, --probe run, --probe 2,5,9 (indices from\n" +
+        "the table) or --probe 0x08dc9f42,0x18160ddd. Bare --probe asks, on a terminal."
       );
       return 0;
     } else if (!a.startsWith("-") && !address) address = a;
@@ -599,10 +751,30 @@ export async function runSelectorCli(args: string[]): Promise<number> {
     supplied = await resolveSiteAbi(abiFromSite, address);
     console.log(chalk.gray(`  ABI: ${supplied.label} (${supplied.abi.length} fragments)`));
   }
-  const report = await inspectAllSelectors(address, chain, {
+  // Discovery first: report the whole surface with nothing called.
+  const discovery = await inspectAllSelectors(address, chain, {
     rpc, apiKey: apiKey ?? process.env.ETHERSCAN_API_KEY,
     abi: supplied?.abi, abiLabel: supplied?.label,
+    probe: "none",
   });
+
+  let report = discovery;
+  if (probeArg !== null) {
+    const wanted = await resolveProbeSpec(probeArg, discovery);
+    if (!wanted.length) {
+      printSelectorReport(discovery, chain);
+      console.log(chalk.yellow("  Nothing selected to probe — no function was called.\n"));
+      return 0;
+    }
+    // Second pass, same code, only the chosen rows called. Re-reading the code
+    // keeps this a single honest report rather than a patch-up of the first.
+    report = await inspectAllSelectors(address, chain, {
+      rpc, apiKey: apiKey ?? process.env.ETHERSCAN_API_KEY,
+      abi: supplied?.abi, abiLabel: supplied?.label,
+      probe: wanted,
+      probeVia,
+    });
+  }
   printSelectorReport(report, chain);
-  return report.dispatchTableSize || report.publishedNotDispatched ? 0 : 1;
+  return report.constantCount || report.publishedNotDispatched ? 0 : 1;
 }

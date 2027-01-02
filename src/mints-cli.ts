@@ -8,7 +8,6 @@ import { resolveChain } from "./chains";
 import { challengeGateHint, detectChallengeGate } from "./challenge-detect";
 import { MINT_SIGNATURES } from "./mint-generic";
 import {
-  dispatchedSelectors,
   inspectAllSelectors,
   printSelectorReport,
   type SelectorReport,
@@ -452,10 +451,17 @@ export async function runMintsCli(args: string[]): Promise<number> {
       apiKey: process.env.ETHERSCAN_API_KEY,
       abi: supplied?.abi,
       abiLabel: supplied?.label,
+      // Discovery only: report the surface without calling it. Probing is what
+      // this command does later, per candidate, on the selectors it targets.
+      probe: "none",
     });
     printSelectorReport(report, chain);
     full = report;
-    dispatched = dispatchedSelectors(report);
+    // Presence in the bytecode, not membership of the compiler's ascending run:
+    // a real drop's mint(uint256,uint256,bytes) sat outside the run and the
+    // catalog was filtered against the run, so a mintable contract read as
+    // unmintable. Every discovered constant counts here; probing decides the rest.
+    dispatched = new Set(report.bytecodeSelectors);
   } catch (e: any) {
     console.log(chalk.yellow(`\n  ⚠ Full selector report unavailable: ${e?.message ?? e}`));
     console.log(chalk.gray("    Continuing with the mint catalog only — the surface above is incomplete."));
@@ -550,29 +556,20 @@ export async function runMintsCli(args: string[]): Promise<number> {
         " and no verified ABI named one."
       )
     );
-    // A selector the compiler laid out outside its ascending run is still in the
-    // bytecode. Saying so — and naming the catalog entries that are there — is
-    // the difference between "this contract cannot mint" and "this contract mints
-    // through a function the heuristic missed".
+    // No selector reached this contract: say what IS in the code that looks like a
+    // mint, so "nothing callable here" never reads as "nothing to mint here".
     if (full) {
-      const seen = new Set((dispatched ? [...dispatched] : []).map((x) => x.toLowerCase()));
-      const missed = MINT_SIGNATURES.filter(
-        (m) => full.bytecodeSelectors.includes(m.selector.toLowerCase()) && !seen.has(m.selector.toLowerCase())
-      );
-      if (missed.length) {
-        console.log(
-          chalk.yellow(
-            `\n  The bytecode holds ${missed.length} mint selector(s) the sorted-run table missed:`
-          )
-        );
-        for (const m of missed.slice(0, 6)) {
+      const inCode = MINT_SIGNATURES.filter((m) => full.bytecodeSelectors.includes(m.selector.toLowerCase()));
+      if (inCode.length) {
+        console.log(chalk.yellow(`\n  The code holds ${inCode.length} mint selector(s) the run could not use:`));
+        for (const m of inCode.slice(0, 6)) {
           const needs = m.needs === "signature" ? " — needs an off-chain signature (voucher)" : m.needs === "proof" ? " — needs a merkle proof" : "";
           console.log(chalk.gray(`    ${m.selector}  ${m.sig}${needs}`));
         }
         console.log(
           chalk.gray(
-            `    Target one directly:  --mint-fn "${missed[0].sig}" --args-json '[…]'` +
-              (missed[0].needs === "signature" ? "  (the signature comes from the drop's own API)" : "")
+            `    Target one directly:  --mint-fn "${inCode[0].sig}" --args-json '[…]'` +
+              (inCode[0].needs === "signature" ? "  (the signature comes from the drop's own API)" : "")
           )
         );
       }
