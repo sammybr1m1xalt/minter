@@ -115,6 +115,27 @@ Read it as an observation over that window:
   never touched, the report says *nobody called this contract in this window*
   rather than implying the probe failed.
 
+**`--activity-from <block>` ends the window at that block instead of the chain
+head.** This matters more than it sounds: a drop that sold out yesterday is
+*silent* in the last N blocks, and "nobody called this contract" is then a true
+statement about the wrong period. Anchoring the window on the blocks the mint
+actually ran in is the difference between "unused contract" and "4,526 calls
+from 4,522 distinct senders":
+
+```
+$ minter --selectors 0x7d82…601a --chain ink --activity 400 --activity-from 65391764
+
+  What the chain called in this window (blocks 65391365–65391764): 400/400 block(s), 25836 tx(s), 28.2 MB, 19508 ms
+  # | selector   | function                                   | calls | senders | value | reverted | last block
+   1 | 0x08dc9f42 | unknown                                    |  4526 |    4522 |     5 |     0/12 | 65391764
+   2 | 0x23b872dd | transferFrom(address,address,uint256)      |   235 |     235 |     0 |     0/12 | 65391753
+```
+
+Pair it with a discovery pass to find the anchor: an `eth_getLogs` sweep for the
+contract's mint events locates the window cheaply, then one anchored run names
+the selector that matters. An anchor above the head is clamped and the note says
+so, rather than reading empty blocks and calling it an answer.
+
 Typical cost on Base mainnet: 200 blocks ≈ 6.3k transactions ≈ 10.6 MB ≈ 7 s. The
 window is opt-in, secondary to discovery, and never changes a probe result.
 

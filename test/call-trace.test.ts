@@ -196,6 +196,33 @@ describe("traceCalls", () => {
     expect(calls).toBeGreaterThan(2);
   });
 
+  it("anchors the window at --activity-from instead of the chain head", async () => {
+    // A closed drop is silent in the last N blocks and busy in the blocks it ran
+    // in, so the anchor is the only way to ask "what did people call" after the
+    // fact. Blocks 40–42 here, with the head at 100.
+    const fetchImpl = chain({
+      headBlock: 100,
+      blocks: {
+        42: [tx({ from: "0xa", hash: "0x" + "4".repeat(64) })],
+        41: [tx({ from: "0xb", hash: "0x" + "5".repeat(64) })],
+        40: [tx({ from: "0xc", hash: "0x" + "6".repeat(64) })],
+        100: [tx({ from: "0xd", hash: "0x" + "7".repeat(64) })],
+      },
+    });
+    const a = await traceCalls({ ...base, toBlock: 42, fetchImpl, rpcUrls: ["https://rpc.example"] });
+    expect(a.scanned).toBe(3);
+    expect(a.newestBlock).toBe(42);
+    expect(a.oldestBlock).toBe(40);
+    expect(a.txsScanned).toBe(3);
+  });
+
+  it("clamps an anchor above the head and says the window ended at the head", async () => {
+    const fetchImpl = chain({ headBlock: 100, blocks: { 100: [tx()] } });
+    const a = await traceCalls({ ...base, blocks: 1, toBlock: 500, fetchImpl, rpcUrls: ["https://rpc.example"] });
+    expect(a.newestBlock).toBe(100);
+    expect(a.notes.join(" ")).toMatch(/above the head/i);
+  });
+
   it("returns a note instead of throwing when no chain resolves", async () => {
     const a = await traceCalls({ contract: CONTRACT, chainKey: "no-such-chain", blocks: 5 });
     expect(a.calls).toEqual([]);

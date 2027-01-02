@@ -595,6 +595,7 @@ export const ACTIONS: GuiAction[] = [
         { value: "implementation", label: "Its implementation (behind a clone or proxy)" },
       ], help: "Discovery reads both blobs either way; this decides which address the calls are sent to." },
       { key: "activity", label: "Call activity window (blocks)", flag: "--activity", type: "text", placeholder: "auto | 150 | 300 | off", help: "Reads the last N blocks and lists what the chain actually called on this contract — top-level txs only, with revert counts — under the selector table. It runs while the probes run. auto = on (150 blocks) when probing, off on a discovery pass." },
+      { key: "activityFrom", label: "Activity window ends at block", flag: "--activity-from", type: "text", placeholder: "65400524", help: "Anchor the activity window on a past block instead of the chain head. Use it for a mint that has already closed: the last N blocks of a sold-out drop are silent, and the blocks it ran in are the ones that answer what people call." },
       f.abiContract(),
       f.rpc(),
       f.debug(),

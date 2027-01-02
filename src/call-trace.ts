@@ -135,6 +135,15 @@ export interface TraceOptions {
   chainId?: number;
   /** How many blocks back to read. Default 300. */
   blocks?: number;
+  /**
+   * Newest block of the window. Default: the chain head.
+   *
+   * A drop that closed overnight has an empty *recent* window, and "nobody
+   * called this contract" is then a true statement about the wrong period. An
+   * anchor lets the same tally be pointed at the blocks the mint actually
+   * happened in, which is the only window that answers "what do people call".
+   */
+  toBlock?: number;
   concurrency?: number;
   rpcUrls?: string[];
   timeoutMs?: number;
@@ -239,7 +248,17 @@ export async function traceCalls(opts: TraceOptions): Promise<CallActivity> {
     out.notes.push(`block height unavailable (${head.error ?? "no result"}) — activity not read`);
     return out;
   }
-  const headNumber = Number(head.result);
+  let headNumber = Number(head.result);
+  if (opts.toBlock != null && Number.isFinite(opts.toBlock)) {
+    // A window cannot be anchored in the future: the anchor is clamped to the
+    // head and the note says so, rather than silently reading empty blocks.
+    if (opts.toBlock > headNumber) {
+      out.notes.push(
+        `anchor block ${opts.toBlock} is above the head (${headNumber}) — the window ended at the head`
+      );
+    }
+    headNumber = Math.min(Math.floor(opts.toBlock), headNumber);
+  }
   const numbers = Array.from({ length: blocks }, (_, i) => headNumber - i).filter((n) => n > 0);
 
   const tally = new Map<string, Tally>();

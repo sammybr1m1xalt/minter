@@ -704,6 +704,12 @@ export async function runSelectorCli(args: string[]): Promise<number> {
    *   0         → off (explicit)
    */
   let activityBlocks: number | undefined;
+  /**
+   * Newest block of the activity window. `undefined` = the chain head, which is
+   * the right default for a live drop and the wrong one for a closed mint: the
+   * tally would describe the last N blocks of an empty contract.
+   */
+  let activityTo: number | undefined;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     const val = (flag: string): string => {
@@ -731,6 +737,18 @@ export async function runSelectorCli(args: string[]): Promise<number> {
         activityBlocks = 300; // bare --activity means the default window
       }
     }
+    else if (a === "--activity-from") {
+      const raw = val(a);
+      if (!/^\d+$/.test(raw) || Number(raw) <= 0) {
+        throw new Error(`--activity-from takes a block number, not "${raw}".`);
+      }
+      activityTo = Number(raw);
+      // Anchoring a window with no window is meaningless; read the default one.
+      if (activityBlocks === undefined) activityBlocks = 300;
+      else if (activityBlocks === 0) {
+        throw new Error("--activity-from needs a window: drop `--activity off`, or pass --activity <blocks>.");
+      }
+    }
     else if (a === "--probe-via") {
       const v = val(a).toLowerCase();
       if (v !== "address" && v !== "implementation") throw new Error(`--probe-via takes "address" or "implementation", not "${v}".`);
@@ -746,13 +764,16 @@ export async function runSelectorCli(args: string[]): Promise<number> {
         "Usage: minter --selectors <ca> --chain <key> [--rpc <url>] [--etherscan-key <key>]\n" +
         "       [--abi-file <path> | --abi-url <url> | --abi-from-site <origin>] [--abi-contract <name>]\n" +
         "       [--probe all|run|<n,n,…>|0x…,…] [--probe-via address|implementation]\n" +
-        "       [--activity [blocks]|off|auto]\n\n" +
+        "       [--activity [blocks]|off|auto] [--activity-from <block>]\n\n" +
         "Discovery reads the bytecode and calls nothing. Probing is opt-in and only\n" +
         "calls the rows you name: --probe all, --probe run, --probe 2,5,9 (indices from\n" +
         "the table) or --probe 0x08dc9f42,0x18160ddd. Bare --probe asks, on a terminal.\n\n" +
         "--activity reads the last N blocks and lists what the chain actually called on\n" +
         "this contract (top-level txs only), with revert counts. It runs concurrently with\n" +
-        "the probes, defaults to 300 blocks when probing, and is off on a pure discovery pass."
+        "the probes, defaults to 300 blocks when probing, and is off on a pure discovery pass.\n" +
+        "--activity-from ends the window at that block instead of the chain head, for a\n" +
+        "mint that has already closed: a closed drop is silent in the last N blocks and\n" +
+        "busy in the ones it actually ran in."
       );
       return 0;
     } else if (!a.startsWith("-") && !address) address = a;
@@ -792,10 +813,18 @@ export async function runSelectorCli(args: string[]): Promise<number> {
     wantedBlocks > 0
       ? (console.log(
           chalk.gray(
-            `  ↳ reading the last ${wantedBlocks} block(s) for call activity (runs while the probes do; --activity off skips it)`
+            activityTo != null
+              ? `  ↳ reading ${wantedBlocks} block(s) ending at ${activityTo} for call activity (runs while the probes do)`
+              : `  ↳ reading the last ${wantedBlocks} block(s) for call activity (runs while the probes do; --activity off skips it)`
           )
         ),
-        traceCalls({ contract: address, chainKey: chain.key, blocks: wantedBlocks, rpcUrls: rpc }).catch(
+        traceCalls({
+          contract: address,
+          chainKey: chain.key,
+          blocks: wantedBlocks,
+          rpcUrls: rpc,
+          ...(activityTo != null ? { toBlock: activityTo } : {}),
+        }).catch(
           () => null
         ))
       : Promise.resolve(null);
