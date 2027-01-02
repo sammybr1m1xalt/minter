@@ -75,8 +75,22 @@ needed), unlike `--mints`, which enumerates only the mint-targetable catalog:
    error or revert reason), `ok` (call succeeded with zero args),
    `empty-revert` (likely not a selector), or `no-response`.
 3. Standard ERC / Ownable / proxy signatures are labelled from a runtime-hashed
-   interface catalog when no verified ABI exists; everything else stays
-   `unknown (unverified ABI)`. No signature is invented.
+   interface catalog when no verified ABI exists.
+4. **Mint-shaped signatures** are labelled from a second, curated catalog
+   (`src/signature-catalog.ts`, 97 entries: plain mints, voucher mints, allowlist
+   mints, SeaDrop entrypoints, and the mint getters that make a report legible).
+   The label says `mint-signature catalog (hash match; curated list, not a
+   verified ABI)` — a keccak match is exact, but the *list* is hand-written, so
+   the row never claims more than that. Everything still unknown stays
+   `unknown (unverified ABI)`. No signature is invented, and no selector is
+   guessed from its argument count — a selector is either in a catalog or it
+   stays unnamed.
+
+This is what makes the call tally readable on an unverified contract. NULL on Ink
+discovered 42 selectors with 0 ABI names; the busiest row in its mint window
+(`0x08dc9f42`, 4,526 calls from 4,522 senders) used to print as `unknown` and now
+reads `mint(uint256,uint256,bytes)` — verified against the deployed calldata,
+which is a uniform 228 bytes of `mint(price, expiry, bytes[65])`.
 
 A high-ranked `revert-data` or `ok` row is evidence, not an executable mint:
 `--mints` remains the only path that builds calldata and simulates mint

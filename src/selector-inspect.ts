@@ -22,9 +22,33 @@ import { printCallActivity, traceCalls, type CallActivity } from "./call-trace";
 import { fetchAbi } from "./abi-mint";
 import { swallow } from "./swallow";
 
+import { catalogName } from "./signature-catalog";
+
 const IMPL_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 const BEACON_SLOT = "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50";
 const IMPL_SELECTOR = "0x5c60da1b"; // implementation()
+
+/**
+ * Name a selector that has no ABI name.
+ *
+ * Two catalogues, in order of authority: the standard ERC/interfaces list, then
+ * the curated mint-signature catalog. A verified ABI never reaches this function,
+ * because an ABI name is evidence and a catalogue is a list.
+ */
+export function labelUnnamedSelector(sel: string): { signature: string | null; labelNote: string } {
+  const standard = STANDARD_BY_SELECTOR.get(sel);
+  if (standard) {
+    return { signature: standard, labelNote: "standard interface signature (no verified ABI)" };
+  }
+  const curated = catalogName(sel);
+  if (curated) {
+    return {
+      signature: curated,
+      labelNote: "mint-signature catalog (hash match; curated list, not a verified ABI)",
+    };
+  }
+  return { signature: null, labelNote: "" };
+}
 const CALL_TIMEOUT_MS = Math.min(10_000, Math.max(3000, Number(process.env.RPC_TIMEOUT_MS || 8_000)));
 
 /**
@@ -104,6 +128,8 @@ export interface SelectorReport {
    * whose rows read `approve(address,uint256)` and `totalSupply()`.
    */
   namedBySignature: number;
+  /** Named by the curated mint-signature catalog — a hash match, not an ABI. */
+  namedByCatalog: number;
   /** Dispatched entries with no name from any source — the honest "unknown" count. */
   unknownName: number;
   /** Entries that answered a zero-argument call, i.e. proven live on the chain. */
@@ -401,12 +427,6 @@ export async function inspectAllSelectors(
   }
   const dispatched = new Set(table.map((h) => h.selector));
 
-  const labelCandidate = (sel: string): { signature: string | null; labelNote: string } => {
-    const standard = STANDARD_BY_SELECTOR.get(sel);
-    return standard
-      ? { signature: standard, labelNote: "standard interface signature (no verified ABI)" }
-      : { signature: null, labelNote: "" };
-  };
 
   const probeMode = opts.probe ?? "none";
   const probeTo = opts.probeVia === "implementation" && implementation ? implementation : lower;
@@ -421,7 +441,7 @@ export async function inspectAllSelectors(
     const inRun = runSet.has(sel);
     const sig = sigBySel.get(sel);
     const errSig = errorBySel.get(sel);
-    const named = labelCandidate(sel);
+    const named = labelUnnamedSelector(sel);
     if (sig) {
       rows.push({
         selector: sel, signature: sig, source: "verified-abi", probe: "verified-abi",
@@ -498,7 +518,7 @@ export async function inspectAllSelectors(
 
   const probeOne = async (sel: string): Promise<SelectorRow> => {
     const data = sel + "0".repeat(128);
-    const { signature, labelNote } = labelCandidate(sel);
+    const { signature, labelNote } = labelUnnamedSelector(sel);
     const base = {
       selector: sel, signature, source: "bytecode-push4" as const,
       kind: "unknown" as const, bucket: "deployed-unnamed" as const,
@@ -546,8 +566,17 @@ export async function inspectAllSelectors(
   const matched = rows.filter((r) => r.bucket === "matched" && r.kind === "function").length;
   const deployedUnnamed = rows.filter((r) => r.bucket === "deployed-unnamed").length;
   const unnamedRows = rows.filter((r) => r.bucket === "deployed-unnamed" && r.kind !== "error");
-  const namedBySignature = unnamedRows.filter((r) => Boolean(r.signature)).length;
-  const unknownName = unnamedRows.length - namedBySignature;
+  // Three kinds of name now, and they are not interchangeable: an ABI name is
+  // evidence, a standard interface name is a catalogued interface, and a mint
+  // catalog name is a curated hash match. Counting them together let the report
+  // say "16 by standard signature" when four of them were mint shapes.
+  const namedBySignature = unnamedRows.filter(
+    (r) => Boolean(r.signature) && !/catalog/i.test(r.labelNote ?? "")
+  ).length;
+  const namedByCatalog = unnamedRows.filter(
+    (r) => Boolean(r.signature) && /catalog/i.test(r.labelNote ?? "")
+  ).length;
+  const unknownName = unnamedRows.length - namedBySignature - namedByCatalog;
   const answered = rows.filter((r) => r.probe === "ok").length;
   const probed = rows.filter((r) => r.probe !== "not-probed" && r.probe !== "not-dispatched" && r.probe !== "verified-abi").length;
   const publishedNotDispatched = rows.filter((r) => r.bucket === "published-not-dispatched").length;
@@ -560,7 +589,9 @@ export async function inspectAllSelectors(
   const coverage = `ABI ${abi.length ? got.source ?? "verified" : "none"} · code ` +
     `${(code.length - 2) / 2}${implementation ? ` + impl ${(implCode.length - 2) / 2}` : ""} bytes · ` +
     `${table.length} selector(s) discovered (${ascending.length} in the run) · ${matched} named by ABI · ` +
-    `${namedBySignature} by standard signature · ${unknownName} unnamed · ` +
+    `${namedBySignature} by standard signature · ` +
+    (namedByCatalog ? `${namedByCatalog} by mint-signature catalog · ` : "") +
+    `${unknownName} unnamed · ` +
     (probed ? `${probed} probed, ${answered} answered` : "nothing probed") +
     (publishedNotDispatched ? ` · ABI-not-dispatched ${publishedNotDispatched}` : "");
   return {
@@ -569,7 +600,7 @@ export async function inspectAllSelectors(
     bytecodeSelectors: constants.slice().sort(),
     constantCount: table.length, outsideRun: table.length - ascending.length, probed,
     callTarget: probeTo,
-    namedBySignature, unknownName, answered, publishedNotDispatched,
+    namedBySignature, namedByCatalog, unknownName, answered, publishedNotDispatched,
     rows, notes,
   };
 }
@@ -621,6 +652,7 @@ export function printSelectorReport(report: SelectorReport, chain: ChainProfile)
     `\n  ${report.constantCount ?? report.rows.length} selector constant(s) in the code: ` +
     `${report.dispatchTableSize} in the compiler's ascending run, ${report.outsideRun ?? 0} outside it. ` +
     `${report.matched} named by an ABI, ${report.namedBySignature} by standard signature, ` +
+    (report.namedByCatalog ? `${report.namedByCatalog} by mint-signature catalog (hash match), ` : "") +
     `${report.unknownName} unnamed` +
     (report.publishedNotDispatched
       ? ` · ${report.publishedNotDispatched} ABI function(s) the chain does NOT dispatch`
