@@ -36,6 +36,18 @@ loaded only when the run needs it, and a locked file stops with `exit 3` and a n
 fix instead of asking a question nothing can answer. Unlock in the window's wallet
 readout, or set `WALLETS_PASSPHRASE`. See [wallets](wallets.md#the-wallet-is-reached-for-when-the-run-needs-it-not-before).
 
+**A challenge-gated drop says "sold out" or "wrong code"**
+`--challenge` reads the code out of the grid and answers it; the site signs a
+one-time voucher only if the answer is right and there is supply left.
+`sold out` means the collection is exhausted — checked against `totalSupply()`,
+not just the site's `open` flag, which has been stale on a live drop (NULL on Ink
+answered `open: true, supply 10000/10000` with `totalSupply() == 10000`).
+`wrong code` means the grid was misread; the tool refuses to submit a grid it
+cannot read unambiguously rather than burning the challenge on a guess. `expired`
+means the answer missed the window — request a fresh challenge by re-running.
+A voucher is wallet-bound, one-time and expires in minutes: solving now and
+minting later is not a thing, so the tool does both in one run.
+
 **A custom site "found" the wrong contract, or found none at all**
 Addresses are independent per chain, and a deterministic deployment can sit at
 the same address on many chains — so "has code on this chain" is not "is this

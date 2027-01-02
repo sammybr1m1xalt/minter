@@ -60,6 +60,7 @@ import { finishActiveRunLog } from "./logger";
 import { runRevealScanCli } from "./reveal-scan-cli";
 import { runSnipeCli } from "./snipe-cli";
 import { runScanCli } from "./scan-cli";
+import { runChallengeCli } from "./challenge-mint";
 import { runHotCli } from "./hot-cli";
 import { runTokenHotCli } from "./token-hot";
 import { runTokenBuyCli } from "./token-buy";
@@ -110,7 +111,7 @@ const HELP = `\nNFT Mint Sniper\n\n  Mints public SeaDrop stages AND FCFS/allowl
   npm start -- --gui                 the desktop window: every action as a form, streamed output
                                      (falls back to --menu when there is no window to open)
   npm start -- --menu                the same actions as a numbered shell menu; no display needed
-  npm start -- --auth-scan <url>     can a headless run finish on this site? (third-party auth gates)
+  npm start -- --auth-scan <url>     can a headless run finish on this site? (third-party auth gates)\n  npm start -- --challenge <url>     drops that gate minting behind a puzzle: ask, decode, answer,\n                                     then mint(price, expiry, signature) with the signed voucher\n                                     (--count, --chain, --mints, --dry-run, --force, --wallets)
   npm start -- --confirm <tx…>      ask the chain whether a transaction landed
   npm start -- --confirm --last     … using the newest run log's transactions\n  npm start -- wallet <cmd>        status | encrypt | decrypt the wallet file
   npm start -- --wallet <cmd>      same, dashed\n  npm start -- --version             which build this is, and where it is running from\n  npm start -- --help                show this message\n\nTarget\n  An OpenSea / Scatter / Zora / Manifold link, a collection slug, or a contract\n  address. Chain aliases work: "0xabc… on base", "slug on arc", "slug eth".\n\nOptions\n  --at <time>           ISO 8601, unix seconds/ms, "in 5m", "30s", or "HH:MM"\n                        (HH:MM is read in this machine's local timezone)\n  --when-open           poll the chain and fire the moment the stage opens
@@ -715,6 +716,20 @@ async function main(): Promise<void> {
       console.error(chalk.red(`\n❌ auth-scan failed: ${e?.message ?? e}\n`));
       closePrompts();
       // The window offers the passphrase when the code says the run stopped there.
+      process.exit(walletStopCode(1));
+    }
+  }
+
+  // A challenge-gated drop: the site hands out a puzzle and a signed voucher.
+  // Runs alone — it is its own mint mode, and its answer expires in minutes.
+  if (args.includes("--challenge")) {
+    try {
+      const code = await runChallengeCli(args);
+      closePrompts();
+      process.exit(code);
+    } catch (e: any) {
+      console.error(chalk.red(`\n❌ challenge mint failed: ${e?.message ?? e}\n`));
+      closePrompts();
       process.exit(walletStopCode(1));
     }
   }

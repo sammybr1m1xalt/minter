@@ -24,6 +24,7 @@ const MODULE: Record<string, string> = {
   doctor: "src/doctor.ts",
   selectors: "src/selector-inspect.ts",
   "auth-scan": "src/auth-scan.ts",
+  challenge: "src/challenge-mint.ts",
   "site-plan": "src/site-plan.ts",
   scan: "src/scan-cli.ts",
   snipe: "src/snipe-cli.ts",
