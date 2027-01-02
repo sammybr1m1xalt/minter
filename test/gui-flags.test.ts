@@ -38,6 +38,11 @@ const MODULE: Record<string, string> = {
   "drop-uri": "src/dropuri-cli.ts",
   confirm: "src/confirm-cli.ts",
   wallet: "src/wallet-cli.ts",
+  wizard: "src/wizard.ts",
+  fcfs: "src/fcfs-mint.ts",
+  scatter: "src/scatter.ts",
+  logger: "src/logger.ts",
+  classify: "src/classify.ts",
 };
 
 /**
@@ -103,7 +108,7 @@ function fieldsOf(action: GuiAction): Set<string> {
 describe("the window can express every flag its module reads", () => {
   for (const action of ACTIONS) {
     const modulePath = MODULE[action.id];
-    if (!modulePath) continue; // `update`, `logger`, `wizard`, `fcfs`, `scatter`, `eligibility`, `classify`
+    if (!modulePath) continue; // `update`, `eligibility`, `tokens-ape`
 
     it(`${action.id}: ${path.basename(modulePath)}`, () => {
       const allowed = { ...NOT_A_FIELD["*"], ...(NOT_A_FIELD[action.id] ?? {}) };

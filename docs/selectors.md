@@ -82,6 +82,42 @@ A high-ranked `revert-data` or `ok` row is evidence, not an executable mint:
 `--mints` remains the only path that builds calldata and simulates mint
 candidates for targeting.
 
+### Call activity while probing (`--activity`)
+
+Probing answers *"does this function exist"*. `--activity [N]` adds *"did anyone
+call it lately"* — a read of the last **N blocks** (`--activity 200`), a named
+window rather than a verdict, fetched concurrently with the probes so the report
+is not delayed by much. Bare `--activity` reads 300 blocks; `auto` (the default)
+reads 150 **only when `--probe` is present**, and nothing otherwise; `off`
+disables it.
+
+```
+  What the chain called in this window (blocks 78555546–78555745): 200/200 block(s), 6316 tx(s), 10.6 MB, 7203 ms
+  # | selector   | function                        | calls | senders | value | reverted | last block
+   1 | 0x2e1a7d4d | withdraw(uint256)               |     1 |       1 |     0 |      0/1 | 78555586
+    · top-level transactions only: calls routed through a router, paymaster or multicall are invisible here
+```
+
+Read it as an observation over that window:
+
+- **Ranked by distinct senders**, then volume, then selector — one bot looping
+  looks the same as a crowd if you count calls only.
+- **`reverted` is a floor, not a count.** Receipts are read for the top six
+  selectors only; when they are unreachable the note says the reverts are
+  undercounted instead of printing a confident `0`.
+- **Blocks that could not be served are named** (`200/200` vs `108/200` plus the
+  first error). A partial window is never presented as a full one — the endpoint
+  list is retried with failover, because a single RPC returning `HTTP 429` on half
+  the window is the normal failure, not the exception.
+- **`calls` counts top-level transactions only.** Activity routed through a
+  router, paymaster or multicall is invisible here.
+- Zero calls is a real answer, and it is printed as one: on a contract deployed and
+  never touched, the report says *nobody called this contract in this window*
+  rather than implying the probe failed.
+
+Typical cost on Base mainnet: 200 blocks ≈ 6.3k transactions ≈ 10.6 MB ≈ 7 s. The
+window is opt-in, secondary to discovery, and never changes a probe result.
+
 ## Contract classification (`--classify`)
 
 ```bash

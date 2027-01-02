@@ -570,6 +570,7 @@ export const ACTIONS: GuiAction[] = [
     fields: [
       { key: "target", label: "Contract", flag: null, type: "text", required: true, placeholder: "0x…" },
       chain(),
+      f.rpc(),
       f.debug(),
     ],
   },
@@ -593,6 +594,7 @@ export const ACTIONS: GuiAction[] = [
         { value: "", label: "The contract (default — what a mint actually calls)" },
         { value: "implementation", label: "Its implementation (behind a clone or proxy)" },
       ], help: "Discovery reads both blobs either way; this decides which address the calls are sent to." },
+      { key: "activity", label: "Call activity window (blocks)", flag: "--activity", type: "text", placeholder: "auto | 150 | 300 | off", help: "Reads the last N blocks and lists what the chain actually called on this contract — top-level txs only, with revert counts — under the selector table. It runs while the probes run. auto = on (150 blocks) when probing, off on a discovery pass." },
       f.abiContract(),
       f.rpc(),
       f.debug(),

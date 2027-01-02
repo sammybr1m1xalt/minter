@@ -54,6 +54,23 @@ async function quiet<T>(fn: () => Promise<T>): Promise<{ result: T; out: string 
 // case that used to fall back to Ethereum.
 const savedChain = process.env.CHAIN;
 
+/**
+ * Load a module and then blank the chain again.
+ *
+ * `beforeEach` deletes `process.env.CHAIN`, but several CLI modules call
+ * `dotenv.config()` in their import path (see `src/env-origin.ts`), and dotenv
+ * copies the project `.env` back into `process.env` at that moment. Deleting
+ * before the import was therefore not enough: a developer whose `.env` says
+ * `CHAIN=ethereum` had the chain silently restored, the CLI moved on to the
+ * wallet check, and this file failed only on those machines — measuring the
+ * local `.env` instead of the "no chain" case it claims to test.
+ */
+async function importWithNoChain<T>(load: () => Promise<T>): Promise<T> {
+  const mod = await load();
+  delete process.env.CHAIN;
+  return mod;
+}
+
 beforeEach(() => {
   delete process.env.CHAIN;
 });
@@ -144,7 +161,7 @@ describe("noStatedChain names the flag and the chains", () => {
 
 describe("every surface refuses instead of assuming Ethereum", () => {
   it("--mints with no chain in the flag, the target or .env", async () => {
-    const { runMintsCli } = await import("../src/mints-cli");
+    const { runMintsCli } = await importWithNoChain(() => import("../src/mints-cli"));
     const { result, out } = await quiet(() => runMintsCli(["0x0000000000000000000000000000000000000001"]));
     expect(result).toBe(2);
     expect(out).toMatch(/no chain given/i);
@@ -158,35 +175,35 @@ describe("every surface refuses instead of assuming Ethereum", () => {
   });
 
   it("--hot with no chain", async () => {
-    const { runHotCli } = await import("../src/hot-cli");
+    const { runHotCli } = await importWithNoChain(() => import("../src/hot-cli"));
     const { result, out } = await quiet(() => runHotCli([]));
     expect(result).toBe(2);
     expect(out).toMatch(/no chain given/i);
   });
 
   it("--tokens-hot with no chain", async () => {
-    const { scanHotTokens } = await import("../src/token-hot");
+    const { scanHotTokens } = await importWithNoChain(() => import("../src/token-hot"));
     const scan = await quiet(() => scanHotTokens({ windows: ["15m"], chains: [], top: 5, rpc: [], noEnrich: true }));
     expect(scan.result.noChain).toMatch(/no chain given/i);
     expect(scan.result.picks).toEqual([]);
   });
 
   it("--volume-sweep with no chain", async () => {
-    const { runVolumeSweepCli } = await import("../src/volume-sweep");
+    const { runVolumeSweepCli } = await importWithNoChain(() => import("../src/volume-sweep"));
     const { result, out } = await quiet(() => runVolumeSweepCli([], () => {}));
     expect(result).toBe(2);
     expect(out).toMatch(/no chain given/i);
   });
 
   it("--reveal-scan with no chain", async () => {
-    const { runRevealScanCli } = await import("../src/reveal-scan-cli");
+    const { runRevealScanCli } = await importWithNoChain(() => import("../src/reveal-scan-cli"));
     const { result, out } = await quiet(() => runRevealScanCli(["0x0000000000000000000000000000000000000001"]));
     expect(result).toBe(2);
     expect(out).toMatch(/no chain given/i);
   });
 
   it("--confirm with no chain and no log to read one from", async () => {
-    const { runConfirmCli } = await import("../src/confirm-cli");
+    const { runConfirmCli } = await importWithNoChain(() => import("../src/confirm-cli"));
     const hash = "0x" + "11".repeat(32);
     const { result, out } = await quiet(() => runConfirmCli([hash]));
     expect(result).toBe(2);
@@ -208,8 +225,8 @@ describe("every surface refuses instead of assuming Ethereum", () => {
   });
 
   it("--scatter and --fcfs refuse through the same sentence, as thrown errors", async () => {
-    const { runScatterBranchCli } = await import("../src/scatter-mint");
-    const { runFcfsBranchCli } = await import("../src/wizard-fcfs-new");
+    const { runScatterBranchCli } = await importWithNoChain(() => import("../src/scatter-mint"));
+    const { runFcfsBranchCli } = await importWithNoChain(() => import("../src/wizard-fcfs-new"));
     // The log argument is only used after the chain is known, so a stub is enough:
     // the run must stop at the chain, before any wallet or RPC is touched.
     const log = { field: () => {}, message: () => {}, info: () => {}, warn: () => {} } as any;

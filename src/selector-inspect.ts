@@ -18,6 +18,7 @@ import { ErrorFragment, FunctionFragment, Interface, id } from "ethers";
 import type { ChainProfile } from "./chains";
 import { firstAnsweringUrl, resolveRpcsForChain } from "./rpc-resolver";
 import { minimalProxyTarget } from "./proxy-code";
+import { printCallActivity, traceCalls, type CallActivity } from "./call-trace";
 import { fetchAbi } from "./abi-mint";
 import { swallow } from "./swallow";
 
@@ -697,6 +698,12 @@ export async function runSelectorCli(args: string[]): Promise<number> {
   /** "", "all", "run" or a comma list. `--probe` with no value asks. */
   let probeArg: string | null = null;
   let probeVia: "address" | "implementation" = "address";
+  /**
+   * Blocks to read for the call tally under the report.
+   *   undefined → decide: on when probing, off otherwise
+   *   0         → off (explicit)
+   */
+  let activityBlocks: number | undefined;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     const val = (flag: string): string => {
@@ -711,6 +718,19 @@ export async function runSelectorCli(args: string[]): Promise<number> {
     else if (a === "--abi-from-site") abiFromSite = val(a);
     else if (a === "--rpc") rpc.push(val(a));
     else if (a === "--etherscan-key") apiKey = val(a);
+    else if (a === "--activity") {
+      const next = args[i + 1];
+      if (next && !next.startsWith("-")) {
+        i++;
+        const v = next.toLowerCase();
+        if (v === "off") activityBlocks = 0;
+        else if (v === "auto") activityBlocks = undefined;
+        else if (/^\d+$/.test(v) && Number(v) > 0) activityBlocks = Number(v);
+        else throw new Error(`--activity takes a block count, "off" or "auto" — not "${next}".`);
+      } else {
+        activityBlocks = 300; // bare --activity means the default window
+      }
+    }
     else if (a === "--probe-via") {
       const v = val(a).toLowerCase();
       if (v !== "address" && v !== "implementation") throw new Error(`--probe-via takes "address" or "implementation", not "${v}".`);
@@ -725,10 +745,14 @@ export async function runSelectorCli(args: string[]): Promise<number> {
       console.log(
         "Usage: minter --selectors <ca> --chain <key> [--rpc <url>] [--etherscan-key <key>]\n" +
         "       [--abi-file <path> | --abi-url <url> | --abi-from-site <origin>] [--abi-contract <name>]\n" +
-        "       [--probe all|run|<n,n,…>|0x…,…] [--probe-via address|implementation]\n\n" +
+        "       [--probe all|run|<n,n,…>|0x…,…] [--probe-via address|implementation]\n" +
+        "       [--activity [blocks]|off|auto]\n\n" +
         "Discovery reads the bytecode and calls nothing. Probing is opt-in and only\n" +
         "calls the rows you name: --probe all, --probe run, --probe 2,5,9 (indices from\n" +
-        "the table) or --probe 0x08dc9f42,0x18160ddd. Bare --probe asks, on a terminal."
+        "the table) or --probe 0x08dc9f42,0x18160ddd. Bare --probe asks, on a terminal.\n\n" +
+        "--activity reads the last N blocks and lists what the chain actually called on\n" +
+        "this contract (top-level txs only), with revert counts. It runs concurrently with\n" +
+        "the probes, defaults to 300 blocks when probing, and is off on a pure discovery pass."
       );
       return 0;
     } else if (!a.startsWith("-") && !address) address = a;
@@ -756,14 +780,45 @@ export async function runSelectorCli(args: string[]): Promise<number> {
     rpc, apiKey: apiKey ?? process.env.ETHERSCAN_API_KEY,
     abi: supplied?.abi, abiLabel: supplied?.label,
     probe: "none",
+    probeVia,
   });
+
+  // The call tally is independent of the probes — it reads blocks, they call the
+  // contract — so it starts here and is collected after the table is printed.
+  // While a probe pass runs, "what is actually being called" is already on its
+  // way instead of costing a second round trip afterwards.
+  const wantedBlocks = activityBlocks === undefined ? (probeArg !== null ? 150 : 0) : activityBlocks;
+  const activity: Promise<CallActivity | null> =
+    wantedBlocks > 0
+      ? (console.log(
+          chalk.gray(
+            `  ↳ reading the last ${wantedBlocks} block(s) for call activity (runs while the probes do; --activity off skips it)`
+          )
+        ),
+        traceCalls({ contract: address, chainKey: chain.key, blocks: wantedBlocks, rpcUrls: rpc }).catch(
+          () => null
+        ))
+      : Promise.resolve(null);
+
+  async function printActivity(): Promise<void> {
+    const tally = await activity;
+    if (!tally) return;
+    // Names come from the report's own rows, so the tally never invents a
+    // signature the dispatch table does not already show.
+    const nameOf = (selector: string): string | null => {
+      const row = discovery.rows.find((r) => r.selector.toLowerCase() === selector.toLowerCase());
+      return row?.signature ?? null;
+    };
+    printCallActivity(tally, (line) => console.log(chalk.gray(line)), nameOf);
+  }
 
   let report = discovery;
   if (probeArg !== null) {
     const wanted = await resolveProbeSpec(probeArg, discovery);
     if (!wanted.length) {
       printSelectorReport(discovery, chain);
-      console.log(chalk.yellow("  Nothing selected to probe — no function was called.\n"));
+      console.log(chalk.yellow("  Nothing selected to probe — no function was called."));
+      await printActivity();
       return 0;
     }
     // Second pass, same code, only the chosen rows called. Re-reading the code
@@ -776,5 +831,7 @@ export async function runSelectorCli(args: string[]): Promise<number> {
     });
   }
   printSelectorReport(report, chain);
+  await printActivity();
+
   return report.constantCount || report.publishedNotDispatched ? 0 : 1;
 }
