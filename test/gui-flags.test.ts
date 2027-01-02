@@ -78,6 +78,10 @@ const NOT_A_FIELD: Record<string, Record<string, string>> = {
     "--supply": "the command is already the supply path; the flag only matters to --lp-create",
   },
   confirm: { "--file": "a second spelling of --log, which is the field" },
+  challenge: {
+    "--events":
+      "the window appends --events json itself to draw the fleet table; there is nothing for a person to choose",
+  },
 };
 
 function flagsOf(modulePath: string): Set<string> {

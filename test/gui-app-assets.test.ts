@@ -47,7 +47,9 @@ describe("app assets", () => {
     ];
     expect(candidates).toContain(path.resolve(RENDERER_DIR));
     expect(fs.existsSync(path.join(RENDERER_DIR, "index.html"))).toBe(true);
-    for (const file of ["index.html", "app.css", "app.js", "view-model.js"]) {
+    // fleet.js is loaded by index.html; a renderer that forgot to copy it would
+    // ship a window whose Fleet tab never fills.
+    for (const file of ["index.html", "app.css", "app.js", "view-model.js", "fleet.js"]) {
       expect(fs.existsSync(path.join(RENDERER_DIR, file)), `${file} is missing`).toBe(true);
     }
   });

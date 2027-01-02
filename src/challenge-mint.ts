@@ -30,6 +30,7 @@ import { chainsWithCode, isContract } from "./contract-verify";
 import { scanWithBundles } from "./site-scanner";
 import { swallow } from "./swallow";
 import { simulateTx } from "./simulate";
+import { createEventSink } from "./run-events";
 import {
   fleetSummaryLines,
   newLedger,
@@ -460,6 +461,14 @@ interface ChallengeCliArgs {
   parallel: number;
   /** Time budget in ms; undefined = keep firing until the set is spent. */
   forMs?: number;
+  /**
+   * Emit the run as JSON lines on stdout, and move prose to stderr.
+   *
+   * The window needs the run as data; a terminal wants it as prose. Doing both
+   * on one stream would make neither parseable, which is why the split is a
+   * flag rather than a format negotiation.
+   */
+  events: boolean;
 }
 
 /** "30s" | "5m" | "900" | "1h" → milliseconds. Throws on anything else. */
@@ -476,7 +485,7 @@ export function parseDuration(raw: string): number {
 function parseChallengeArgs(args: string[]): ChallengeCliArgs {
   const out: ChallengeCliArgs = {
     url: null, chain: null, mints: null, count: 1, wallets: null,
-    dryRun: false, force: false, timeoutMs: 15_000, parallel: 3,
+    dryRun: false, force: false, timeoutMs: 15_000, parallel: 3, events: false,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -491,6 +500,11 @@ function parseChallengeArgs(args: string[]): ChallengeCliArgs {
       out.parallel = Math.min(16, n);
     }
     else if (a === "--for") out.forMs = parseDuration(args[++i] ?? "");
+    else if (a === "--events") {
+      const v = String(args[++i] ?? "").toLowerCase();
+      if (v !== "json") throw new Error(`--events takes "json", not "${v}".`);
+      out.events = true;
+    }
     else if (a === "--wallets") out.wallets = args[++i] ?? null;
     else if (a === "--timeout") out.timeoutMs = Number(args[++i] ?? 15000) || 15000;
     else if (a === "--dry-run") out.dryRun = true;
@@ -534,6 +548,12 @@ drop (NULL on Ink), 5,068 mints came from 5,064 wallets at a median tip of
     return opts.url ? 0 : 2;
   }
 
+  // Two streams, one meaning: events are the run, prose is the commentary. When
+  // `--events json` is on, everything human goes to stderr so stdout stays
+  // machine-readable even if a library logs something unexpected.
+  const events = createEventSink((line) => process.stdout.write(line + "\n"));
+  const say = opts.events ? (...parts: unknown[]) => console.error(...parts) : (...parts: unknown[]) => say(...parts);
+
   const { promptWalletChoice } = await import("./wallet-pick");
   const choice = await promptWalletChoice(opts.wallets);
   if (!choice?.wallets?.length) return 1;
@@ -541,16 +561,16 @@ drop (NULL on Ink), 5,068 mints came from 5,064 wallets at a median tip of
   const walletAddress = getAddress(signer.address);
   const base = challengeBase(opts.url);
 
-  console.log(chalk.bold.magenta("\n── CHALLENGE-GATED MINT ──"));
-  console.log(chalk.gray(`  Site:   ${base}`));
-  console.log(chalk.gray(`  Wallet: ${walletAddress}`));
+  say(chalk.bold.magenta("\n── CHALLENGE-GATED MINT ──"));
+  say(chalk.gray(`  Site:   ${base}`));
+  say(chalk.gray(`  Wallet: ${walletAddress}`));
 
   // What does the site say about supply, and what does the chain say?
   let status: DropStatus | null = null;
   try {
     status = await fetchStatus({ baseUrl: base, wallet: walletAddress, timeoutMs: opts.timeoutMs });
   } catch (e: any) {
-    console.log(chalk.yellow(`  ⚠ status endpoint: ${e?.message ?? e} (continuing — the challenge is the authority)`));
+    say(chalk.yellow(`  ⚠ status endpoint: ${e?.message ?? e} (continuing — the challenge is the authority)`));
   }
 
   const target = await resolveChallengeTarget({
@@ -561,22 +581,22 @@ drop (NULL on Ink), 5,068 mints came from 5,064 wallets at a median tip of
   });
   const chain = resolveChain(target.chainKey);
   if (!chain) return 2;
-  console.log(chalk.gray(`  Contract: ${target.contract} on ${chain.name}`));
+  say(chalk.gray(`  Contract: ${target.contract} on ${chain.name}`));
   if (!(await isContract(target.contract, chain.chainId))) {
-    console.log(chalk.red(`  ✗ ${target.contract} has no code on ${chain.name}. Nothing was sent.`));
+    say(chalk.red(`  ✗ ${target.contract} has no code on ${chain.name}. Nothing was sent.`));
     return 2;
   }
 
   // Supply: the site's flags have been stale on a live drop, so read the chain too.
   const onchain = await readOnchainSupply(target.contract, chain.chainId).catch(() => ({ onchainTotal: null, onchainMax: null }));
   const verdict = supplyVerdict(status, onchain);
-  console.log(chalk.gray(`  Supply: ${verdict.line}`));
+  say(chalk.gray(`  Supply: ${verdict.line}`));
   if (verdict.exhausted && !opts.force) {
-    console.log(chalk.red(`\n  ✗ ${verdict.line} — there is nothing to mint. Nothing was sent.`));
-    console.log(chalk.gray(`    A voucher would be refused by the site's own answer endpoint. --force asks anyway.\n`));
+    say(chalk.red(`\n  ✗ ${verdict.line} — there is nothing to mint. Nothing was sent.`));
+    say(chalk.gray(`    A voucher would be refused by the site's own answer endpoint. --force asks anyway.\n`));
     return 1;
   }
-  if (verdict.exhausted) console.log(chalk.yellow("  ⚠ counters say closed, but --force was given: asking anyway"));
+  if (verdict.exhausted) say(chalk.yellow("  ⚠ counters say closed, but --force was given: asking anyway"));
 
   const provider = rpcProvider(chain.rpc.public[0], chain.chainId, { staticNetwork: true });
 
@@ -679,30 +699,51 @@ drop (NULL on Ink), 5,068 mints came from 5,064 wallets at a median tip of
     },
 
     log(tag: string, line: string) {
-      console.log(chalk.gray(`  [${tag}] ${line}`));
+      say(chalk.gray(`  [${tag}] ${line}`));
     },
   };
 
-  console.log(
+  say(
     chalk.gray(
       `  Fleet:  ${ledgers.length} wallet(s) · ${opts.parallel} at a time · ${opts.count} mint(s) each` +
         (opts.forMs ? ` · budget ${(opts.forMs / 1000).toFixed(0)}s` : " · until the set is spent")
     )
   );
-  if (opts.dryRun) console.log(chalk.yellow("  ◆ dry run — every voucher is solved and printed, nothing is signed."));
+  if (opts.dryRun) say(chalk.yellow("  ◆ dry run — every voucher is solved and printed, nothing is signed."));
+
+  events.emit({
+    t: "run-start",
+    at: Date.now(),
+    action: "challenge",
+    wallets: ledgers.map((l) => ({ address: l.address, goal: l.goal })),
+    parallel: opts.parallel,
+    ...(opts.forMs ? { budgetMs: opts.forMs } : {}),
+    ...(opts.dryRun ? { dryRun: true } : {}),
+  });
 
   const summary = await runFleet(ledgers, deps, {
     concurrency: opts.parallel,
     deadline: opts.forMs ? Date.now() + opts.forMs : undefined,
     dryRun: opts.dryRun,
+    onEvent: (event) => events.emit(event),
   });
 
-  console.log("");
+  events.emit({
+    t: "run-end",
+    at: Date.now(),
+    minted: summary.minted,
+    sends: summary.sendsAttempted,
+    refused: summary.rejectedVouchers,
+    stopped: summary.stopped,
+    elapsedMs: summary.elapsedMs,
+  });
+
+  say("");
   for (const line of fleetSummaryLines(summary)) {
     const failed = /given-up|failed/.test(line);
-    console.log(failed ? chalk.yellow(`  ${line.trim()}`) : chalk.gray(`  ${line.trim()}`));
+    say(failed ? chalk.yellow(`  ${line.trim()}`) : chalk.gray(`  ${line.trim()}`));
   }
-  console.log("");
+  say("");
   if (opts.dryRun) return 0;
   return summary.minted > 0 ? 0 : 1;
 }

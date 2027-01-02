@@ -14,6 +14,8 @@ import { CLI_ENTRY } from "./paths";
 import { randomBytes } from "node:crypto";
 import { ACTIONS, actionById, actionsWithFlags, buildArgv, type GuiAction } from "../actions";
 import { checkWalletPassphrase, type WalletPassCheck } from "../wallet-check";
+import { loadKeysFromFile, readWalletFilePath } from "../../wallet-file";
+import { Wallet } from "ethers";
 import { WALLET_LOCKED_EXIT } from "../../wallet-gate";
 import { buildCommit, buildStamp, buildVersion } from "../../build-identity";
 import { probePickedContracts } from "../../hot-cli";
@@ -147,6 +149,18 @@ export function shellQuote(token: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(token) ? token : `'${token.replace(/'/g, `'\\''`)}'`;
 }
 
+/**
+ * Append `--events json` for actions that support it.
+ *
+ * Done here, once, so the argv the window shows is the argv the child gets — the
+ * preview and the run must never disagree about what is about to happen.
+ */
+function withEvents(action: GuiAction, argv: string[]): string[] {
+  if (!action.events) return argv;
+  if (argv.includes("--events")) return argv;
+  return [...argv, "--events", "json"];
+}
+
 export class GuiDriver {
   private readonly execPath: string;
   private readonly runAsNode: boolean;
@@ -206,7 +220,8 @@ export class GuiDriver {
   preview(actionId: string, values: Record<string, unknown>): { argv: string[]; warnings: string[] } {
     const action = actionById(actionId);
     if (!action) throw new Error(`unknown action: ${actionId}`);
-    return buildArgv(action, values);
+    const built = buildArgv(action, values);
+    return { ...built, argv: withEvents(action, built.argv) };
   }
 
   // ── wallet ─────────────────────────────────────────────────────────────────
@@ -250,6 +265,38 @@ export class GuiDriver {
     return { held: !!this.walletPassphrase, wallet: this.walletReport };
   }
 
+  /**
+   * The addresses the CLI would use, and nothing else.
+   *
+   * Derived here so the window can price a run without a child, and so a
+   * private key never crosses IPC — the whole point of keeping the passphrase in
+   * this process. `status` mirrors `loadKeysFromFile`, because "no addresses"
+   * has three meanings (no file, locked, malformed) and the window must not
+   * print the same sentence for all of them.
+   */
+  walletAddresses(): { addresses: string[]; status: string; detail?: string } {
+    const filePath = process.env.WALLETS_FILE || "wallets.json";
+    const text = readWalletFilePath(filePath);
+    if (text == null) return { addresses: [], status: "absent", detail: `no wallet file at ${filePath}` };
+    const loaded = loadKeysFromFile(filePath, text, this.walletPassphrase);
+    if (!loaded.keys.length) {
+      return { addresses: [], status: loaded.status, ...(loaded.detail ? { detail: loaded.detail } : {}) };
+    }
+    const addresses: string[] = [];
+    const seen = new Set<string>();
+    for (const key of loaded.keys) {
+      try {
+        const address = new Wallet(key).address;
+        if (seen.has(address)) continue;
+        seen.add(address);
+        addresses.push(address);
+      } catch {
+        /* a malformed key is not an address; it is already reported by status */
+      }
+    }
+    return { addresses, status: loaded.status, ...(loaded.detail ? { detail: loaded.detail } : {}) };
+  }
+
   /** Tests only: skip the file check and hold a passphrase directly. */
   _holdPassphraseForTest(pass: string | null): void {
     this.walletPassphrase = pass;
@@ -269,7 +316,9 @@ export class GuiDriver {
     const action = actionById(actionId);
     if (!action) throw new Error(`unknown action: ${actionId}`);
 
-    const { argv, warnings } = buildArgv(action, values);
+    const built = buildArgv(action, values);
+    const argv = withEvents(action, built.argv);
+    const warnings = built.warnings;
     const id = randomBytes(6).toString("hex");
     const job: Job = {
       id,

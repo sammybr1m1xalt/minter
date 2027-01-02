@@ -32,6 +32,12 @@ export interface MinterBridge {
    */
   probe: (actionId: string, values: Record<string, unknown>, addresses: string[]) => Promise<unknown>;
   stop: (jobId: string) => Promise<boolean>;
+  /**
+   * Price a run before it starts: balances, fee data, supply, and whether each
+   * selected wallet can pay for its own mint. Addresses only — a private key
+   * never crosses this bridge.
+   */
+  preflight: (actionId: string, values: Record<string, unknown>) => Promise<unknown>;
   listJobs: () => Promise<unknown[]>;
   replay: (jobId: string) => Promise<unknown>;
   onLine: (cb: (payload: { jobId: string } & Line) => void) => Unsubscribe;
@@ -52,6 +58,7 @@ const bridge: MinterBridge = {
   run: (actionId, values) => ipcRenderer.invoke("run:start", actionId, values),
   probe: (actionId, values, addresses) => ipcRenderer.invoke("run:probe", actionId, values, addresses),
   stop: (jobId) => ipcRenderer.invoke("run:stop", jobId),
+  preflight: (actionId, values) => ipcRenderer.invoke("preflight", actionId, values),
   listJobs: () => ipcRenderer.invoke("jobs:list"),
   replay: (jobId) => ipcRenderer.invoke("jobs:replay", jobId),
 

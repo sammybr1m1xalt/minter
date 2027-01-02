@@ -353,6 +353,34 @@ the header line, and it widens itself to make room:
 
 ![The Table view of a selector report](img/gui-table.png)
 
+### The Fleet view — a run as wallets, not as prose
+
+A challenge run is a fleet: every selected wallet goes `solve → simulate → send →
+confirm`, and the wallets move at the same time. Printed, that is interleaved
+prose nobody can scan, and the one question that matters — *which wallets have a
+token?* — is the hardest to answer. So such a run is shown twice, from the same
+data:
+
+- **Output** keeps the human lines, which now arrive on **stderr**;
+- **Fleet** is a table built from the run's **JSON event stream** on **stdout**
+  (`--events json`, which the window appends for actions that declare
+  `events: true` — there is nothing to choose). One row per wallet: state chip,
+  `minted/goal`, the token id, the block, and the reason it stopped. The tab
+  appears with the first run that can fill it, and the headline answers the whole
+  run in a line: `1 mint(s) from 1/2 wallet(s) · 1 voucher(s) refused before
+  sending · stopped: sold-out`.
+
+The window never parses a log line to draw that table. A field is a promise; a
+sentence is not — rewording a log line would silently blank the panel.
+
+**Preflight, before anything is signed.** On a challenge action the console
+toolbar gains **preflight**: it reads the wallets' addresses (never keys — they
+stay in the main process), their balances, the fee data and the remaining supply,
+and answers one question: *can each wallet pay for its own mint?* It says what it
+cannot know: a challenge voucher carries the price and does not exist until the
+puzzle is answered, so an unpriced run makes **no** funding claim rather than
+guessing, and an unreadable balance is a warning, never a pass.
+
 **Every pane resizes.** Drag the hairline strip between the action list and the sheet,
 or between the sheet and the console — or focus it with `Tab` and use `←`/`→`
 (`Shift` for a long step, `Home`/`End` for the extremes). Double-click a strip (or

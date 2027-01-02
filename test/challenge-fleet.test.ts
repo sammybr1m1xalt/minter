@@ -323,3 +323,52 @@ describe("the run ends with a ledger, not a scroll", () => {
     expect(walletTag("0x1234")).toBe("0x1234");
   });
 });
+
+// ── The stream the window actually draws ────────────────────────────────────
+//
+// The engine emits events, the renderer reduces them. Both halves are tested
+// above and below, but a run is only legible if they agree — so this test feeds
+// real engine events through the real renderer reducer, with no network and no
+// hand-written fixture in between.
+
+describe("engine events feed the window's fleet table", () => {
+  it("produces one row per wallet, with tokens and reasons in the right places", async () => {
+    const Fleet = (await import("../src/gui/app/renderer/fleet.js")).default;
+    const state = Fleet.createState();
+    const d = deps({
+      send: async (address) =>
+        address === B
+          ? { hash: "0xbad", status: 0, blockNumber: 3 }
+          : { hash: "0xgood", status: 1, blockNumber: 42, tokenId: "7" },
+    });
+    const ledgers = [A, B].map((a) => newLedger(a));
+    const summary = await runFleet(ledgers, d, {
+      concurrency: 1,
+      maxVoucherRetries: 0,
+      onEvent: (event) => Fleet.apply(state, event),
+    });
+    expect(summary.minted).toBe(1);
+    expect(Fleet.rows(state)).toHaveLength(2);
+    expect(Fleet.headline(state)).toMatch(/1 mint\(s\) from 1\/2 wallet\(s\)/);
+    const minted = Fleet.rows(state).find((r: any) => r.minted > 0);
+    expect(Fleet.tokenLabel(minted)).toBe("7");
+    expect(Fleet.blockLabel(minted)).toBe("42");
+    const failed = Fleet.rows(state).find((r: any) => r.minted === 0);
+    expect(failed.state).toBe("failed");
+    expect(Fleet.stateLevel(failed.state)).toBe("bad");
+  });
+
+  it("survives the window going away mid-run", async () => {
+    // The renderer is not the run: an event sink that throws must not stop a mint.
+    let calls = 0;
+    const summary = await runFleet([newLedger(A)], deps(), {
+      concurrency: 1,
+      onEvent: () => {
+        calls++;
+        throw new Error("window closed");
+      },
+    });
+    expect(summary.minted).toBe(1);
+    expect(calls).toBeGreaterThan(0);
+  });
+});

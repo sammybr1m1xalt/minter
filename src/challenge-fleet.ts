@@ -27,6 +27,7 @@
 // the policies above are tested against fakes rather than against a live drop.
 
 import { swallow } from "./swallow";
+import type { RunEvent } from "./run-events";
 
 export type WalletState = "queued" | "solving" | "simulating" | "sending" | "confirmed" | "failed" | "given-up";
 
@@ -121,6 +122,14 @@ export interface FleetOptions {
   now?: () => number;
   /** Called once per mint, for a live table or a log line. */
   onMint?(ledger: WalletLedger, result: FleetSendResult): void;
+  /**
+   * State transitions as data.
+   *
+   * The window draws its fleet table from these, so it never has to parse a log
+   * line — a rewording would otherwise blank the panel. Failures here are
+   * swallowed: describing a run must never be able to stop one.
+   */
+  onEvent?(event: RunEvent): void;
 }
 
 export interface FleetSummary {
@@ -174,6 +183,27 @@ export async function runFleet(
     }
   };
 
+  const emit = (event: RunEvent) => {
+    try {
+      opts.onEvent?.(event);
+    } catch (e) {
+      swallow(e, "challenge-fleet.ts:onEvent");
+    }
+  };
+  /** Every state change goes through here, so the stream cannot miss one. */
+  const setState = (ledger: WalletLedger, state: WalletState) => {
+    if (ledger.state === state) return;
+    ledger.state = state;
+    emit({
+      t: "wallet",
+      at: Date.now(),
+      wallet: ledger.address,
+      state,
+      minted: ledger.minted,
+      goal: ledger.goal,
+    });
+  };
+
   const stopped = () => stop !== null;
   const stopWith = (why: FleetSummary["stopped"]) => {
     if (!stop) stop = why;
@@ -184,13 +214,13 @@ export async function runFleet(
     const tag = walletTag(ledger.address);
     while (ledger.minted < ledger.goal) {
       if (stopped()) {
-        ledger.state = "given-up";
+        setState(ledger, "given-up");
         ledger.reason ??= `run stopped: ${stop}`;
         return;
       }
       if (opts.deadline != null && (opts.now ?? Date.now)() >= opts.deadline) {
         stopWith("deadline");
-        ledger.state = "given-up";
+        setState(ledger, "given-up");
         ledger.reason ??= "time budget reached";
         return;
       }
@@ -201,7 +231,7 @@ export async function runFleet(
         });
         if (left === 0) {
           stopWith("supply-empty");
-          ledger.state = "given-up";
+          setState(ledger, "given-up");
           ledger.reason ??= "the contract says supply is gone";
           return;
         }
@@ -213,20 +243,21 @@ export async function runFleet(
       while (!voucher && solveAttempts < maxSolveRetries) {
         if (stopped()) break;
         solveAttempts++;
-        ledger.state = "solving";
+        setState(ledger, "solving");
         try {
           voucher = await deps.solve(ledger.address, solveAttempts);
           ledger.solves++;
         } catch (e: any) {
           if (isFinalError(e)) {
             stopWith("sold-out");
-            ledger.state = "given-up";
+            setState(ledger, "given-up");
             ledger.reason = messageOf(e);
             return;
           }
           say(tag, `solve ${solveAttempts}/${maxSolveRetries} failed: ${messageOf(e)}`);
+          emit({ t: "note", at: Date.now(), wallet: ledger.address, line: `solve ${solveAttempts}/${maxSolveRetries} failed: ${messageOf(e)}` });
           if (solveAttempts >= maxSolveRetries) {
-            ledger.state = "failed";
+            setState(ledger, "failed");
             ledger.reason = `could not solve a challenge: ${messageOf(e)}`;
             return;
           }
@@ -234,17 +265,17 @@ export async function runFleet(
       }
       if (!voucher) {
         if (stopped()) {
-          ledger.state = "given-up";
+          setState(ledger, "given-up");
           ledger.reason ??= `run stopped: ${stop}`;
         } else {
-          ledger.state = "failed";
+          setState(ledger, "failed");
           ledger.reason ??= "no voucher after the retry budget";
         }
         return;
       }
 
       if (opts.dryRun) {
-        ledger.state = "confirmed";
+        setState(ledger, "confirmed");
         ledger.reason = "dry run — voucher solved, nothing sent";
         say(tag, `voucher ready (${voucher.note ?? `${voucher.data.length / 2 - 1} bytes`}) — dry run, not sent`);
         return;
@@ -255,15 +286,21 @@ export async function runFleet(
       // Per-wallet, because a voucher is bound to the address that asked for it.
       // A definitive revert is information: this voucher is spent, expired, or
       // the wallet is capped — solve again rather than pay gas to learn it.
-      ledger.state = "simulating";
+      setState(ledger, "simulating");
       const sim = await deps.simulate(ledger.address, voucher).catch((e) => {
         return { ok: false, reverted: false, indeterminate: true, reason: messageOf(e) } as FleetSimulation;
       });
       if (sim.reverted) {
         ledger.rejectedVouchers++;
         say(tag, `voucher would revert (${sim.reason ?? "no reason given"}) — not sending it`);
+        emit({
+          t: "voucher-refused",
+          at: Date.now(),
+          wallet: ledger.address,
+          reason: sim.reason ?? "no reason given",
+        });
         if (ledger.rejectedVouchers > maxVoucherRetries) {
-          ledger.state = "failed";
+          setState(ledger, "failed");
           ledger.reason = `every voucher reverts (${sim.reason ?? "no reason given"})`;
           return;
         }
@@ -273,16 +310,22 @@ export async function runFleet(
         // A dead endpoint is "we could not tell". Sending is the lesser risk: a
         // voucher expires in minutes, and a refusal here costs the window.
         say(tag, `simulation unavailable (${sim.reason ?? "no answer"}) — sending anyway`);
+        emit({
+          t: "note",
+          at: Date.now(),
+          wallet: ledger.address,
+          line: `simulation unavailable (${sim.reason ?? "no answer"}) — sent anyway`,
+        });
       }
 
       // ── Send ─────────────────────────────────────────────────────────────
-      ledger.state = "sending";
+      setState(ledger, "sending");
       ledger.sendsAttempted++;
       let sent: FleetSendResult;
       try {
         sent = await deps.send(ledger.address, voucher);
       } catch (e: any) {
-        ledger.state = "failed";
+        setState(ledger, "failed");
         ledger.reason = `send failed: ${messageOf(e)}`;
         say(tag, `send failed: ${messageOf(e)}`);
         return;
@@ -293,7 +336,7 @@ export async function runFleet(
         ledger.rejectedVouchers++;
         say(tag, `reverted in block ${sent.blockNumber ?? "?"} — solving a fresh challenge`);
         if (ledger.rejectedVouchers > maxVoucherRetries) {
-          ledger.state = "failed";
+          setState(ledger, "failed");
           ledger.reason = `reverted ${ledger.rejectedVouchers}× on-chain`;
           return;
         }
@@ -303,18 +346,28 @@ export async function runFleet(
       ledger.hashes.push(sent.hash);
       if (sent.blockNumber != null) ledger.blocks.push(sent.blockNumber);
       if (sent.tokenId) ledger.tokens.push(sent.tokenId);
-      ledger.state = ledger.minted >= ledger.goal ? "confirmed" : "queued";
+      setState(ledger, ledger.minted >= ledger.goal ? "confirmed" : "queued");
       say(
         tag,
         `minted${sent.tokenId ? ` token ${sent.tokenId}` : ""} in block ${sent.blockNumber ?? "?"} (${ledger.minted}/${ledger.goal})`
       );
+      emit({
+        t: "mint",
+        at: Date.now(),
+        wallet: ledger.address,
+        tokenId: sent.tokenId ?? null,
+        block: sent.blockNumber ?? null,
+        hash: sent.hash,
+        minted: ledger.minted,
+        goal: ledger.goal,
+      });
       try {
         opts.onMint?.(ledger, sent);
       } catch (e) {
         swallow(e, "challenge-fleet.ts:onMint");
       }
     }
-    if (ledger.minted >= ledger.goal) ledger.state = "confirmed";
+    if (ledger.minted >= ledger.goal) setState(ledger, "confirmed");
   };
 
   // ── Worker pool ──────────────────────────────────────────────────────────
@@ -328,7 +381,7 @@ export async function runFleet(
         await workWallet(ledger);
       } catch (e: any) {
         // The engine never takes the run down with one wallet.
-        ledger.state = "failed";
+        setState(ledger, "failed");
         ledger.reason = messageOf(e);
         swallow(e, "challenge-fleet.ts:workWallet");
       }
@@ -339,9 +392,21 @@ export async function runFleet(
   // Any wallet the pool never reached (stopped early) is still accounted for.
   for (const ledger of ledgers) {
     if (ledger.state === "queued") {
-      ledger.state = "given-up";
+      setState(ledger, "given-up");
       ledger.reason ??= stop ? `run stopped: ${stop}` : "not reached";
     }
+  }
+
+  for (const ledger of ledgers) {
+    emit({
+      t: "wallet-end",
+      at: Date.now(),
+      wallet: ledger.address,
+      state: ledger.state,
+      minted: ledger.minted,
+      goal: ledger.goal,
+      ...(ledger.reason ? { reason: ledger.reason } : {}),
+    });
   }
 
   const minted = ledgers.reduce((n, l) => n + l.minted, 0);

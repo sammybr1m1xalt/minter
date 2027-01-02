@@ -19,6 +19,7 @@
 import { app, BrowserWindow, ipcMain, session, shell } from "electron";
 import * as path from "node:path";
 import { GuiDriver } from "./driver";
+import { actionById } from "../actions";
 import { CLI_ENTRY, ICON_PATH, PRELOAD_PATH, RENDERER_DIR } from "./paths";
 
 // Re-exported so the packaged app and its tests share one definition.
@@ -135,6 +136,32 @@ function registerIpc(): void {
     return { held: false };
   });
   ipcHandle("wallet:state", () => d.walletState());
+
+  /**
+   * Price a run before it starts.
+   *
+   * Addresses only, from the driver: keys stay in this process, as they do for a
+   * child. The card is advisory — it never blocks a run, it tells the operator
+   * which wallets cannot pay for themselves before they lose the drop.
+   */
+  ipcHandle("preflight", async (actionId: string, values: Record<string, unknown>) => {
+    try {
+      const { gatherPreflight, toWire } = await import("../preflight");
+      const action = actionById(actionId);
+      if (!action) return { ok: false, error: `unknown action: ${actionId}` };
+      const { addresses, status, detail } = d.walletAddresses();
+      const chainKey = String((values as any)?.chain ?? "") || null;
+      const report = await gatherPreflight({
+        chainKey: chainKey ?? "",
+        contract: (values as any)?.mints ? String((values as any).mints) : null,
+        wallets: addresses,
+        mintsPerWallet: Number((values as any)?.count ?? 1) || 1,
+      });
+      return { ok: true, report: toWire(report), wallets: { count: addresses.length, status, detail } };
+    } catch (e: any) {
+      return { ok: false, error: e?.message ?? String(e) };
+    }
+  });
 
   ipcHandle("run:probe", (actionId: string, values: Record<string, unknown>, addresses: string[]) => {
     try {

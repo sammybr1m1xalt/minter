@@ -95,6 +95,15 @@
   // line) becomes the thing that makes the app feel slow.
   const MAX_LINES = 6000;
 
+  // The fleet panel is driven by the run's event stream (src/run-events.ts), not
+  // by its prose. Kept beside `state` rather than inside it: it is derived data,
+  // rebuilt from events, and must never be mistaken for the document model.
+  const fleet = {
+    state: MinterFleet.createState(),
+    dirty: false,
+    timer: null,
+  };
+
   // ── helpers ────────────────────────────────────────────────────────────────
 
   function el(tag, cls, text) {
@@ -1385,12 +1394,155 @@
     node.textContent = word === "running" ? "running" : word === "ok" ? "exit 0" : word;
   }
 
+  /** The Preflight button appears only where a run could be priced. */
+  function paintPreflightButton() {
+    const btn = $("preflight-btn");
+    if (!btn) return;
+    btn.hidden = !(state.selected && state.selected.events);
+  }
+
+  // ── fleet panel ────────────────────────────────────────────────────────────
+
+  /** Coalesce repaints: an event stream can arrive faster than a frame. */
+  function scheduleFleetPaint() {
+    fleet.dirty = true;
+    if (fleet.timer) return;
+    fleet.timer = setTimeout(() => {
+      fleet.timer = null;
+      if (fleet.dirty) paintFleet();
+    }, 120);
+  }
+
+  function resetFleet() {
+    fleet.state = MinterFleet.createState();
+    fleet.dirty = true;
+    paintFleet();
+  }
+
+  function paintFleet() {
+    fleet.dirty = false;
+    const host = $("fleetv");
+    if (!host) return;
+    host.textContent = "";
+    const state = fleet.state;
+    const has = state.started && state.order.length > 0;
+    // The tab appears with the run that can fill it, so the window never offers a
+    // panel that would be permanently empty.
+    const tab = $("tab-fleet");
+    if (tab) tab.hidden = !has;
+    if (!has) {
+      host.hidden = true;
+      return;
+    }
+
+    const head = el("div", "fleet-head");
+    head.appendChild(el("span", "fleet-title", MinterFleet.headline(state)));
+    const meta = [];
+    if (state.parallel) meta.push(`${state.parallel} at a time`);
+    if (state.dryRun) meta.push("dry run");
+    if (state.budgetMs) meta.push(`budget ${Math.round(state.budgetMs / 1000)}s`);
+    if (state.elapsedMs != null) meta.push(`${(state.elapsedMs / 1000).toFixed(1)}s`);
+    if (meta.length) head.appendChild(el("span", "fleet-meta", meta.join(" · ")));
+    host.appendChild(head);
+
+    const table = el("table", "fleet-table");
+    const thead = el("thead");
+    const hr = el("tr");
+    for (const label of ["Wallet", "State", "Mints", "Token", "Block", "Why"]) hr.appendChild(el("th", "", label));
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    const tbody = el("tbody");
+    for (const row of MinterFleet.rows(state)) {
+      const tr = el("tr", `fleet-row ${MinterFleet.stateLevel(row.state)}`.trim());
+      const wallet = el("td", "mono", MinterFleet.shortAddress(row.address));
+      wallet.title = row.address;
+      tr.appendChild(wallet);
+      const chip = el("td");
+      chip.appendChild(el("span", `chip ${MinterFleet.stateLevel(row.state)}`.trim(), row.state));
+      tr.appendChild(chip);
+      tr.appendChild(el("td", "num", `${row.minted}/${row.goal}`));
+      tr.appendChild(el("td", "mono", MinterFleet.tokenLabel(row) || "—"));
+      tr.appendChild(el("td", "mono", MinterFleet.blockLabel(row) || "—"));
+      const why = row.reason || (row.notes.length ? row.notes[row.notes.length - 1] : "");
+      const whyCell = el("td", "dim", why || "");
+      whyCell.title = row.notes.join("\n");
+      tr.appendChild(whyCell);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    host.appendChild(table);
+    host.hidden = false;
+  }
+
+  /** Feed one line to the fleet reducer. Returns true when it was an event. */
+  function absorbRunEvent(line) {
+    const event = MinterFleet.parseEvent(line);
+    if (!event) return false;
+    MinterFleet.apply(fleet.state, event);
+    scheduleFleetPaint();
+    return true;
+  }
+
+  // ── preflight card ─────────────────────────────────────────────────────────
+
+  function paintPreflight(report, wallets) {
+    const host = $("preflight");
+    if (!host) return;
+    host.textContent = "";
+    if (!report) {
+      host.hidden = true;
+      return;
+    }
+    const head = el("div", "preflight-head");
+    head.appendChild(el("span", "preflight-title", report.ready ? "Ready to fire" : "Not ready to fire"));
+    if (wallets && wallets.count != null) head.appendChild(el("span", "fleet-meta", `${wallets.count} wallet(s) loaded`));
+    head.appendChild(el("button", "btn tiny", "dismiss"));
+    head.querySelector("button").addEventListener("click", () => {
+      host.hidden = true;
+    });
+    host.appendChild(head);
+    const list = el("ul", "preflight-lines");
+    for (const line of report.lines || []) {
+      const li = el("li", `preflight-line ${line.level}`.trim(), line.text);
+      list.appendChild(li);
+    }
+    host.appendChild(list);
+    host.hidden = false;
+  }
+
+  async function runPreflight() {
+    const action = state.selected;
+    if (!action || !action.events) return;
+    if (!api.preflight) {
+      // An older main process, or a test harness: say so instead of throwing.
+      toast("this window cannot price a run — restart the app", "warn", "preflight");
+      return;
+    }
+    const values = VM.collect(action, state.values);
+    let res;
+    try {
+      res = await api.preflight(action.id, values);
+    } catch (e) {
+      toast(String(e && e.message ? e.message : e), "warn", "preflight failed");
+      return;
+    }
+    if (!res || !res.ok) {
+      toast((res && res.error) || "preflight failed", "warn", "preflight");
+      return;
+    }
+    paintPreflight(res.report, res.wallets);
+    // Only follow the card into the Fleet view when a run has actually populated
+    // it; otherwise switching would hide the console for an empty pane.
+    if (fleet.state.started) setView("fleet");
+  }
+
   function setView(view) {
     state.view = view;
     document.querySelector("main").classList.toggle("table-mode", view === "table");
     $("out").hidden = view !== "console";
     $("tablev").hidden = view !== "table";
     $("runs").hidden = view !== "runs";
+    if ($("fleetv")) $("fleetv").hidden = view !== "fleet" || !fleet.state.started;
     $("out-empty").hidden = view !== "console" || state.lines.length > 0;
     for (const tab of document.querySelectorAll(".tab")) {
       const on = tab.dataset.view === view;
@@ -1399,6 +1551,7 @@
     }
     if (view === "table") renderTable();
     if (view === "runs") void renderRuns();
+    if (view === "fleet") paintFleet();
   }
 
   // ── wallet ─────────────────────────────────────────────────────────────────
@@ -1699,6 +1852,7 @@
     renderSidebar();
     renderForm();
     refresh();
+    paintPreflightButton();
     const first = $("form").querySelector("input:not([type=checkbox]), select, textarea");
     if (first && first.focus) first.focus();
   }
@@ -1870,6 +2024,7 @@
     state.awaitingTarget = null;
     state.prev = previous;
     state.lines = [];
+    resetFleet();
     state.running = true;
     state.lastLineAt = Date.now();
     state.lastExit = null;
@@ -2255,6 +2410,8 @@
     for (const tab of document.querySelectorAll(".tab")) {
       tab.addEventListener("click", () => setView(tab.dataset.view));
     }
+    const preflightBtn = $("preflight-btn");
+    if (preflightBtn) preflightBtn.addEventListener("click", () => void runPreflight());
 
     window.addEventListener("keydown", (e) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -2311,6 +2468,9 @@
         return;
       }
       state.lastLineAt = Date.now();
+      // An event is data, not prose: it fills the fleet table and stays out of the
+      // console, which is where a person reads what happened in words.
+      if (stream === "out" && absorbRunEvent(line)) return;
       state.lines.push({ stream, line });
       appendLine(stream, line);
       if (state.lines.length > MAX_LINES) {

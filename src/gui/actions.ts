@@ -153,6 +153,15 @@ export interface GuiAction {
   canSend?: boolean;
   /** True when the child needs WALLETS_PASSPHRASE to unlock the wallet file. */
   needsWalletPass?: boolean;
+  /**
+   * True when this action can describe itself as JSON events.
+   *
+   * The window appends `--events json` for such actions and draws the live table
+   * from the stream; the human lines arrive on stderr and still fill the console.
+   * It is not a form field because there is nothing to choose: a window that
+   * wants a fleet table always wants events.
+   */
+  events?: boolean;
   fields: ActionField[];
   /** What this action reports, and what a tick on a reported row means. */
   pick?: PickPlan;
@@ -604,6 +613,7 @@ export const ACTIONS: GuiAction[] = [
   {
     id: "challenge",
     label: "Challenge mint — solve the puzzle, mint with the voucher",
+    events: true,
     group: "Mint",
     summary:
       "For drops that gate minting behind a puzzle instead of a public mint(): asks the site for a grid, decodes it, answers it, and submits the signed voucher with mint(price, expiry, signature).",

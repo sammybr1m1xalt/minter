@@ -181,6 +181,7 @@
     <div class="console-head">
       <div class="tabs" role="tablist" aria-label="What the console shows">
         <button class="tab on" role="tab" aria-selected="true" data-view="console">Output</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="fleet" id="tab-fleet" hidden>Fleet</button>
         <button class="tab" role="tab" aria-selected="false" data-view="table">Table</button>
         <button class="tab" role="tab" aria-selected="false" data-view="runs">Runs</button>
       </div>
@@ -190,6 +191,7 @@
           <input id="filter" type="text" placeholder="filter" autocomplete="off" spellcheck="false">
         </label>
         <button id="follow" class="btn tiny on" title="Scroll to the newest line">follow</button>
+        <button id="preflight-btn" class="btn tiny" title="Price this run before firing it" hidden>preflight</button>
         <button id="copy" class="btn tiny" title="Copy the visible output">copy</button>
         <button id="clear" class="btn tiny">clear</button>
       </div>
@@ -214,6 +216,8 @@
         <div id="ask-note" class="ask-note"></div>
       </div>
       <button id="jump-latest" class="jump" type="button" hidden>jump to latest</button>
+      <div id="fleetv" class="fleetv" hidden></div>
+      <div id="preflight" class="preflight" hidden></div>
       <div id="tablev" class="tablev" hidden></div>
       <div id="runs" class="runs" hidden></div>
       <div id="out-empty" class="out-empty">
@@ -242,6 +246,7 @@
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
 <script src="view-model.js"></script>
+<script src="fleet.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

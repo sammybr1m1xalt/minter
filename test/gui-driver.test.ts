@@ -90,6 +90,25 @@ describe("GuiDriver runs", () => {
     expect(spawned[0].env.FORCE_COLOR).toBe("1");
   });
 
+  it("asks a fleet action for its event stream, in the argv it shows and the argv it runs", () => {
+    // The window's fleet table is built from these events. If the flag were added
+    // only at spawn time the preview would describe a different command than the
+    // one about to run — and the panel would stay empty with no explanation.
+    const { driver, spawned } = makeDriver();
+    const preview = driver.preview("challenge", { url: "https://drop.test", chain: "ink" });
+    expect(preview.argv.slice(-2)).toEqual(["--events", "json"]);
+    driver.start("challenge", { url: "https://drop.test", chain: "ink" });
+    expect(spawned[0].argv).toContain("--events");
+    expect(spawned[0].argv[spawned[0].argv.indexOf("--events") + 1]).toBe("json");
+  });
+
+  it("does not add --events to an action that cannot emit them", () => {
+    const { driver, spawned } = makeDriver();
+    expect(driver.preview("doctor", {}).argv).not.toContain("--events");
+    driver.start("doctor", {});
+    expect(spawned[0].argv).not.toContain("--events");
+  });
+
   it("streams lines to listeners and records them on the job", () => {
     const { driver, spawned } = makeDriver();
     const seen: string[] = [];
