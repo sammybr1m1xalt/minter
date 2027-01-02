@@ -1385,6 +1385,67 @@
       });
       host.appendChild(row);
     }
+    await renderHistory(host);
+  }
+
+  /**
+   * Runs from before this window was open.
+   *
+   * The in-memory job list dies with the window; the ledger on disk does not. These
+   * rows are read-only on purpose — the transcript is gone, so there is nothing to
+   * replay, and pretending otherwise would be a click that does nothing. What is
+   * kept is what a person asks afterwards: when, what, how it ended, and what it
+   * minted. The command line is one click away.
+   */
+  async function renderHistory(host) {
+    if (!api.runsHistory) return;
+    let runs = [];
+    try {
+      runs = (await api.runsHistory(20)) || [];
+    } catch (e) {
+      return; // a first run, or a ledger that cannot be read: not an error here
+    }
+    if (!runs.length) return;
+
+    const head = el("div", "r-head hist-head");
+    head.appendChild(el("span", "r-label", "Earlier runs"));
+    head.appendChild(el("span", "r-time", "from the local ledger"));
+    host.appendChild(head);
+
+    for (const run of runs) {
+      const row = el("div", "run-row hist");
+      const head2 = el("div", "r-head");
+      const cls = run.exitCode === null ? "state-run" : run.exitCode === 0 ? "state-ok" : "state-bad";
+      head2.appendChild(el("span", cls, run.exitCode === null ? "killed" : `exit ${run.exitCode}`));
+      head2.appendChild(el("span", "r-label", run.action));
+      row.appendChild(head2);
+      row.appendChild(el("span", "r-time", VM.fmtAgo(Date.now() - run.startedAt)));
+
+      const sub = el("div", "r-sub");
+      sub.appendChild(el("span", null, VM.fmtDuration(run.endedAt - run.startedAt)));
+      const o = run.outcome || null;
+      if (o && typeof o.minted === "number") {
+        // The one number worth reading at a glance: tokens, against the fleet size.
+        sub.appendChild(el("span", null, o.wallets ? `${o.minted}/${o.wallets} minted` : `${o.minted} minted`));
+      }
+      if (o && typeof o.refused === "number" && o.refused > 0) {
+        sub.appendChild(el("span", null, `${o.refused} refused`));
+      }
+      if (o && o.stopped) sub.appendChild(el("span", "dim", o.stopped));
+      row.appendChild(sub);
+
+      row.title = run.argv && run.argv.length ? VM.formatArgv(run.argv) : run.action;
+      row.addEventListener("click", async () => {
+        const cmd = run.argv && run.argv.length ? VM.formatArgv(run.argv) : run.action;
+        try {
+          await navigator.clipboard.writeText(cmd);
+          toast("Command copied. The transcript of that run is not kept.", "ok");
+        } catch (e) {
+          toast("The clipboard refused the write.", "bad");
+        }
+      });
+      host.appendChild(row);
+    }
   }
 
   function setJobState(exitCode, stopRequested) {

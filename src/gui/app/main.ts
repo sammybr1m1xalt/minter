@@ -20,13 +20,27 @@ import { app, BrowserWindow, ipcMain, session, shell } from "electron";
 import * as path from "node:path";
 import { GuiDriver } from "./driver";
 import { actionById } from "../actions";
-import { CLI_ENTRY, ICON_PATH, PRELOAD_PATH, RENDERER_DIR } from "./paths";
+import { CLI_ENTRY, ICON_PATH, PRELOAD_PATH, RENDERER_DIR, stateHome } from "./paths";
+import { appendRun, readRuns, recordFromJob } from "../runs-log";
+import { parseRunEvent } from "../../run-events";
 
 // Re-exported so the packaged app and its tests share one definition.
 export { ICON_PATH, RENDERER_DIR, PRELOAD_PATH };
 
 let driver: GuiDriver | null = null;
 let mainWindow: BrowserWindow | null = null;
+
+/** What each live run said about itself, keyed by job id, until it ends. */
+const outcomes = new Map<string, { minted?: number; sends?: number; refused?: number; stopped?: string; wallets?: number }>();
+
+/** Electron's per-app folder, or nothing before the app exists (see paths.stateHome). */
+function userDataDir(): string | undefined {
+  try {
+    return app.getPath("userData");
+  } catch (e) {
+    return undefined;
+  }
+}
 
 const DEBUG = process.env.MINTER_GUI_DEBUG === "1";
 /** `MINTER_GUI_SELFTEST=1`: boot for real, say whether the window rendered, exit. */
@@ -183,15 +197,36 @@ function registerIpc(): void {
   });
   ipcHandle("run:stop", (jobId: string) => d.stop(jobId));
   ipcHandle("jobs:list", () => d.listJobs());
+  ipcHandle("runs:history", (limit?: number) => readRuns(stateHome(userDataDir()), limit));
   ipcHandle("jobs:replay", (jobId: string) => {
     const job = d.job(jobId);
     return job ? { lines: job.lines, exitCode: job.exitCode } : null;
   });
 
   d.onLine((_event, job, line) => {
+    // A run that describes itself is remembered as it described itself: the ledger
+    // stores the run's own final numbers rather than a guess parsed out of prose.
+    const event = parseRunEvent(line.line);
+    if (event && event.t === "run-end") {
+      outcomes.set(job.id, {
+        minted: event.minted,
+        sends: event.sends,
+        refused: event.refused,
+        stopped: event.stopped,
+        wallets: event.wallets,
+      });
+    }
     mainWindow?.webContents.send("job:line", { jobId: job.id, ...line });
   });
   d.onEnd((_event, job) => {
+    // Every finished run is appended to the local ledger, whether or not this window
+    // stays open to show it. A ledger that failed to be written is said out loud in
+    // the terminal and nothing else: the run already happened.
+    const outcome = outcomes.get(job.id);
+    outcomes.delete(job.id);
+    const written = appendRun(stateHome(userDataDir()), recordFromJob(job, outcome));
+    if (!written && DEBUG) console.error("  · the run ledger could not be written");
+
     mainWindow?.webContents.send("job:end", {
       jobId: job.id,
       exitCode: job.exitCode,

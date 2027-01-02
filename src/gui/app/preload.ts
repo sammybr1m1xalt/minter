@@ -38,6 +38,13 @@ export interface MinterBridge {
    * never crosses this bridge.
    */
   preflight: (actionId: string, values: Record<string, unknown>) => Promise<unknown>;
+  /**
+   * The last N finished runs, newest first, read from the local ledger.
+   *
+   * Addresses, argv and counts only: the ledger records what a run did, never what
+   * it was signed with.
+   */
+  runsHistory: (limit?: number) => Promise<unknown[]>;
   listJobs: () => Promise<unknown[]>;
   replay: (jobId: string) => Promise<unknown>;
   onLine: (cb: (payload: { jobId: string } & Line) => void) => Unsubscribe;
@@ -59,6 +66,7 @@ const bridge: MinterBridge = {
   probe: (actionId, values, addresses) => ipcRenderer.invoke("run:probe", actionId, values, addresses),
   stop: (jobId) => ipcRenderer.invoke("run:stop", jobId),
   preflight: (actionId, values) => ipcRenderer.invoke("preflight", actionId, values),
+  runsHistory: (limit) => ipcRenderer.invoke("runs:history", limit),
   listJobs: () => ipcRenderer.invoke("jobs:list"),
   replay: (jobId) => ipcRenderer.invoke("jobs:replay", jobId),
 

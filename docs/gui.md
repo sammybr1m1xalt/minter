@@ -353,6 +353,30 @@ the header line, and it widens itself to make room:
 
 ![The Table view of a selector report](img/gui-table.png)
 
+### The ledger: what a run did, after the window is gone
+
+A run lives in the window's memory, and the window closes. Every finished run is
+also appended to one line of `runs.jsonl` in the window's own folder
+(`MINTER_STATE_DIR`, else Electron's per-app folder, else `~/.minter`), and the
+**Runs** pane lists the last twenty of them under *Earlier runs*: when, which
+action, how it exited, and — when the run described itself — minted against fleet
+size, vouchers refused, and why it stopped.
+
+- **One line per run, JSON, no index.** A person can `tail -f` it; a script can
+  `jq` it. Read back is the last N lines, so the history needs no tool of its own.
+- **The file cannot grow forever.** Past 256 KB the newest 500 runs are kept and
+  the rest dropped — checked with one `stat` per append, rewritten only past the
+  mark.
+- **A corrupt line cannot invent a run.** Parsing is strict: a half-written or
+  hand-edited line is skipped, and the good lines around it still show.
+- **A failed write cannot stop a run.** The append returns a boolean, the window
+  carries on, and a run is never blocked by its own bookkeeping.
+- **No keys, ever.** The record holds the argv, the exit code and counts. The
+  passphrase is never in argv and never in this file.
+
+These rows are read-only on purpose: the transcript is gone, so there is nothing to
+replay, and a click copies the command line instead of pretending to reopen a run.
+
 ### The Fleet view — a run as wallets, not as prose
 
 A challenge run is a fleet: every selected wallet goes `solve → simulate → send →

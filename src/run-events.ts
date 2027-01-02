@@ -89,6 +89,14 @@ export interface RunEndEvent {
   refused: number;
   stopped: string;
   elapsedMs: number;
+  /**
+   * How many wallets took part.
+   *
+   * Sent so a run can be read after the window that watched it is gone: "1 mint from
+   * 1/2 wallets" is the whole story, and a ledger with only the mint count cannot
+   * say whether the fleet was too small or the drop was sold out.
+   */
+  wallets?: number;
 }
 
 export type RunEvent =

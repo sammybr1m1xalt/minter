@@ -736,6 +736,7 @@ drop (NULL on Ink), 5,068 mints came from 5,064 wallets at a median tip of
     refused: summary.rejectedVouchers,
     stopped: summary.stopped,
     elapsedMs: summary.elapsedMs,
+    wallets: summary.wallets.length,
   });
 
   say("");

@@ -31,6 +31,21 @@ function pickRenderer(candidates: string[]): string {
 }
 
 /**
+ * Where the window keeps its own memory: the run ledger, and anything added later.
+ *
+ * `MINTER_STATE_DIR` wins, then Electron's per-app folder (passed in, so this stays
+ * importable without Electron), then `~/.minter` — which is what a headless or
+ * test host gets. One function, so a ledger written by one launch is found by the
+ * next regardless of how the window was started.
+ */
+export function stateHome(electronUserData?: string): string {
+  const override = process.env.MINTER_STATE_DIR;
+  if (override) return override;
+  if (electronUserData) return electronUserData;
+  return path.join(require("node:os").homedir(), ".minter");
+}
+
+/**
  * Where the brand files live — `assets/` next to the compiled app.
  *
  * Same resolution as the renderer: `build:app` and the packager both keep

@@ -4455,3 +4455,18 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ── the ledger's rows ─────────────────────────────────────────────────────────
+   Same shape as a live run, quieter: it is history, not something to act on. */
+.hist-head {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+}
+.run-row.hist {
+  cursor: copy;
+  opacity: 0.92;
+}
+.run-row.hist .r-sub {
+  color: var(--ink-3);
+}
