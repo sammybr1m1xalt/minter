@@ -23,6 +23,7 @@ import { getScatterCollection, ScatterCollection } from "./scatter";
 import { CHAINS, chainKeyFromId, resolveChain } from "./chains";
 import { scanWithBundles } from "./site-scanner";
 import { chainsWithCode, isContract, verifyContract } from "./contract-verify";
+import { challengeGateHint, detectChallengeGate } from "./challenge-detect";
 import { probeInjectedSite, findBrowserExecutable } from "./site-browser";
 import { fetchSiteManifest } from "./abi-source";
 import { Wallet } from "ethers";
@@ -140,6 +141,11 @@ export interface ResolvedTarget {
   resolvedViaFallback: boolean;
   /** True when the contract came from scanning a generic site. */
   viaSite?: boolean;
+  /**
+   * The origin of the drop's challenge API when the site gates minting behind a
+   * puzzle. The mint needs a voucher, and `--challenge <this>` is how to get one.
+   */
+  challengeGated?: string;
   /**
    * True when the chain was taken from where the site's contract actually lives
    * rather than from the chain the caller asked for. Callers should say so before
@@ -770,6 +776,13 @@ async function resolveTargetUnchecked(
           `  ✓ Site scan found verified contract ${found.address} (score ${found.score}, ${found.source}).`
         )
       );
+
+      // A contract that answers nothing is not always the end of the story: the
+      // drop may gate minting behind an off-chain puzzle. Ask the site, and say
+      // so, instead of leaving the user with "no usable selector".
+      const gate = await detectChallengeGate(target.url).catch(() => null);
+      const hint = gate ? challengeGateHint(gate) : null;
+      if (hint) console.log(chalk.yellow(`  ⚠ ${hint}`));
       return {
         platform: "direct",
         contract: found.address,
@@ -778,6 +791,7 @@ async function resolveTargetUnchecked(
         resolvedViaFallback: true,
         viaSite: true,
         ...(chainSwitched ? { chainFromContract: true } : {}),
+        ...(hint ? { challengeGated: gate?.base ?? undefined } : {}),
       };
     }
 

@@ -17,6 +17,7 @@ import chalk from "chalk";
 import { ErrorFragment, FunctionFragment, Interface, id } from "ethers";
 import type { ChainProfile } from "./chains";
 import { firstAnsweringUrl, resolveRpcsForChain } from "./rpc-resolver";
+import { minimalProxyTarget } from "./proxy-code";
 import { fetchAbi } from "./abi-mint";
 import { swallow } from "./swallow";
 
@@ -67,6 +68,13 @@ export interface SelectorReport {
   coverage: string;
   /** Entries in the dispatch table — the honest count of callable functions. */
   dispatchTableSize: number;
+  /**
+   * Every distinct PUSH4 constant in the scanned code, whether or not the
+   * sorted-run heuristic kept it. A compiler that does not lay the dispatcher out
+   * as one ascending run hides real functions from `rows`; this is where they can
+   * still be found, and why a catalog selector present here is worth naming.
+   */
+  bytecodeSelectors: string[];
   /** Table entries named by the published ABI. */
   matched: number;
   /** Table entries the chain dispatches but the ABI does not name. */
@@ -255,10 +263,26 @@ export async function inspectAllSelectors(
   const code = codeRes?.reply.result ?? "0x";
   if (!codeRes) notes.push("bytecode unreadable — only verified ABI selectors reported");
 
-  // Follow EIP-1967 implementation / beacon when the address is a proxy.
+  // A clone is a proxy too — a 45-byte stub whose implementation is in its own
+  // bytecode. Without this, a clone reports "0 dispatcheable selectors" and a
+  // collection minted through a clone factory looks like an empty contract.
   let implementation: string | null = null;
   let implCode = "";
-  const slotAnswer = await firstAnswer(urls, "eth_getStorageAt", [lower, IMPL_SLOT, "latest"],
+  const clone = minimalProxyTarget(code);
+  if (clone) {
+    const cloneCodeRes = await firstAnswer(urls, "eth_getCode", [clone.implementation, "latest"],
+      (r) => r.ok && typeof r.result === "string" && r.result.length > 2);
+    if (cloneCodeRes?.reply.result) {
+      implementation = clone.implementation;
+      implCode = cloneCodeRes.reply.result;
+      notes.push(`EIP-1167 minimal proxy → implementation ${clone.implementation} (bytecode scanned)`);
+    } else {
+      notes.push(`EIP-1167 minimal proxy → ${clone.implementation}, but its code is unreadable`);
+    }
+  }
+
+  // Follow EIP-1967 implementation / beacon when the address is a proxy.
+  const slotAnswer = implementation ? null : await firstAnswer(urls, "eth_getStorageAt", [lower, IMPL_SLOT, "latest"],
     (r) => r.ok && typeof r.result === "string");
   const implWord = slotAnswer?.reply.result;
   if (implWord && /^0x[0-9a-fA-F]{64}$/.test(implWord)) {
@@ -467,6 +491,7 @@ export async function inspectAllSelectors(
   return {
     address: lower, implementation, abiSource: got.source, coverage,
     dispatchTableSize: table.length, matched, deployedUnnamed,
+    bytecodeSelectors: [...new Set(hits.map((h) => h.selector.toLowerCase()))].sort(),
     namedBySignature, unknownName, answered, publishedNotDispatched,
     rows, notes,
   };

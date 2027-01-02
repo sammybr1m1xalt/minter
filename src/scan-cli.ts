@@ -12,6 +12,7 @@ import chalk from "chalk";
 import { scanUrl, scanWithBundles, type AddressCandidate } from "./site-scanner";
 import { chainsWithCode } from "./contract-verify";
 import { CHAINS, chainKeyFromId } from "./chains";
+import { challengeGateHint, detectChallengeGate } from "./challenge-detect";
 
 function parseArgs(args: string[]): {
   url: string | null;
@@ -122,6 +123,10 @@ export async function runScanCli(args: string[]): Promise<number> {
 
   console.log();
   console.log(chalk.gray("  A high score is evidence, not proof. Verify the contract on-chain before minting."));
+  const gate = await detectChallengeGate(url).catch(() => null);
+  const gateHint = gate ? challengeGateHint(gate) : null;
+  if (gateHint) console.log(chalk.yellow(`  ${gateHint}`));
+
   const withCode = [...codeOn.entries()].filter(([, keys]) => keys.length === 1);
   if (withCode.length === 1) {
     const [addr, keys] = withCode[0];

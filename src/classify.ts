@@ -21,6 +21,7 @@ import { CHAINS, resolveChain, type ChainProfile } from "./chains";
 import { resolveRpcsForChain } from "./rpc-resolver";
 import { rpcCall, CAPABILITY_SELECTORS } from "./token-hot";
 import { swallow } from "./swallow";
+import { minimalProxyTarget } from "./proxy-code";
 
 const CALL_TIMEOUT_MS = Math.min(8_000, Math.max(3000, Number(process.env.RPC_TIMEOUT_MS || 8_000)));
 const ZERO_WORD = "0x" + "0".repeat(64);
@@ -270,7 +271,10 @@ export async function classifyContract(
     } catch (e) { swallow(e, "classify.ts:owner");}
   }
   let impl: string | null = null;
-  try {
+  // A clone carries its implementation in its own bytecode, not in a slot: the
+  // address you are looking at is 45 bytes and answers nothing on its own.
+  impl = minimalProxyTarget(code)?.implementation ?? null;
+  if (!impl) try {
     const slot = await rpcCall<string>(readUrl, "eth_getStorageAt", [address, EIP1967_IMPL_SLOT, "latest"], CALL_TIMEOUT_MS);
     if (typeof slot === "string" && /^0x[0-9a-f]{64}$/i.test(slot) && BigInt(slot) !== 0n) {
       impl = "0x" + slot.slice(-40).toLowerCase();

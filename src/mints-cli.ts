@@ -5,6 +5,8 @@ import { existsSync, readFileSync } from "node:fs";
 import chalk from "chalk";
 import { FunctionFragment, Wallet } from "ethers";
 import { resolveChain } from "./chains";
+import { challengeGateHint, detectChallengeGate } from "./challenge-detect";
+import { MINT_SIGNATURES } from "./mint-generic";
 import {
   dispatchedSelectors,
   inspectAllSelectors,
@@ -548,6 +550,40 @@ export async function runMintsCli(args: string[]): Promise<number> {
         " and no verified ABI named one."
       )
     );
+    // A selector the compiler laid out outside its ascending run is still in the
+    // bytecode. Saying so — and naming the catalog entries that are there — is
+    // the difference between "this contract cannot mint" and "this contract mints
+    // through a function the heuristic missed".
+    if (full) {
+      const seen = new Set((dispatched ? [...dispatched] : []).map((x) => x.toLowerCase()));
+      const missed = MINT_SIGNATURES.filter(
+        (m) => full.bytecodeSelectors.includes(m.selector.toLowerCase()) && !seen.has(m.selector.toLowerCase())
+      );
+      if (missed.length) {
+        console.log(
+          chalk.yellow(
+            `\n  The bytecode holds ${missed.length} mint selector(s) the sorted-run table missed:`
+          )
+        );
+        for (const m of missed.slice(0, 6)) {
+          const needs = m.needs === "signature" ? " — needs an off-chain signature (voucher)" : m.needs === "proof" ? " — needs a merkle proof" : "";
+          console.log(chalk.gray(`    ${m.selector}  ${m.sig}${needs}`));
+        }
+        console.log(
+          chalk.gray(
+            `    Target one directly:  --mint-fn "${missed[0].sig}" --args-json '[…]'` +
+              (missed[0].needs === "signature" ? "  (the signature comes from the drop's own API)" : "")
+          )
+        );
+      }
+    }
+
+    // Nothing callable is a different thing from nothing mintable: a challenge
+    // gate lives off-chain, and this is where a user used to be left guessing.
+    const gate = siteUrl ? await detectChallengeGate(siteUrl).catch(() => null) : null;
+    const gateHint = gate ? challengeGateHint(gate) : null;
+    if (gateHint) console.log(chalk.yellow(`\n  ⚠ ${gateHint}`));
+
     if (full) {
       const named = full.rows.filter((r) => r.signature && r.kind !== "error");
       console.log(

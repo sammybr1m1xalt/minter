@@ -105,6 +105,18 @@ export const MINT_SIGNATURES: MintSelector[] = [
 
   // ── ERC1155 ────────────────────────────────────────────────────────────
   sel("mint(address,uint256,uint256,bytes)", ["to", "id", "amount", "data"], undefined, 78),
+  // Voucher-shaped mints: the arguments are the server's signature, not a
+  // quantity. `--mints` can send one with --args-json + --signature; obtaining
+  // the signature is a challenge (see --challenge), never something to guess.
+  // "price"/"expiry" are not quantities the catalog can fill: they come back
+  // from the challenge server with the signature, so these rows rank as
+  // signature-gated and carry the voucher's fields in their own names.
+  { sig: "mint(uint256,uint256,bytes)", selector: selectorFor("mint(uint256,uint256,bytes)"),
+    args: ["signature", "signature", "signature"], needs: "signature", weight: 79 },
+  { sig: "mint(uint256,bytes)", selector: selectorFor("mint(uint256,bytes)"),
+    args: ["signature", "signature"], needs: "signature", weight: 44 },
+  { sig: "mint(uint256,uint256,bytes32)", selector: selectorFor("mint(uint256,uint256,bytes32)"),
+    args: ["signature", "signature", "signature"], needs: "signature", weight: 43 },
   sel("mintBatch(address,uint256[])", ["to", "amount"], undefined, 58),
   sel("batchMint(address,uint256[])", ["to", "amount"], undefined, 57),
   sel("mintBaseBatch(address,uint256[])", ["to", "amount"], undefined, 56),

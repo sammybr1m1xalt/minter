@@ -36,6 +36,23 @@ loaded only when the run needs it, and a locked file stops with `exit 3` and a n
 fix instead of asking a question nothing can answer. Unlock in the window's wallet
 readout, or set `WALLETS_PASSPHRASE`. See [wallets](wallets.md#the-wallet-is-reached-for-when-the-run-needs-it-not-before).
 
+**`--mints` finds no mint selector on a drop that clearly mints**
+Two causes, and the report now names both. First, a compiler is not obliged to
+lay its dispatcher out as one ascending run of `PUSH4`s, so the sorted-run
+heuristic can miss a real function: the report lists any catalog selector that is
+*in the bytecode* but outside that run, with the `--mint-fn` line to target it.
+Second, the mint may not be a quantity mint at all — a voucher mint
+(`mint(uint256,uint256,bytes)`) takes the server's signature, so it is reported as
+needing an off-chain signature and the run points at `--challenge <site>`.
+
+**A clone / proxy reports "0 dispatcheable selectors"**
+The address may be a clone: an EIP-1167 stub is 45 bytes that hard-code their
+implementation, so the address you mint on has no dispatch table of its own.
+`--selectors` and `--classify` follow the stub to the implementation (as they
+already did for EIP-1967 slots and beacons) and say which one they read. Diamond
+facets (EIP-2535) are still not followed — the report says so rather than
+pretending the surface is complete.
+
 **A challenge-gated drop says "sold out" or "wrong code"**
 `--challenge` reads the code out of the grid and answers it; the site signs a
 one-time voucher only if the answer is right and there is supply left.
